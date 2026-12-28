@@ -8,6 +8,7 @@ import {
 	resolveHotSlotsDir,
 	writeHotSlotsStateAtomic,
 } from "../nsh-updater-slots";
+import { CLEARED_OBSOLETE_SLOT, removeStateStagedNshPackage } from "../nsh-updater-state-io";
 import { type HomebrewUpgradeResult, type NshHostContext, NshHostError } from "../types";
 import {
 	buildUpdateStatus,
@@ -17,7 +18,11 @@ import {
 	resolveShellVersion,
 	type UpdateHandlerOptions,
 } from "./updates-env";
-import { buildTrustedReleaseUrls, TRUSTED_RELEASES_LATEST_URL } from "./updates-policy";
+import {
+	buildTrustedReleaseUrls,
+	isColdCheckSatisfiedByShell,
+	TRUSTED_RELEASES_LATEST_URL,
+} from "./updates-policy";
 
 const execFileAsync = promisify(execFile);
 
@@ -152,7 +157,12 @@ function combineLogs(upd: StepResult, upg: StepResult): HomebrewExecOutput {
 	return { stdout: join(upd.stdout, upg.stdout), stderr: join(upd.stderr, upg.stderr) };
 }
 
-function clearHomebrewUpgradeFlag(slotsDir: string, installedVersion?: string | null): HotSlotsState {
+function clearHomebrewUpgradeFlag(
+	slotsDir: string,
+	installedVersion: string | null | undefined,
+	env: NodeJS.ProcessEnv,
+	platform: NodeJS.Platform,
+): HotSlotsState {
 	const prev = readHotSlotsState(slotsDir);
 	let obsoleteSlot = false;
 	if (installedVersion && prev.activeSlot) {
@@ -160,39 +170,25 @@ function clearHomebrewUpgradeFlag(slotsDir: string, installedVersion?: string | 
 			obsoleteSlot = true;
 		} else {
 			try {
-				obsoleteSlot = compareSemver(prev.activeVersion, installedVersion) < 0;
+				const cmp = compareSemver(prev.activeVersion, installedVersion);
+				obsoleteSlot = cmp < 0 || ((prev.channel ?? "stable") !== "rolling" && cmp === 0);
 			} catch {
 				obsoleteSlot = true;
 			}
 		}
 	}
 	if (!prev.lastCheckResult && !obsoleteSlot) return prev;
-	const clearedSlot: Partial<HotSlotsState> = obsoleteSlot
-		? {
-				activeSlot: null,
-				activeVersion: null,
-				activeSeq: 0,
-				activeCommitSha: null,
-				lastBootedSlot: null,
-				stagedAt: null,
-				stagedUiReady: false,
-				stagedByBackground: false,
-				stagedNotesZh: null,
-				stagedNotesEn: null,
-				stagedChangelog: undefined,
-				stagedNshPkgPath: null,
-				stagedNshPkgSha256: null,
-				stagedNshPkgIdentity: null,
-			}
-		: {};
+	if (obsoleteSlot) removeStateStagedNshPackage(prev, env, platform);
+	const coldSatisfied = isColdCheckSatisfiedByShell(prev.lastCheckResult, installedVersion ?? undefined);
 	const next: HotSlotsState = {
 		...prev,
-		...clearedSlot,
+		...(obsoleteSlot ? CLEARED_OBSOLETE_SLOT : {}),
 		...(prev.lastCheckResult
 			? {
 					lastCheckResult: {
 						...prev.lastCheckResult,
 						homebrewUpgradeAvailable: false,
+						...(coldSatisfied ? { shellUpgradeRequired: false } : {}),
 						updateAvailable: prev.lastCheckResult.hotUpdateAvailable,
 					},
 				}
@@ -300,7 +296,12 @@ export async function runHomebrewUpgrade(
 		);
 	}
 
-	const status = buildUpdateStatus(prevVer, clearHomebrewUpgradeFlag(slotsDir, installed), env, platform);
+	const status = buildUpdateStatus(
+		prevVer,
+		clearHomebrewUpgradeFlag(slotsDir, installed, env, platform),
+		env,
+		platform,
+	);
 	emitUpdateProgress(ctx, "done", 100, `Homebrew 升级完成（v${installed}）`, installed);
 	return { ok: true, ...base, exitCode: 0, status, installedVersion: installed, tapNotSynced: false };
 }

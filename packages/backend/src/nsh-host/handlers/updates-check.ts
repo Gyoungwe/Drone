@@ -3,6 +3,7 @@ import { type NshHotManifest, resolveHotUpdatePublicKeys, verifyNshHotManifest }
 import { hasEmbeddedNshPkgTrust, readEmbeddedShellBuildNumber } from "../nsh-updater-nshpkg";
 import { readHotSlotsState, resolveHotSlotsDir, writeHotSlotsStateAtomic } from "../nsh-updater-slots";
 import { readRunningSlotInfo } from "../nsh-updater-staged";
+import { CLEARED_STAGED_METADATA, removeStateStagedNshPackage } from "../nsh-updater-state-io";
 import type { NshHostContext, UpdateChannel, UpdateCheckResult } from "../types";
 import { enrichCheckWithChangelog } from "./updates-changelog";
 import {
@@ -60,20 +61,13 @@ function clearSupersededStagingOnColdUpgrade(
 		}
 	}
 	if (!olderThanTarget) return {};
+	removeStateStagedNshPackage(latestState, env, platform);
 	return {
 		activeSlot: running.runningSlot,
 		activeVersion: running.runningSlot ? running.runningVersion : null,
 		activeSeq: running.runningSlot ? running.runningSeq : 0,
 		activeCommitSha: running.runningSlot ? running.runningCommitSha : null,
-		stagedAt: null,
-		stagedUiReady: false,
-		stagedByBackground: false,
-		stagedNotesZh: null,
-		stagedNotesEn: null,
-		stagedChangelog: undefined,
-		stagedNshPkgPath: null,
-		stagedNshPkgSha256: null,
-		stagedNshPkgIdentity: null,
+		...CLEARED_STAGED_METADATA,
 	};
 }
 

@@ -417,10 +417,14 @@ jobs:
             import fs from "node:fs";
             import { parseBilingualReleaseBody, buildCompactNotes } from "./scripts/generate-update-changelog.mjs";
             const [version, tag] = process.argv.slice(1);
-            const file = `docs/releases/${tag}.md`;
-            const raw = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
-            const parsed = raw ? parseBilingualReleaseBody(raw) : { notesZh: `Drone v${version}`, notesEn: `Drone v${version}` };
-            process.stdout.write(buildCompactNotes({ version, notesZh: parsed.notesZh }, 1800));
+            let raw = "";
+            if (/^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(tag ?? "")) {
+              const file = `docs/releases/${tag}.md`;
+              const st = fs.lstatSync(file, { throwIfNoEntry: false });
+              if (st && !st.isSymbolicLink() && st.isFile()) raw = fs.readFileSync(file, "utf8");
+            }
+            const notesZh = raw ? parseBilingualReleaseBody(raw).notesZh : "";
+            process.stdout.write(buildCompactNotes({ version, notesZh }, 1800));
           ' "$VERSION" "$RELEASE_TAG")"
           node scripts/build-nsh-hot-update.mjs \
             --version "$VERSION" \

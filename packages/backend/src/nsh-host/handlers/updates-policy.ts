@@ -125,6 +125,18 @@ export interface HotEligibilityRuntime {
 	readonly runningHostSha256?: string | null;
 }
 
+export function isColdCheckSatisfiedByShell(
+	last: UpdateCheckResult | null | undefined,
+	shellVersion: string | undefined,
+): boolean {
+	if (!last || !shellVersion) return false;
+	const cmpLatest = safeCompareSemver(shellVersion, last.latestVersion);
+	if (cmpLatest === null || cmpLatest < 0) return false;
+	if (!last.minShellVersion) return true;
+	const cmpMin = safeCompareSemver(shellVersion, last.minShellVersion);
+	return cmpMin !== null && cmpMin >= 0;
+}
+
 export function isSameShellRollingRedundant(
 	manifest: NshHotManifest,
 	shellVersion: string,
@@ -136,7 +148,9 @@ export function isSameShellRollingRedundant(
 	if (shellBuild > 0 && manifest.seq <= shellBuild) return true;
 	const hostSha = runtime?.runningHostSha256?.trim().toLowerCase();
 	if (!hostSha || !manifest.entrySha256 || manifest.entrySha256.toLowerCase() !== hostSha) return false;
-	return !manifest.uiPackage || (shellBuild > 0 && manifest.uiPackage.build <= shellBuild);
+	if (manifest.uiPackage) return shellBuild > 0 && manifest.uiPackage.build <= shellBuild;
+	if (manifest.uiBundle) return false;
+	return true;
 }
 
 export function deriveLifecycleStage(
@@ -153,7 +167,10 @@ export function deriveLifecycleStage(
 	}
 	if (restartRecommended) return "ready";
 	if (!last || skipped) return "idle";
-	if (last.shellUpgradeRequired || (last.updateAvailable && !last.hotUpdateAvailable)) {
+	if (
+		(last.shellUpgradeRequired || (last.updateAvailable && !last.hotUpdateAvailable)) &&
+		!isColdCheckSatisfiedByShell(last, shellVersion)
+	) {
 		return "cold-update-available";
 	}
 	return last.verified && last.hotUpdateAvailable ? "available" : "idle";

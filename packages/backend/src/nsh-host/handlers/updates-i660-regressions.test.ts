@@ -1,15 +1,10 @@
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { expect, it } from "vitest";
 import type { NshHotManifest } from "../nsh-updater-crypto";
-import {
-	DRONE_APP_ID,
-	NEXT_NSHPKG_FILENAME,
-	readEmbeddedShellBuildNumber,
-	UPDATES_SUBDIR,
-} from "../nsh-updater-nshpkg";
+import { DRONE_APP_ID, readEmbeddedShellBuildNumber, resolveNshPkgNextPath } from "../nsh-updater-nshpkg";
 import { defaultHotSlotsState, readHotSlotsState, writeHotSlotsStateAtomic } from "../nsh-updater-slots";
 import { readRunningSlotInfo, resolveStagedSlotInfo, syncBootedSlotState } from "../nsh-updater-staged";
 import type { NshHostContext, UpdateCheckResult } from "../types";
@@ -100,24 +95,25 @@ it("I660-1: cold-shell boot v0.45.0 invalidates stale 0.43.0 activeSlot, removes
 	const uiDir = join(tmp, "ui");
 	writeUpdaterConfig(uiDir, 1798390174);
 
-	const updatesDir = join(tmp, DRONE_APP_ID, UPDATES_SUBDIR);
-	mkdirSync(updatesDir, { recursive: true });
-	const nextPkgPath = join(updatesDir, NEXT_NSHPKG_FILENAME);
-	const pkgBytes = Buffer.from("stale-0.43.0-nshpkg");
-	writeFileSync(nextPkgPath, pkgBytes);
-	const pkgStat = statSync(nextPkgPath);
-	const staleState = makeStale043State({
-		stagedNshPkgPath: nextPkgPath,
-		stagedNshPkgSha256: createHash("sha256").update(pkgBytes).digest("hex"),
-		stagedNshPkgIdentity: { dev: pkgStat.dev, ino: pkgStat.ino },
-	});
-	writeHotSlotsStateAtomic(slotsDir, staleState);
-
 	const env: NodeJS.ProcessEnv = {
+		HOME: tmp,
 		DRONE_SHELL_VERSION: "0.45.0",
 		DRONE_UPDATE_STATE_DIR: slotsDir,
 		DRONE_NSH_UI_DIR: uiDir,
 	};
+	const nextPkgPath = resolveNshPkgNextPath(env, "darwin") ?? "";
+	mkdirSync(dirname(nextPkgPath), { recursive: true });
+	const pkgBytes = Buffer.from("stale-0.43.0-nshpkg");
+	writeFileSync(nextPkgPath, pkgBytes);
+	const pkgStat = statSync(nextPkgPath);
+	const staleState = makeStale043State({
+		previousSlot: "0.43.0-seq1798380000-11111111",
+		stagedNshPkgPath: nextPkgPath,
+		stagedNshPkgSha256: createHash("sha256").update(pkgBytes).digest("hex"),
+		stagedNshPkgIdentity: { dev: pkgStat.dev, ino: pkgStat.ino },
+		lastCheckResult: makeCheckResult({ currentVersion: "0.43.0", latestVersion: "0.45.0" }),
+	});
+	writeHotSlotsStateAtomic(slotsDir, staleState);
 	const preRunning = readRunningSlotInfo(slotsDir, "0.45.0", staleState, env, "darwin");
 	expect(preRunning.runningSeq).toBe(1798390174);
 	expect(resolveStagedSlotInfo(staleState, preRunning, "0.45.0").stagedSlot).toBeNull();
@@ -139,7 +135,9 @@ it("I660-1: cold-shell boot v0.45.0 invalidates stale 0.43.0 activeSlot, removes
 		activeSlot: null,
 		activeVersion: null,
 		activeSeq: 0,
+		previousSlot: null,
 		rollingHighWaterSeq: 1798390174,
+		lastCheckResult: { shellUpgradeRequired: false, homebrewUpgradeAvailable: false, updateAvailable: false },
 	});
 	expect(existsSync(nextPkgPath)).toBe(false);
 	const handlers = createUpdateHandlers(ctx, { env, platform: "darwin" });
@@ -348,9 +346,22 @@ it("I660-6: updates.upgradeHomebrew clears stale activeSlot below newly installe
 	expect(res).toMatchObject({ ok: true, installedVersion: "0.45.0" });
 
 	const persisted = readHotSlotsState(slotsDir);
-	expect(persisted).toMatchObject({ activeSlot: null, activeVersion: null, activeSeq: 0 });
-	expect(persisted.lastCheckResult?.homebrewUpgradeAvailable).toBe(false);
+	expect(persisted).toMatchObject({
+		activeSlot: null,
+		activeVersion: null,
+		activeSeq: 0,
+		previousSlot: null,
+	});
+	expect(persisted.lastCheckResult).toMatchObject({
+		homebrewUpgradeAvailable: false,
+		shellUpgradeRequired: false,
+		updateAvailable: false,
+	});
 	expect(syncBootedSlotState(persisted, { DRONE_SHELL_VERSION: "0.45.0" }, "0.45.0", "darwin").changed).toBe(
 		false,
 	);
+	expect(buildUpdateStatus("0.45.0", persisted, { DRONE_SHELL_VERSION: "0.45.0" }, "darwin")).toMatchObject({
+		stage: "idle",
+		stagedSlot: null,
+	});
 });

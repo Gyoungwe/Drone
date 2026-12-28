@@ -184,7 +184,11 @@ function resolveRunningInfoFallback(
 	return {
 		runningSlot: runningHotSlot,
 		runningVersion: matched ? currentVersion : shellVersion,
-		runningSeq: matched ? (state.activeSeq ?? 0) : readEmbeddedShellBuildNumber(env, platform),
+		runningSeq: matched
+			? (state.activeSeq ?? 0)
+			: runningHotSlot
+				? 0
+				: readEmbeddedShellBuildNumber(env, platform),
 		runningCommitSha: matched ? (state.activeCommitSha ?? null) : null,
 	};
 }
@@ -225,7 +229,8 @@ export function buildUpdateStatus(
 		fallbackNotes,
 	);
 	const changelogEntries =
-		(useStagedNotes ? state.stagedChangelog : undefined) ?? lastCheck?.changelogEntries;
+		(useStagedNotes && state.stagedChangelog?.length ? state.stagedChangelog : undefined) ??
+		lastCheck?.changelogEntries;
 	return {
 		currentVersion,
 		shellVersion,

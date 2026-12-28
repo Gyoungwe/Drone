@@ -39,6 +39,14 @@ export { DRONE_APP_ID, NEXT_NSHPKG_FILENAME, type StagedFileIdentity, UPDATES_SU
 export const NSH_UPDATER_CONFIG_FILENAME = "nsh-updater.json";
 
 const MAX_UPDATER_CONFIG_BYTES = 256 * 1024;
+const APP_BUNDLE_CONTENTS_RE = /\.app[\\/]contents(?:[\\/]|$)/i;
+const SHA256_HEX_RE = /^[0-9a-f]{64}$/i;
+
+export interface RemoveStagedUiNshPackageOptions {
+	readonly platform?: NodeJS.Platform;
+	readonly allowedNextPath?: string | null;
+	readonly forbiddenUiDir?: string;
+}
 
 export interface ApplyUiNshPackageParams {
 	readonly pkgBuffer: Uint8Array;
@@ -261,32 +269,107 @@ function restoreQuarantinedWithoutClobber(quarantinePath: string, targetPath: st
 	}
 }
 
+function isValidStagedNextPkgPath(resolvedTarget: string): boolean {
+	const updatesDir = dirname(resolvedTarget);
+	return (
+		basename(resolvedTarget) === NEXT_NSHPKG_FILENAME &&
+		basename(updatesDir) === UPDATES_SUBDIR &&
+		basename(dirname(updatesDir)) === DRONE_APP_ID
+	);
+}
+
+function resolveConfinedRemovalTarget(
+	targetPath: string,
+	opts?: RemoveStagedUiNshPackageOptions,
+): string | null {
+	const platform = opts?.platform ?? process.platform;
+	if (!isSafeAbsoluteBase(targetPath, platform)) return null;
+	const resolvedTarget = resolve(targetPath);
+	if (!isValidStagedNextPkgPath(resolvedTarget)) return null;
+	const chain = inspectExistingPathChain(resolvedTarget, platform);
+	if (chain.missingSegments.length > 0) return null;
+	const realUpdatesDir = realpathSync(dirname(resolvedTarget));
+	if (APP_BUNDLE_CONTENTS_RE.test(realUpdatesDir) || APP_BUNDLE_CONTENTS_RE.test(resolvedTarget)) {
+		return null;
+	}
+	if (opts?.forbiddenUiDir) {
+		if (!isSafeAbsoluteBase(opts.forbiddenUiDir, platform)) return null;
+		const resolvedUi = resolve(opts.forbiddenUiDir);
+		if (lstatOrNull(resolvedUi)) {
+			inspectExistingPathChain(resolvedUi, platform);
+			const realUi = realpathSync(resolvedUi);
+			if (realUpdatesDir === realUi || realUpdatesDir.startsWith(`${realUi}${sep}`)) return null;
+		} else if (realUpdatesDir === resolvedUi || realUpdatesDir.startsWith(`${resolvedUi}${sep}`)) {
+			return null;
+		}
+	}
+	if (opts?.allowedNextPath !== undefined) {
+		if (!opts.allowedNextPath || !isSafeAbsoluteBase(opts.allowedNextPath, platform)) return null;
+		const resolvedAllowed = resolve(opts.allowedNextPath);
+		if (!isValidStagedNextPkgPath(resolvedAllowed)) return null;
+		inspectExistingPathChain(resolvedAllowed, platform);
+		if (realpathSync(dirname(resolvedAllowed)) !== realUpdatesDir) return null;
+	}
+	return join(realUpdatesDir, NEXT_NSHPKG_FILENAME);
+}
+
 /**
- * Rollback cleanup removing a just-staged `next.nshpkg` only after atomically moving it
- * into a private quarantine name and proving exact `(dev, ino)` identity and SHA-256 match.
+ * Rollback cleanup removing a just-staged `next.nshpkg` only after verifying path confinement,
+ * symlink-free ancestors, size bounds, atomic quarantine move, exact `(dev, ino)` identity,
+ * and SHA-256 match.
  */
 export function removeStagedUiNshPackage(
 	targetPath: string,
 	expectedSha256: string,
 	stagedIdentity: StagedFileIdentity,
+	opts?: RemoveStagedUiNshPackageOptions,
 ): void {
-	const quarantinePath = `${targetPath}.rollback-${process.pid}-${randomBytes(4).toString("hex")}`;
+	if (!SHA256_HEX_RE.test(expectedSha256)) return;
+	let safeTarget: string | null = null;
+	try {
+		safeTarget = resolveConfinedRemovalTarget(targetPath, opts);
+	} catch {
+		return;
+	}
+	if (!safeTarget) return;
+	const quarantinePath = `${safeTarget}.rollback-${process.pid}-${randomBytes(4).toString("hex")}`;
 	let fd: number | null = null;
 	try {
-		const pre = lstatOrNull(targetPath);
-		if (!pre || pre.isSymbolicLink() || !pre.isFile() || !sameFileIdentity(pre, stagedIdentity)) return;
-		renameSync(targetPath, quarantinePath);
+		const pre = lstatOrNull(safeTarget);
+		if (
+			!pre ||
+			pre.isSymbolicLink() ||
+			!pre.isFile() ||
+			pre.size <= 0 ||
+			pre.size > MAX_UI_BUNDLE_BYTES ||
+			!sameFileIdentity(pre, stagedIdentity)
+		) {
+			return;
+		}
+		renameSync(safeTarget, quarantinePath);
 		const qStat = lstatOrNull(quarantinePath);
-		if (!qStat || qStat.isSymbolicLink() || !qStat.isFile() || !sameFileIdentity(qStat, stagedIdentity)) {
-			restoreQuarantinedWithoutClobber(quarantinePath, targetPath);
+		if (
+			!qStat ||
+			qStat.isSymbolicLink() ||
+			!qStat.isFile() ||
+			qStat.size <= 0 ||
+			qStat.size > MAX_UI_BUNDLE_BYTES ||
+			!sameFileIdentity(qStat, stagedIdentity)
+		) {
+			restoreQuarantinedWithoutClobber(quarantinePath, safeTarget);
 			return;
 		}
 		fd = openSync(quarantinePath, OPEN_READ_NOFOLLOW);
 		const fdStat = fstatSync(fd);
-		if (!fdStat.isFile() || !sameFileIdentity(fdStat, stagedIdentity)) {
+		if (
+			!fdStat.isFile() ||
+			fdStat.size <= 0 ||
+			fdStat.size > MAX_UI_BUNDLE_BYTES ||
+			!sameFileIdentity(fdStat, stagedIdentity)
+		) {
 			closeQuietly(fd);
 			fd = null;
-			restoreQuarantinedWithoutClobber(quarantinePath, targetPath);
+			restoreQuarantinedWithoutClobber(quarantinePath, safeTarget);
 			return;
 		}
 		const actual = computeSha256Hex(readFileSync(fd));
@@ -295,10 +378,10 @@ export function removeStagedUiNshPackage(
 		if (constantTimeHexEqual(actual, expectedSha256)) {
 			rmSync(quarantinePath, { force: true });
 		} else {
-			restoreQuarantinedWithoutClobber(quarantinePath, targetPath);
+			restoreQuarantinedWithoutClobber(quarantinePath, safeTarget);
 		}
 	} catch {
 		closeQuietly(fd);
-		if (lstatOrNull(quarantinePath) !== null) restoreQuarantinedWithoutClobber(quarantinePath, targetPath);
+		if (lstatOrNull(quarantinePath) !== null) restoreQuarantinedWithoutClobber(quarantinePath, safeTarget);
 	}
 }

@@ -11,6 +11,7 @@ import { DEFAULT_LATEST_DOWNLOAD_BASE_URL, DEFAULT_ROLLING_DOWNLOAD_BASE_URL } f
 import type { HotSlotsState } from "../nsh-updater-slots";
 import { readRunningSlotInfo } from "../nsh-updater-staged";
 import { sanitizeChangelogMarkdown, truncateUtf8 } from "./updates-changelog-sanitize";
+import { firstNonEmpty } from "./updates-policy";
 
 export { sanitizeChangelogMarkdown } from "./updates-changelog-sanitize";
 
@@ -107,7 +108,8 @@ export function notesSince(
 			const seq = entry.seq ?? 0;
 			if (!(seq > fromSeq && (toSeq <= 0 || seq <= toSeq))) return false;
 			try {
-				return compareSemver(entry.version, fromVersion) >= 0;
+				if (compareSemver(entry.version, fromVersion) < 0) return false;
+				return toSeq > 0 || !toVersion || compareSemver(entry.version, toVersion) <= 0;
 			} catch {
 				return false;
 			}
@@ -304,18 +306,18 @@ export async function enrichCheckWithChangelog(params: {
 			const mergedEn = mergeCrossReleaseChangelog(stableZh.entries, en.entries, "en");
 			return {
 				...params.baseResult,
-				notesZh: mergedZh.markdown || fallback,
-				notesEn: mergedEn.markdown || fallback,
-				changelogMarkdown: mergedZh.markdown || mergedEn.markdown || fallback,
+				notesZh: firstNonEmpty(mergedZh.markdown, fallback),
+				notesEn: firstNonEmpty(mergedEn.markdown, fallback),
+				changelogMarkdown: firstNonEmpty(mergedZh.markdown, mergedEn.markdown, fallback),
 				changelogEntries: mergedZh.entries,
 			};
 		}
 	}
 	return {
 		...params.baseResult,
-		notesZh: zh.markdown || fallback,
-		notesEn: en.markdown || fallback,
-		changelogMarkdown: zh.markdown || en.markdown || fallback,
+		notesZh: firstNonEmpty(zh.markdown, fallback),
+		notesEn: firstNonEmpty(en.markdown, fallback),
+		changelogMarkdown: firstNonEmpty(zh.markdown, en.markdown, fallback),
 		...(zh.entries.length > 0 ? { changelogEntries: zh.entries } : {}),
 	};
 }

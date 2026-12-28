@@ -8,18 +8,17 @@ import type {
 } from "@gyoungwe/drone-contracts/nsh-protocol";
 import { compareSemver } from "./nsh-updater";
 import { NSH_HOT_MANIFEST_FILENAME, type NshHotManifest } from "./nsh-updater-crypto";
-import {
-	readEmbeddedShellBuildNumber,
-	removeStagedUiNshPackage,
-	type StagedFileIdentity,
-} from "./nsh-updater-nshpkg";
+import { readEmbeddedShellBuildNumber, type StagedFileIdentity } from "./nsh-updater-nshpkg";
 import type { ApplyHotUpdateUiState } from "./nsh-updater-slots";
 import {
 	CLEARED_OBSOLETE_SLOT,
 	CLEARED_STAGED_METADATA,
 	type HotSlotsState,
+	isActiveSlotObsoleteForColdShell,
 	isSafeSlotId,
 	normalizeCheckInterval,
+	reconcileColdBootLastCheck,
+	removeStateStagedNshPackage,
 } from "./nsh-updater-state-io";
 
 export {
@@ -322,21 +321,6 @@ export function buildNextHotSlotsState(input: BuildNextHotSlotsStateInput): {
 	return { nextState, supersededSlot, redundantUiBackupDir };
 }
 
-function isActiveSlotObsoleteForColdShell(
-	state: HotSlotsState,
-	shellVersion: string | undefined,
-	shellBuild: number,
-): boolean {
-	if (!state.activeSlot) return false;
-	if (!state.activeVersion) return true;
-	if (!shellVersion) return false;
-	const cmp = safeCmp(state.activeVersion, shellVersion);
-	if (cmp === null || cmp < 0) return true;
-	const channel = state.channel ?? "stable";
-	if (channel !== "rolling" && cmp === 0) return true;
-	return channel === "rolling" && cmp === 0 && shellBuild > 0 && (state.activeSeq ?? 0) <= shellBuild;
-}
-
 export function syncBootedSlotState(
 	state: HotSlotsState,
 	env: NodeJS.ProcessEnv,
@@ -349,21 +333,19 @@ export function syncBootedSlotState(
 		const shellBuild = readEmbeddedShellBuildNumber(env, platform);
 		const nextRollingHighWater = Math.max(state.rollingHighWaterSeq ?? 0, shellBuild);
 		const obsolete = isActiveSlotObsoleteForColdShell(state, shellVersion, shellBuild);
-		if (obsolete) {
-			if (state.stagedNshPkgPath && state.stagedNshPkgSha256 && state.stagedNshPkgIdentity) {
-				removeStagedUiNshPackage(
-					state.stagedNshPkgPath,
-					state.stagedNshPkgSha256,
-					state.stagedNshPkgIdentity,
-				);
-			}
+		const reconciledLast = reconcileColdBootLastCheck(state.lastCheckResult, shellVersion, shellBuild);
+		const lastChanged = reconciledLast !== state.lastCheckResult;
+		if (obsolete) removeStateStagedNshPackage(state, env, platform);
+		if (obsolete || lastChanged || nextRollingHighWater > (state.rollingHighWaterSeq ?? 0)) {
 			return {
 				changed: true,
-				state: { ...state, ...CLEARED_OBSOLETE_SLOT, rollingHighWaterSeq: nextRollingHighWater },
+				state: {
+					...state,
+					...(obsolete ? CLEARED_OBSOLETE_SLOT : {}),
+					rollingHighWaterSeq: nextRollingHighWater,
+					...(lastChanged ? { lastCheckResult: reconciledLast } : {}),
+				},
 			};
-		}
-		if (nextRollingHighWater > (state.rollingHighWaterSeq ?? 0)) {
-			return { changed: true, state: { ...state, rollingHighWaterSeq: nextRollingHighWater } };
 		}
 		return { state, changed: false };
 	}

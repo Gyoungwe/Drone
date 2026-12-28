@@ -8,7 +8,12 @@ import type {
 } from "@gyoungwe/drone-contracts/nsh-protocol";
 import { atomicWriteFileSync } from "../atomic-write";
 import { droneDir } from "../storage/drone-dir";
-import type { StagedFileIdentity } from "./nsh-updater-nshpkg";
+import { compareSemver } from "./nsh-updater";
+import {
+	removeStagedUiNshPackage,
+	resolveNshPkgNextPath,
+	type StagedFileIdentity,
+} from "./nsh-updater-nshpkg";
 
 const STATE_FILENAME = "state.json";
 
@@ -63,9 +68,73 @@ export const CLEARED_OBSOLETE_SLOT: Partial<HotSlotsState> = {
 	activeVersion: null,
 	activeSeq: 0,
 	activeCommitSha: null,
+	previousSlot: null,
 	lastBootedSlot: null,
 	...CLEARED_STAGED_METADATA,
 };
+
+function safeCmpVersion(left: string, right: string): -1 | 0 | 1 | null {
+	try {
+		return compareSemver(left, right);
+	} catch {
+		return null;
+	}
+}
+
+export function removeStateStagedNshPackage(
+	state: HotSlotsState,
+	env: NodeJS.ProcessEnv,
+	platform: NodeJS.Platform,
+): void {
+	if (!state.stagedNshPkgPath || !state.stagedNshPkgSha256 || !state.stagedNshPkgIdentity) return;
+	removeStagedUiNshPackage(state.stagedNshPkgPath, state.stagedNshPkgSha256, state.stagedNshPkgIdentity, {
+		platform,
+		allowedNextPath: resolveNshPkgNextPath(env, platform),
+		forbiddenUiDir: env.DRONE_NSH_UI_DIR,
+	});
+}
+
+export function isActiveSlotObsoleteForColdShell(
+	state: HotSlotsState,
+	shellVersion: string | undefined,
+	shellBuild: number,
+): boolean {
+	if (!state.activeSlot) return false;
+	if (!state.activeVersion) return true;
+	if (!shellVersion) return false;
+	const cmp = safeCmpVersion(state.activeVersion, shellVersion);
+	if (cmp === null || cmp < 0) return true;
+	const channel = state.channel ?? "stable";
+	if (channel !== "rolling" && cmp === 0) return true;
+	return channel === "rolling" && cmp === 0 && shellBuild > 0 && (state.activeSeq ?? 0) <= shellBuild;
+}
+
+export function reconcileColdBootLastCheck(
+	last: UpdateCheckResult | null | undefined,
+	shellVersion: string | undefined,
+	shellBuild: number,
+): UpdateCheckResult | null | undefined {
+	if (!last || !shellVersion) return last;
+	if (!last.shellUpgradeRequired && !last.homebrewUpgradeAvailable && !last.updateAvailable) return last;
+	const cmpLatest = safeCmpVersion(shellVersion, last.latestVersion);
+	const cmpMin = last.minShellVersion ? safeCmpVersion(shellVersion, last.minShellVersion) : 0;
+	if (cmpLatest === null || cmpLatest < 0 || cmpMin === null || cmpMin < 0) return last;
+	if (
+		last.hotUpdateAvailable &&
+		cmpLatest === 0 &&
+		(shellBuild === 0 || (last.latestSeq ?? 0) > shellBuild)
+	) {
+		return last;
+	}
+	return {
+		...last,
+		currentVersion: shellVersion,
+		shellUpgradeRequired: false,
+		homebrewUpgradeAvailable: false,
+		hotUpdateAvailable: false,
+		updateAvailable: false,
+	};
+}
 
 export function normalizeCheckInterval(raw: unknown): UpdateCheckInterval {
 	if (raw === "auto" || raw === "hours" || raw === "daily" || raw === "manual") return raw;

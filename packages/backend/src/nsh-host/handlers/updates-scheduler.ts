@@ -191,14 +191,24 @@ export function buildUpdateStateChangedEvent(params: {
 }): UpdateStateChangedEvent {
 	const { stage, snapshot, activeSessionsCount, notify, superseded } = params;
 	const channel: UpdateChannel = snapshot.channel ?? "stable";
-	const version = snapshot.stagedVersion ?? snapshot.lastResult?.latestVersion ?? snapshot.currentVersion;
-	const seq = snapshot.stagedSeq ?? snapshot.lastResult?.latestSeq ?? snapshot.activeSeq ?? 0;
+	const useStaged = Boolean(snapshot.stagedSlot) && stage !== "cold-update-available";
+	const version =
+		(useStaged ? snapshot.stagedVersion : null) ??
+		snapshot.lastResult?.latestVersion ??
+		snapshot.currentVersion;
+	const seq =
+		(useStaged && snapshot.stagedSeq ? snapshot.stagedSeq : null) ??
+		snapshot.lastResult?.latestSeq ??
+		snapshot.activeSeq ??
+		0;
 	const fallback = sanitizeChangelogMarkdown(snapshot.lastResult?.releaseNotes ?? "");
 	const notesZh = firstNonEmpty(snapshot.notesZh, snapshot.lastResult?.notesZh, fallback);
 	const notesEn = firstNonEmpty(snapshot.notesEn, snapshot.lastResult?.notesEn, fallback);
 	const changelogMarkdown = firstNonEmpty(snapshot.changelogMarkdown, notesZh, notesEn);
 	const changelogCount =
-		snapshot.changelogEntries?.length ?? snapshot.lastResult?.changelogEntries?.length ?? 0;
+		(snapshot.changelogEntries?.length ? snapshot.changelogEntries.length : undefined) ??
+		snapshot.lastResult?.changelogEntries?.length ??
+		0;
 	return {
 		type: "update_state_changed",
 		stage,
