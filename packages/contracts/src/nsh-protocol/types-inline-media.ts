@@ -18,11 +18,28 @@ export interface WorkspaceImageThumbnail {
 	readonly isThumbnail: boolean;
 }
 
+export interface PickedAttachment {
+	readonly id: string;
+	readonly name: string;
+	readonly path: string;
+	readonly kind: "image" | "file";
+	readonly sizeBytes?: number;
+}
+
 export interface WorkspaceReadImageThumbnailInput {
 	readonly path: string;
 	readonly cwd?: string;
 	readonly maxWidth?: number;
 }
+
+export interface WorkspaceReadAttachmentThumbnailInput {
+	readonly path: string;
+	readonly sessionId?: string;
+	readonly cwd?: string;
+	readonly maxWidth?: number;
+}
+
+export type WorkspaceReadAttachmentThumbnailResult = WorkspaceImageThumbnail;
 
 export interface WorkspacePathInput {
 	readonly path: string;
@@ -44,6 +61,9 @@ export interface NshRpcV043Methods {
 		input: WorkspaceReadImageThumbnailInput | string,
 		cwd?: string,
 	) => Promise<WorkspaceImageThumbnail>;
+	"workspace.readAttachmentThumbnail": (
+		input: WorkspaceReadAttachmentThumbnailInput,
+	) => Promise<WorkspaceReadAttachmentThumbnailResult>;
 	"workspace.revealInFolder": (
 		input: WorkspacePathInput | string,
 		cwd?: string,

@@ -38,7 +38,11 @@ const WINDOWS_DEVICE_OR_UNC_RE =
 
 function normalizeAttachmentPath(filePath: string, platform: NodeJS.Platform = process.platform): string {
 	const stripped = platform === "win32" ? filePath.replace(/^[/\\]{2}\?[/\\]/, "") : filePath;
-	const unified = stripped.replaceAll("\\", "/").replace(/\/+$/, "") || "/";
+	const unified =
+		stripped
+			.replaceAll("\\", "/")
+			.replaceAll(/\/{2,}/g, "/")
+			.replace(/\/+$/, "") || "/";
 	return platform === "darwin" || platform === "win32" ? unified.normalize("NFC").toLowerCase() : unified;
 }
 
