@@ -10,6 +10,15 @@ function escapeHtmlAttr(value: string): string {
 	});
 }
 
+function safeScriptJson(value: unknown): string {
+	return JSON.stringify(value)
+		.replaceAll("<", "\\u003c")
+		.replaceAll(">", "\\u003e")
+		.replaceAll("&", "\\u0026")
+		.replaceAll("\u2028", "\\u2028")
+		.replaceAll("\u2029", "\\u2029");
+}
+
 /**
  * Minimal same-origin `/bootstrap` page for Lane 0D handshake:
  * 1. Emits `window.nsh.postMessage({ type: "sidecar:ready", instanceId })`.
@@ -18,7 +27,7 @@ function escapeHtmlAttr(value: string): string {
  */
 export function renderBootstrapHtml(instanceId: string, nonce: string): string {
 	const safeNonce = escapeHtmlAttr(nonce);
-	const safeIdJson = JSON.stringify(instanceId);
+	const safeIdJson = safeScriptJson(instanceId);
 	return `<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -85,10 +94,10 @@ function buildViewerClientScript(viewId: PluginViewerKind, instanceId: string, c
 	const defaultEmpty = viewId === "dataset" ? "选择当前项目的数据整理记录" : "选择当前项目的核验记录";
 	return `(function(){
   'use strict';
-  var VIEW_ID=${JSON.stringify(viewId)};
-  var INSTANCE_ID=${JSON.stringify(instanceId)};
-  var DEFAULT_EMPTY=${JSON.stringify(defaultEmpty)};
-  ${csrfToken ? `if(window.__droneSidecarBridge&&typeof window.__droneSidecarBridge.setCsrfToken==='function'){window.__droneSidecarBridge.setCsrfToken(${JSON.stringify(csrfToken)});}` : ""}
+  var VIEW_ID=${safeScriptJson(viewId)};
+  var INSTANCE_ID=${safeScriptJson(instanceId)};
+  var DEFAULT_EMPTY=${safeScriptJson(defaultEmpty)};
+  ${csrfToken ? `if(window.__droneSidecarBridge&&typeof window.__droneSidecarBridge.setCsrfToken==='function'){window.__droneSidecarBridge.setCsrfToken(${safeScriptJson(csrfToken)});}` : ""}
   var root=document.getElementById('app-root');
   var titleEl=document.getElementById('viewer-title');
   var metaEl=document.getElementById('viewer-meta');

@@ -369,11 +369,15 @@ export class PluginInstallTransactionManager {
 					? target.manifest.skills.map((s) => s.id)
 					: [];
 			if (affected.length > 0) {
+				const projectionRoot = resolveSkillsProjectionRoot(this.agentDir, target.scope, target.projectCwd);
+				const scopedPlugins = nextPlugins.filter(
+					(p) => resolveSkillsProjectionRoot(this.agentDir, p.scope, p.projectCwd) === projectionRoot,
+				);
 				await syncToggledSkillProjections({
-					projectionRoot: resolveSkillsProjectionRoot(this.agentDir, target.scope, target.projectCwd),
+					projectionRoot,
 					pluginsRootDir: this.store.rootDir,
 					componentOwners: current.componentOwners,
-					allPlugins: nextPlugins,
+					allPlugins: scopedPlugins,
 					affectedSkillIds: affected,
 				});
 			}

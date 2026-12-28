@@ -263,7 +263,9 @@ export class SecretInjector {
 			resolved.secret,
 			options?.allowedKeysFilter,
 		);
-		const unregisters = rawSecrets.map((secret) => this.redactor?.register(secret));
+		const unregisters = rawSecrets.map((secret, idx) =>
+			this.redactor?.register(secret, `grant:${grant.grantId}:sec:${idx}`),
+		);
 		const injectedCount = Object.keys(env).length + Object.keys(headers).length;
 		if (options?.targetUrl && injectedCount === 0) {
 			for (const fn of unregisters) fn?.();

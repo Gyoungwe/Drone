@@ -156,6 +156,7 @@ async function handleConnect(
 	if (!provider) throw new NshHostError("INVALID_ARGS", "provider is required");
 	const policy = getTrustedProvider(provider);
 
+	const normalizedConsumerId = normalizeConsumerId(ctx.agentDir, input.consumerId);
 	if (input.method === "oauth" && !input.secret?.trim()) {
 		return startPluginOAuthLoopbackConnect(
 			ctx,
@@ -168,7 +169,7 @@ async function handleConnect(
 				onChanged: (payload) => emitChanged(ctx, payload),
 			},
 			provider,
-			input,
+			{ ...input, ...(normalizedConsumerId ? { consumerId: normalizedConsumerId } : {}) },
 		);
 	}
 
@@ -187,7 +188,6 @@ async function handleConnect(
 					? { accessToken: secretVal }
 					: { apiKey: secretVal, ...(input.metadata ? { extra: input.metadata } : {}) },
 	});
-	const normalizedConsumerId = normalizeConsumerId(ctx.agentDir, input.consumerId);
 	const grant = normalizedConsumerId
 		? await deps.grantService.createGrant({
 				accountId: saved.account.accountId,

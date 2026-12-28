@@ -79,9 +79,9 @@ export function resolveServerIdsForConsumer(
 function pickHighestPriorityGrant(grants: readonly GrantSummaryDto[]): GrantSummaryDto | undefined {
 	return (
 		grants.find((g) => g.status === "paused_domain_drift") ??
+		grants.find((g) => g.status === "active") ??
 		grants.find((g) => g.status === "revoked") ??
 		grants.find((g) => g.status === "expired") ??
-		grants.find((g) => g.status === "active") ??
 		grants[0]
 	);
 }
@@ -104,6 +104,29 @@ function selectRelevantGrant(
 	return pickHighestPriorityGrant(matching);
 }
 
+function collectRedactionSecrets(secret: ResolvedAccountSecret["secret"]): string[] {
+	const out: string[] = [];
+	for (const raw of [secret.apiKey, secret.accessToken, secret.refreshToken, secret.email]) {
+		if (raw) out.push(raw);
+	}
+	for (const [k, v] of Object.entries(secret.extra ?? {})) {
+		if (v && !k.endsWith("_LIBRARY_ID") && !k.endsWith("_LIBRARY_TYPE")) out.push(v);
+	}
+	return out;
+}
+
+function mergeInjectedHeaders(
+	base: Readonly<Record<string, string>> | undefined,
+	injected: Readonly<Record<string, string>>,
+): Record<string, string> {
+	const injectedLower = new Set(Object.keys(injected).map((k) => k.toLowerCase()));
+	const out: Record<string, string> = {};
+	for (const [k, v] of Object.entries(base ?? {})) {
+		if (!injectedLower.has(k.toLowerCase())) out[k] = v;
+	}
+	return { ...out, ...injected };
+}
+
 function applyGrantToEntry(
 	entry: McpServerEntry,
 	grant: GrantSummaryDto,
@@ -121,7 +144,7 @@ function applyGrantToEntry(
 	if ("url" in cfg && cfg.url) {
 		const nextEntry: McpServerEntry = {
 			...entry,
-			config: { ...cfg, headers: { ...(cfg.headers ?? {}), ...injected.headers } },
+			config: { ...cfg, headers: mergeInjectedHeaders(cfg.headers, injected.headers) },
 		};
 		return { allowed: true, entry: nextEntry, injectedCount: injected.injectedCount };
 	}
@@ -148,9 +171,7 @@ export function wirePluginSecurityRuntime(opts: PluginSecurityRuntimeOptions): P
 	const purgeAccount = (accountId: string): void => {
 		const cached = secretCache.get(accountId);
 		if (cached) {
-			for (const raw of [cached.secret.apiKey, cached.secret.accessToken, cached.secret.refreshToken]) {
-				if (raw) redactor.retainRetired(raw);
-			}
+			for (const raw of collectRedactionSecrets(cached.secret)) redactor.retainRetired(raw);
 		}
 		secretCache.delete(accountId);
 		const fns = redactorUnregisters.get(accountId);
@@ -165,10 +186,9 @@ export function wirePluginSecurityRuntime(opts: PluginSecurityRuntimeOptions): P
 		const resolved = await opts.accountStore.resolveSecret(accountId);
 		if (!resolved) return;
 		secretCache.set(accountId, resolved);
-		const fns: Array<() => void> = [];
-		for (const raw of [resolved.secret.apiKey, resolved.secret.accessToken, resolved.secret.refreshToken]) {
-			if (raw) fns.push(redactor.register(raw));
-		}
+		const fns = collectRedactionSecrets(resolved.secret).map((raw, idx) =>
+			redactor.register(raw, `acct:${accountId}:${idx}`),
+		);
 		redactorUnregisters.set(accountId, fns);
 	};
 

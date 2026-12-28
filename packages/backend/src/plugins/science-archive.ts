@@ -10,8 +10,14 @@ export type ScienceArchiveFetcher = (archiveUrl: string) => Promise<Buffer>;
 const SAFE_SKILL_SLUG_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/u;
 const MAX_ARCHIVE_BYTES = 32 * 1024 * 1024;
 const MAX_TAR_BYTES = 64 * 1024 * 1024;
+const MAX_TAR_ENTRIES = 4_096;
+const MAX_SINGLE_TAR_FILE_BYTES = 1024 * 1024;
+const MAX_ARCHIVE_EXTRACTED_FILES = 2_048;
+const MAX_ARCHIVE_EXTRACTED_BYTES = 32 * 1024 * 1024;
 const TAR_BLOCK_SIZE = 512;
 const ARCHIVE_ALLOWED_HOSTS = ["codeload.github.com", "github.com"] as const;
+const FORBIDDEN_TAR_TYPES = new Set(["1", "2", "3", "4", "6"]);
+const ENCODED_TRAVERSAL_RE = /%2e%2e|%2e\.|\.%2e|%2f|%5c|%00/iu;
 
 export function defaultScienceArchiveUrl(): string {
 	return `https://codeload.github.com/${SCIENCE_SKILLS_REPO}/tar.gz/${SCIENCE_SKILLS_COMMIT}`;
@@ -26,30 +32,152 @@ function readTarString(buf: Buffer, offset: number, length: number): string {
 function parseTarOctal(buf: Buffer, offset: number, length: number): number {
 	const raw = readTarString(buf, offset, length).trim().replaceAll(/\0/gu, "");
 	if (!raw) return 0;
+	if (!/^[0-7]+$/u.test(raw)) {
+		throw new NshHostError("INVALID_ARCHIVE", "Malformed tar octal field");
+	}
 	const parsed = Number.parseInt(raw, 8);
-	return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
+	if (!Number.isSafeInteger(parsed) || parsed < 0 || parsed > MAX_TAR_BYTES) {
+		throw new NshHostError("INVALID_ARCHIVE", "Tar entry size out of bounds");
+	}
+	return parsed;
 }
 
 function parsePaxPath(data: Buffer): string | undefined {
-	const text = data.toString("utf8");
 	let idx = 0;
-	while (idx < text.length) {
-		const sp = text.indexOf(" ", idx);
+	while (idx < data.length) {
+		const sp = data.indexOf(0x20, idx);
 		if (sp <= idx) break;
-		const len = Number.parseInt(text.slice(idx, sp), 10);
-		if (!Number.isInteger(len) || len <= 0 || idx + len > text.length) break;
-		const record = text.slice(sp + 1, idx + len).replace(/\n$/u, "");
+		const len = Number.parseInt(data.subarray(idx, sp).toString("ascii"), 10);
+		if (!Number.isInteger(len) || len <= 0 || idx + len > data.length) break;
+		const record = data
+			.subarray(sp + 1, idx + len)
+			.toString("utf8")
+			.replace(/\n$/u, "");
 		if (record.startsWith("path=")) return record.slice("path=".length);
 		idx += len;
 	}
 	return undefined;
 }
 
+function assertSafeArchiveEntryPath(rawPath: string): string[] {
+	if (
+		!rawPath ||
+		rawPath.includes("\0") ||
+		rawPath.includes("\\") ||
+		rawPath.startsWith("/") ||
+		ENCODED_TRAVERSAL_RE.test(rawPath)
+	) {
+		throw new NshHostError("INVALID_PATH", `Unsafe path in science archive: ${rawPath}`);
+	}
+	const trimmed = rawPath.replace(/^\.\/+/u, "").replace(/\/+$/u, "");
+	const parts = trimmed.split("/");
+	if (parts.some((seg) => seg === "..")) {
+		throw new NshHostError("INVALID_PATH", `Path traversal in science archive: ${rawPath}`);
+	}
+	return parts;
+}
+
+function resolveSkillFilePath(rawPath: string): { skillId: string; safeInner: string } | null {
+	const parts = assertSafeArchiveEntryPath(rawPath);
+	const skillsIdx = parts.indexOf("skills");
+	if (skillsIdx < 0 || skillsIdx > 1 || skillsIdx + 2 >= parts.length) return null;
+	const skillId = parts[skillsIdx + 1] ?? "";
+	if (!SAFE_SKILL_SLUG_RE.test(skillId) || skillId.includes("..") || isPrototypeKey(skillId.toLowerCase())) {
+		throw new NshHostError("INVALID_PATH", `Unsafe skill slug in archive: ${skillId}`);
+	}
+	const innerPath = parts.slice(skillsIdx + 2).join("/");
+	if (!innerPath) return null;
+	return { skillId, safeInner: assertSafeTreeRelativePath(innerPath) };
+}
+
+interface TarHeaderInfo {
+	readonly size: number;
+	readonly typeFlag: string;
+	readonly rawPath: string;
+	readonly data: Buffer;
+	readonly nextOffset: number;
+}
+
+function readNextTarRecord(tar: Buffer, offset: number, overridePath?: string): TarHeaderInfo | null {
+	const header = tar.subarray(offset, offset + TAR_BLOCK_SIZE);
+	if (header.every((b) => b === 0)) return null;
+	const dataStart = offset + TAR_BLOCK_SIZE;
+	const size = parseTarOctal(header, 124, 12);
+	const typeFlag = String.fromCharCode(header[156] ?? 0);
+	const name = readTarString(header, 0, 100);
+	const prefix = readTarString(header, 345, 155);
+	const rawPath = overridePath ?? (prefix ? `${prefix}/${name}` : name);
+	const dataEnd = dataStart + size;
+	if (dataEnd > tar.length) {
+		throw new NshHostError("INVALID_ARCHIVE", "Truncated science skills tar archive");
+	}
+	return {
+		size,
+		typeFlag,
+		rawPath,
+		data: tar.subarray(dataStart, dataEnd),
+		nextOffset: dataStart + Math.ceil(size / TAR_BLOCK_SIZE) * TAR_BLOCK_SIZE,
+	};
+}
+
+function parseTarEntries(tar: Buffer): Map<string, Array<{ relativePath: string; content: Buffer }>> {
+	const bySkill = new Map<string, Array<{ relativePath: string; content: Buffer }>>();
+	let offset = 0;
+	let entryCount = 0;
+	let extractedFiles = 0;
+	let extractedBytes = 0;
+	let nextOverridePath: string | undefined;
+
+	while (offset + TAR_BLOCK_SIZE <= tar.length) {
+		const rec = readNextTarRecord(tar, offset, nextOverridePath);
+		nextOverridePath = undefined;
+		if (!rec) break;
+		offset = rec.nextOffset;
+		entryCount += 1;
+		if (entryCount > MAX_TAR_ENTRIES) {
+			throw new NshHostError("INVALID_ARCHIVE", "Science skills archive exceeds maximum tar entry count");
+		}
+		if (rec.typeFlag === "x") {
+			nextOverridePath = parsePaxPath(rec.data);
+			continue;
+		}
+		if (rec.typeFlag === "L") {
+			nextOverridePath = rec.data.toString("utf8").replace(/\0+$/u, "");
+			continue;
+		}
+		if (rec.typeFlag === "g" || rec.typeFlag === "5") {
+			if (rec.typeFlag === "5" && rec.rawPath) assertSafeArchiveEntryPath(rec.rawPath);
+			continue;
+		}
+		if (FORBIDDEN_TAR_TYPES.has(rec.typeFlag)) {
+			throw new NshHostError("INVALID_PATH", `Forbidden tar entry type "${rec.typeFlag}": ${rec.rawPath}`);
+		}
+		if (rec.typeFlag !== "0" && rec.typeFlag !== "\0") continue;
+		const resolved = resolveSkillFilePath(rec.rawPath);
+		if (!resolved) continue;
+		if (rec.size > MAX_SINGLE_TAR_FILE_BYTES) {
+			throw new NshHostError("INVALID_ARCHIVE", `Archive file exceeds size limit: ${rec.rawPath}`);
+		}
+		extractedFiles += 1;
+		extractedBytes += rec.size;
+		if (extractedFiles > MAX_ARCHIVE_EXTRACTED_FILES || extractedBytes > MAX_ARCHIVE_EXTRACTED_BYTES) {
+			throw new NshHostError("INVALID_ARCHIVE", "Archive extracted size or file count exceeds limit");
+		}
+		const list = bySkill.get(resolved.skillId) ?? [];
+		list.push({ relativePath: resolved.safeInner, content: Buffer.from(rec.data) });
+		bySkill.set(resolved.skillId, list);
+	}
+	return bySkill;
+}
+
 /**
  * Pure-JS safe POSIX ustar/PAX tar.gz extractor for `skills/<slug>/**` files.
- * Rejects symlinks, hardlinks, path traversal, and oversized archives.
+ * Rejects symlinks, hardlinks, device nodes, FIFOs, path traversal, and oversized/truncated archives.
  */
 export function extractSkillsFromTarGz(gzipped: Buffer): ReadonlyMap<string, readonly SafeSourceFile[]> {
+	if (gzipped.byteLength > MAX_ARCHIVE_BYTES) {
+		throw new NshHostError("INVALID_ARCHIVE", "Science skills archive exceeds maximum compressed size");
+	}
 	let tar: Buffer;
 	try {
 		tar = gunzipSync(gzipped, { maxOutputLength: MAX_TAR_BYTES });
@@ -58,73 +186,12 @@ export function extractSkillsFromTarGz(gzipped: Buffer): ReadonlyMap<string, rea
 		throw new NshHostError("INVALID_ARCHIVE", `Failed to decompress science skills archive: ${msg}`);
 	}
 
-	const bySkill = new Map<string, Array<{ relativePath: string; content: Buffer }>>();
-	let offset = 0;
-	let nextPaxPath: string | undefined;
-	let nextLongPath: string | undefined;
-
-	while (offset + TAR_BLOCK_SIZE <= tar.length) {
-		const header = tar.subarray(offset, offset + TAR_BLOCK_SIZE);
-		if (header.every((b) => b === 0)) break;
-		offset += TAR_BLOCK_SIZE;
-
-		const size = parseTarOctal(header, 124, 12);
-		const typeFlag = String.fromCharCode(header[156] ?? 0);
-		const name = readTarString(header, 0, 100);
-		const prefix = readTarString(header, 345, 155);
-		const rawPath = nextPaxPath ?? nextLongPath ?? (prefix ? `${prefix}/${name}` : name);
-		nextPaxPath = undefined;
-		nextLongPath = undefined;
-
-		const dataEnd = offset + size;
-		if (dataEnd > tar.length) break;
-		const data = tar.subarray(offset, dataEnd);
-		offset += Math.ceil(size / TAR_BLOCK_SIZE) * TAR_BLOCK_SIZE;
-
-		if (typeFlag === "x") {
-			nextPaxPath = parsePaxPath(data);
-			continue;
-		}
-		if (typeFlag === "L") {
-			nextLongPath = data.toString("utf8").replace(/\0+$/u, "");
-			continue;
-		}
-		// Only accept regular files ('0' or '\0'); ignore directories, symlinks, hardlinks, special files.
-		if (typeFlag !== "0" && typeFlag !== "\0") continue;
-
-		const parts = rawPath.replace(/^\.\/+/u, "").split("/");
-		// GitHub tarballs have a single top-level directory `<repo>-<sha>/skills/<slug>/...`
-		const skillsIdx = parts.indexOf("skills");
-		if (skillsIdx < 0 || skillsIdx + 2 >= parts.length) continue;
-		const skillId = parts[skillsIdx + 1] ?? "";
-		if (
-			!SAFE_SKILL_SLUG_RE.test(skillId) ||
-			skillId.includes("..") ||
-			isPrototypeKey(skillId.toLowerCase())
-		) {
-			continue;
-		}
-		const innerPath = parts.slice(skillsIdx + 2).join("/");
-		if (!innerPath) continue;
-		try {
-			const safeInner = assertSafeTreeRelativePath(innerPath);
-			const list = bySkill.get(skillId) ?? [];
-			list.push({ relativePath: safeInner, content: Buffer.from(data) });
-			bySkill.set(skillId, list);
-		} catch {
-			// Skip unsafe or unsupported paths inside the archive.
-		}
-	}
-
+	const bySkill = parseTarEntries(tar);
 	const validated = new Map<string, readonly SafeSourceFile[]>();
 	for (const [skillId, entries] of bySkill) {
-		try {
-			const checked = validateSourceTreeEntries(entries);
-			if (checked.some((f) => f.relativePath === "SKILL.md")) {
-				validated.set(skillId, checked);
-			}
-		} catch {
-			// Skip individual malformed skills without poisoning the whole archive.
+		const checked = validateSourceTreeEntries(entries);
+		if (checked.some((f) => f.relativePath === "SKILL.md")) {
+			validated.set(skillId, checked);
 		}
 	}
 	return validated;

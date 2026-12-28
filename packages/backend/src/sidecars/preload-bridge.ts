@@ -133,7 +133,7 @@ const PRELOAD_RUNTIME_LINES = [
 	"  var src=vars.variables&&typeof vars.variables==='object'?vars.variables:vars;",
 	"  var root=document.documentElement;",
 	"  Object.keys(src).forEach(function(k){",
-	"    var cssKey=THEME_ALIASES[k]||k;",
+	"    var cssKey=Object.prototype.hasOwnProperty.call(THEME_ALIASES,k)?THEME_ALIASES[k]:k;",
 	"    var v=src[k];",
 	"    if(ALLOWED_VAR.test(cssKey)&&typeof v==='string'&&SAFE_VAL.test(v)&&!BAD_VAL.test(v)){",
 	"      root.style.setProperty(cssKey,v.trim());",
@@ -147,6 +147,7 @@ const PRELOAD_RUNTIME_LINES = [
 	"  }",
 	"}",
 	"window.addEventListener('message',function(ev){",
+	"  if(ev&&ev.origin&&ev.origin!=='null'&&ev.origin!==window.location.origin)return;",
 	"  var msg=ev&&ev.data;",
 	"  if(typeof msg==='string'){try{msg=JSON.parse(msg);}catch(_e){return;}}",
 	"  if(!msg||typeof msg!=='object')return;",
@@ -160,6 +161,7 @@ const PRELOAD_RUNTIME_LINES = [
 	"    window.dispatchEvent(new CustomEvent('drone-sidecar-bootstrap',{detail:msg}));",
 	"  }",
 	"});",
+	"function cleanLine(v,max){return typeof v==='string'?v.replace(/[\\x00-\\x1f\\x7f]/g,'').trim().slice(0,max):'';}",
 	"window.__droneSidecarBridge={",
 	"  instanceId:INSTANCE_ID,",
 	"  applyTheme:applyTheme,",
@@ -170,34 +172,48 @@ const PRELOAD_RUNTIME_LINES = [
 	"    postToHost({type:'sidecar:export_csv',instanceId:INSTANCE_ID});",
 	"  },",
 	"  sendReview:function(payload){",
-	"    if(payload&&typeof payload==='object'){",
-	"      postToHost({",
-	"        type:'sidecar:review_snippet',",
-	"        text:typeof payload.reviewSnippet==='string'?payload.reviewSnippet:'',",
-	"        locator:typeof payload.locator==='string'?payload.locator:'',",
-	"        viewId:payload.viewId,",
-	"        recordId:payload.recordId,",
-	"        sourceId:payload.sourceId,",
-	"        instanceId:INSTANCE_ID",
-	"      });",
-	"    }",
+	"    if(!payload||typeof payload!=='object'||Array.isArray(payload))return Promise.reject(new Error('Invalid review payload'));",
+	"    var text=typeof payload.reviewSnippet==='string'?payload.reviewSnippet.replace(/\\r\\n/g,'\\n').replace(/[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f]/g,'').trim().slice(0,4000):'';",
+	"    var locator=cleanLine(payload.locator,512);",
+	"    if(!text||!locator)return Promise.reject(new Error('Invalid review payload'));",
+	"    var clean={reviewSnippet:text,locator:locator};",
+	"    var viewId=cleanLine(payload.viewId,64);if(viewId)clean.viewId=viewId;",
+	"    var recordId=cleanLine(payload.recordId,128);if(recordId)clean.recordId=recordId;",
+	"    var sourceId=cleanLine(payload.sourceId,128);if(sourceId)clean.sourceId=sourceId;",
+	"    postToHost({",
+	"      type:'sidecar:review_snippet',",
+	"      text:text,",
+	"      locator:locator,",
+	"      viewId:viewId||undefined,",
+	"      recordId:recordId||undefined,",
+	"      sourceId:sourceId||undefined,",
+	"      instanceId:INSTANCE_ID",
+	"    });",
 	"    return fetch('/_sidecar/send-message',{",
 	"      method:'POST',",
 	"      credentials:'same-origin',",
 	"      headers:{'Content-Type':'application/json','X-Drone-CSRF':csrfToken,'X-Drone-Instance':INSTANCE_ID},",
-	"      body:JSON.stringify(payload)",
+	"      body:JSON.stringify(clean)",
 	"    }).then(function(r){return r.json();});",
 	"  }",
 	"};",
 ] as const;
+
+function safeJsLiteral(value: unknown): string {
+	return JSON.stringify(value)
+		.replaceAll("<", "\\u003c")
+		.replaceAll(">", "\\u003e")
+		.replaceAll("\u2028", "\\u2028")
+		.replaceAll("\u2029", "\\u2029");
+}
 
 /** Render the same-origin `/preload.js` theme & host-bridge runtime (zero eval, zero external deps). */
 export function renderPreloadScript(instanceId: string, initialTheme: SidecarThemeTokens): string {
 	return [
 		"(function(){",
 		"'use strict';",
-		`var INSTANCE_ID=${JSON.stringify(instanceId)};`,
-		`var INITIAL_VARS=${JSON.stringify(initialTheme.variables)};`,
+		`var INSTANCE_ID=${safeJsLiteral(instanceId)};`,
+		`var INITIAL_VARS=${safeJsLiteral(initialTheme.variables)};`,
 		...PRELOAD_RUNTIME_LINES,
 		"})();",
 	].join("\n");

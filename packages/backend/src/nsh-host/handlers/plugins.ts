@@ -86,18 +86,24 @@ async function freezeDriftedGrantsOnUpdate(
 	grantService: GrantService | undefined,
 	pluginKey: string,
 	installId: string,
+	prevManifest: DronePluginManifest,
 	nextManifest: DronePluginManifest,
 ): Promise<void> {
 	if (!grantService) return;
+	const consumerIds = new Set<string>([
+		pluginKey,
+		installId,
+		...prevManifest.mcpServers.map((m) => m.id),
+		...nextManifest.mcpServers.map((m) => m.id),
+	]);
 	const seen = new Set<string>();
-	const grants = [
-		...grantService.listGrants({ consumerId: pluginKey }).grants,
-		...grantService.listGrants({ consumerId: installId }).grants,
-	].filter((g) => {
-		if (seen.has(g.grantId)) return false;
-		seen.add(g.grantId);
-		return g.status === "active" || g.status === "paused_domain_drift";
-	});
+	const grants = [...consumerIds]
+		.flatMap((cid) => grantService.listGrants({ consumerId: cid }).grants)
+		.filter((g) => {
+			if (seen.has(g.grantId)) return false;
+			seen.add(g.grantId);
+			return g.status === "active" || g.status === "paused_domain_drift";
+		});
 	if (grants.length === 0) return;
 
 	const providerByCanon = new Map(nextManifest.providers.map((p) => [canonicalizeProviderId(p.provider), p]));
@@ -226,7 +232,12 @@ async function runUpdate(
 	const input = asObj<PluginsUpdateInput>(raw);
 	const existing = tx.store.read().plugins.find((p) => p.installId === input.installId);
 	if (!existing) throw new NshHostError("NOT_FOUND", `Installed plugin not found: ${input.installId}`);
-	const src = input.source ?? existing.sourceKey.replace(/^local:/u, "").replace(/^drone-builtin:\/\//u, "");
+	const src =
+		input.source ??
+		existing.sourceKey
+			.replace(/^local:/u, "")
+			.replace(/^drone-builtin:\/\//u, "")
+			.replace(/^github:/u, "");
 	const { manifest, files } = await resolvePluginSource(ctx, src, undefined, deps, {
 		allowOfflineDegrade: false,
 	});
@@ -238,7 +249,13 @@ async function runUpdate(
 		expectedPreviewDigest: input.previewDigest,
 		installId: existing.installId,
 	});
-	await freezeDriftedGrantsOnUpdate(deps.grantService, res.record.pluginKey, res.record.installId, manifest);
+	await freezeDriftedGrantsOnUpdate(
+		deps.grantService,
+		res.record.pluginKey,
+		res.record.installId,
+		existing.manifest,
+		manifest,
+	);
 	emitChanged(
 		ctx,
 		existing.scope,

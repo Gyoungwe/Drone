@@ -250,6 +250,10 @@ export async function syncToggledSkillProjections(options: {
 		);
 		const st = lstatSync(revisionSkillDir, { throwIfNoEntry: false });
 		if (!st || st.isSymbolicLink() || !st.isDirectory()) continue;
+		await assertNoSymlinkAncestors(revisionSkillDir);
+		if (!isStrictlyInside(realpathSync(revisionSkillDir), realpathSync(options.pluginsRootDir))) {
+			throw new NshHostError("INVALID_PATH", `Revision skill directory escapes plugins root: ${skillId}`);
+		}
 		const entries = await readSafeSourceTree(revisionSkillDir);
 		const prefixed = entries.map((e) => ({
 			...e,

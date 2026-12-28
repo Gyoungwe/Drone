@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
+import { hasControlChar } from "@gyoungwe/drone-contracts";
 import type { PluginScope } from "@gyoungwe/drone-contracts/nsh-protocol";
+import { isBlockedMcpHost, isLoopbackHttpUrl, isPrototypeKey } from "../nsh-host/handlers/settings-guards";
 import { ensureBuiltinMcpEnabled } from "../session-engine/mcp-config";
 import { type McpJsonTarget, updateMcpJson } from "../session-engine/mcp-json-store";
 import type { ComponentKey } from "./component-owners";
@@ -46,6 +48,21 @@ export function deriveInstallId(pluginKey: string, scope: PluginScope, projectCw
 
 const MANAGED_BY_PLUGIN_KEY = "_managedByPlugin";
 const VIRTUAL_VIEWER_MCP_IDS = new Set(["citations_viewer", "curated_dataset_viewer"]);
+const SAFE_MCP_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/u;
+
+function isSafeControlledMcpUrl(rawUrl: string): boolean {
+	const trimmed = rawUrl.trim();
+	if (!trimmed || hasControlChar(trimmed, { includeLineSeparators: true })) return false;
+	let parsed: URL;
+	try {
+		parsed = new URL(trimmed);
+	} catch {
+		return false;
+	}
+	if (parsed.username || parsed.password) return false;
+	if (parsed.protocol === "https:") return !isBlockedMcpHost(parsed.hostname);
+	return parsed.protocol === "http:" && isLoopbackHttpUrl(trimmed, parsed);
+}
 
 function resolveTarget(agentDir: string, scope: "global" | "project", projectCwd?: string): McpJsonTarget {
 	return scope === "project" && projectCwd
@@ -62,18 +79,24 @@ function buildControlledMcpEntry(
 	server: PluginMcpServerDecl,
 ): Record<string, unknown> | null {
 	if (VIRTUAL_VIEWER_MCP_IDS.has(server.id)) return null;
+	if (!SAFE_MCP_ID_RE.test(server.id) || isPrototypeKey(server.id)) return null;
 	if (server.url) {
+		if (!isSafeControlledMcpUrl(server.url)) return null;
 		return {
-			url: server.url,
+			url: server.url.trim(),
 			exposure: server.exposure,
 			enabled: true,
 			[MANAGED_BY_PLUGIN_KEY]: pluginKey,
 		};
 	}
 	if (server.command) {
+		const cmd = server.command.trim();
+		if (!cmd || hasControlChar(cmd, { includeLineSeparators: true })) return null;
+		const args = server.args?.map((a) => String(a)) ?? [];
+		if (args.some((a) => hasControlChar(a, { includeLineSeparators: true }))) return null;
 		return {
-			command: server.command,
-			...(server.args?.length ? { args: [...server.args] } : {}),
+			command: cmd,
+			...(args.length ? { args } : {}),
 			exposure: server.exposure,
 			enabled: true,
 			[MANAGED_BY_PLUGIN_KEY]: pluginKey,
@@ -103,8 +126,8 @@ export async function syncPluginMcpServersOnInstall(
 		const next: Record<string, unknown> = { ...servers };
 		for (const { id, config } of entries) {
 			const existing = asRecord(servers[id]);
-			if (existing && typeof existing[MANAGED_BY_PLUGIN_KEY] !== "string") {
-				// Preserve user-authored MCP server entries without overwriting.
+			if (existing && existing[MANAGED_BY_PLUGIN_KEY] !== manifest.pluginKey) {
+				// Preserve user-authored entries and entries owned by another plugin.
 				continue;
 			}
 			next[id] = config;

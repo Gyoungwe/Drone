@@ -1,6 +1,7 @@
 import { lstat, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
+import { hasControlChar } from "@gyoungwe/drone-contracts";
 import {
 	buildBuiltinPackManifest,
 	type DronePluginManifest,
@@ -14,7 +15,12 @@ import {
 	validateSourceTreeEntries,
 } from "../../plugins";
 import { type NshHostContext, NshHostError } from "../types";
-import { assertNoSymlinkAncestors, assertNotProtectedDir } from "./settings-guards";
+import {
+	assertNoSymlinkAncestors,
+	assertNotProtectedDir,
+	isPrototypeKey,
+	isWithinDirectory,
+} from "./settings-guards";
 import { fetchRemoteSkillBundle } from "./skills-fetch";
 import { isProtectedRoot } from "./workspace";
 
@@ -32,13 +38,25 @@ const GITHUB_OWNER_REPO_REF_RE = /^[^/\s@]+\/[^/\s@]+@/u;
 const GITHUB_REPO_ROOT_URL_RE =
 	/^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/iu;
 
+const ENCODED_PATH_ESCAPE_RE = /%2e%2e|%2e\.|\.%2e|%2f|%5c|%00/iu;
+
+function isSafeRepoSegment(seg: string): boolean {
+	return Boolean(seg && seg !== "." && seg !== ".." && !seg.includes("..") && !isPrototypeKey(seg));
+}
+
 function sanitizeSubPackagePath(raw: string | undefined): string | undefined {
+	if (raw !== undefined && hasControlChar(raw, { includeLineSeparators: true })) {
+		throw new NshHostError("INVALID_ARGS", "subPackage contains control characters");
+	}
 	const cleaned = (raw ?? "")
 		.trim()
 		.replaceAll("\\", "/")
 		.replace(/^\/+|\/+$/gu, "");
 	if (!cleaned || cleaned === ".") return undefined;
-	if (cleaned.split("/").some((seg) => !seg || seg === "." || seg === "..")) {
+	if (
+		ENCODED_PATH_ESCAPE_RE.test(cleaned) ||
+		cleaned.split("/").some((seg) => !seg || seg === "." || seg === ".." || isPrototypeKey(seg))
+	) {
 		throw new NshHostError("INVALID_ARGS", `Invalid subPackage path: ${raw}`);
 	}
 	return cleaned;
@@ -49,10 +67,19 @@ function sanitizeSubPackagePath(raw: string | undefined): string | undefined {
  * Returns `null` when the input is not a remote source (i.e. local filesystem path).
  */
 export function normalizeRemotePluginSource(source: string, subPackage?: string): string | null {
+	if (hasControlChar(source, { includeLineSeparators: true })) {
+		throw new NshHostError("INVALID_ARGS", "Plugin source contains control characters");
+	}
 	const trimmed = source.trim();
 	const sub = sanitizeSubPackagePath(subPackage);
-	if (GITHUB_OWNER_REPO_RE.test(trimmed)) {
-		const base = `https://github.com/${trimmed}`;
+	const ownerRepoMatch = GITHUB_OWNER_REPO_RE.exec(trimmed);
+	if (ownerRepoMatch) {
+		const owner = ownerRepoMatch[1] ?? "";
+		const repo = ownerRepoMatch[2] ?? "";
+		if (!isSafeRepoSegment(owner) || !isSafeRepoSegment(repo)) {
+			throw new NshHostError("INVALID_ARGS", `Invalid GitHub owner/repo source: ${trimmed}`);
+		}
+		const base = `https://github.com/${owner}/${repo}`;
 		return sub ? `${base}/tree/HEAD/${sub}` : base;
 	}
 	if (GITHUB_OWNER_REPO_REF_RE.test(trimmed)) {
@@ -77,7 +104,10 @@ export function expandUserHomePath(rawPath: string): string {
 	return trimmed;
 }
 
-async function resolveSafeLocalPluginDir(rawPath: string): Promise<string> {
+async function resolveSafeLocalPluginDir(rawPath: string, agentDir: string): Promise<string> {
+	if (hasControlChar(rawPath, { includeLineSeparators: true })) {
+		throw new NshHostError("INVALID_PATH", "Plugin path contains invalid control characters");
+	}
 	const expanded = expandUserHomePath(rawPath);
 	if (!isAbsolute(expanded)) {
 		throw new NshHostError(
@@ -95,6 +125,10 @@ async function resolveSafeLocalPluginDir(rawPath: string): Promise<string> {
 	assertNotProtectedDir(realRoot);
 	if (isProtectedRoot(realRoot)) {
 		throw new NshHostError("INVALID_PATH", "Protected directory cannot be used as plugin source");
+	}
+	const realAgentDir = await realpath(resolve(agentDir)).catch(() => resolve(agentDir));
+	if (isWithinDirectory(realRoot, realAgentDir) || isWithinDirectory(realAgentDir, realRoot)) {
+		throw new NshHostError("INVALID_PATH", "Pi agent directory cannot be used as plugin source");
 	}
 	return realRoot;
 }
@@ -145,7 +179,7 @@ export async function resolvePluginSource(
 		};
 	}
 
-	const realRoot = await resolveSafeLocalPluginDir(trimmed);
+	const realRoot = await resolveSafeLocalPluginDir(trimmed, ctx.agentDir);
 	const files = await readSafeSourceTree(realRoot);
 	return {
 		manifest: parsePluginManifestFromTree({

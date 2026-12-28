@@ -301,6 +301,12 @@ export class SidecarSecurityProxy {
 			return;
 		}
 		if (pathname === "/api/csrf") {
+			const site =
+				typeof req.headers["sec-fetch-site"] === "string"
+					? req.headers["sec-fetch-site"].trim().toLowerCase()
+					: "";
+			if (site && site !== "same-origin")
+				return this.sendJson(res, 403, { error: "Same-origin Sec-Fetch-Site required" });
 			return this.sendJson(res, 200, { csrfToken: session.csrfToken, instanceId: this.instanceId });
 		}
 		if (pathname === "/api/state") return this.sendJson(res, 200, this.options.getState());

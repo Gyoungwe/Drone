@@ -15,6 +15,7 @@ import {
 import type { PluginSecurityRuntime } from "../../plugins/runtime-wiring";
 import { type NshHostContext, NshHostError } from "../types";
 import { startOAuthLoopbackServer } from "./oauth-loopback";
+import { sanitizeSecretText } from "./settings-guards";
 
 export interface PluginOAuthFlowDeps {
 	readonly oauthBroker: OAuthBroker;
@@ -94,7 +95,8 @@ function attachLoopbackCompletion(
 			});
 		})
 		.catch(async (err: unknown) => {
-			const message = err instanceof Error ? err.message : String(err);
+			const rawMsg = err instanceof Error ? err.message : String(err);
+			const message = sanitizeSecretText(rawMsg, "OAuth authorization failed");
 			const revision = await deps.getRevision().catch(() => 0);
 			deps.onChanged({
 				scope: input.scope ?? (input.projectCwd ? "project" : "global"),
