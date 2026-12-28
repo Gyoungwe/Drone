@@ -5,6 +5,7 @@ import {
 	CuratedDatasetViewerEngine,
 	dispatchCitationsMcpTool,
 	dispatchDatasetMcpTool,
+	EMPTY_DATASET_PROMPT_ZH,
 	EMPTY_SESSION_PROMPT_ZH,
 	renderBootstrapHtml,
 	renderViewerHtml,
@@ -87,7 +88,7 @@ describe("CuratedDatasetViewerEngine & curated_dataset_viewer MCP protocol", () 
 			projectCwd: "/proj/alpha",
 		});
 
-		expect(engine.getState().emptyPrompt).toBe(EMPTY_SESSION_PROMPT_ZH);
+		expect(engine.getState().emptyPrompt).toBe(EMPTY_DATASET_PROMPT_ZH);
 
 		const opened = dispatchDatasetMcpTool(engine, "open_run", {
 			runId: "run-42",

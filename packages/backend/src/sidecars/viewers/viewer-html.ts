@@ -81,18 +81,21 @@ th,td{padding:7px 10px;border-bottom:1px solid var(--canvas-border,#E4DFD5);text
 th{font-weight:600;background:var(--canvas-bg,#FAF8F3)}
 `;
 
-function buildViewerClientScript(viewId: PluginViewerKind, instanceId: string): string {
+function buildViewerClientScript(viewId: PluginViewerKind, instanceId: string, csrfToken?: string): string {
+	const defaultEmpty = viewId === "dataset" ? "选择当前项目的数据整理记录" : "选择当前项目的核验记录";
 	return `(function(){
   'use strict';
   var VIEW_ID=${JSON.stringify(viewId)};
   var INSTANCE_ID=${JSON.stringify(instanceId)};
+  var DEFAULT_EMPTY=${JSON.stringify(defaultEmpty)};
+  ${csrfToken ? `if(window.__droneSidecarBridge&&typeof window.__droneSidecarBridge.setCsrfToken==='function'){window.__droneSidecarBridge.setCsrfToken(${JSON.stringify(csrfToken)});}` : ""}
   var root=document.getElementById('app-root');
   var titleEl=document.getElementById('viewer-title');
   var metaEl=document.getElementById('viewer-meta');
   function el(tag,cls,txt){var n=document.createElement(tag);if(cls)n.className=cls;if(txt!==undefined)n.textContent=String(txt);return n;}
   function renderEmpty(st){
     root.innerHTML='';
-    var box=el('div','empty',st.emptyPrompt||'选择当前项目的核验记录');
+    var box=el('div','empty',st.emptyPrompt||DEFAULT_EMPTY);
     root.appendChild(box);
   }
   function renderCitations(st){
@@ -120,7 +123,11 @@ function buildViewerClientScript(viewId: PluginViewerKind, instanceId: string): 
     root.innerHTML='';
     var bar=el('div','toolbar');
     var exp=el('button','primary','导出安全 CSV');
-    exp.addEventListener('click',function(){window.location.href='/api/export.csv';});
+    exp.addEventListener('click',function(){
+      if(window.__droneSidecarBridge&&typeof window.__droneSidecarBridge.exportCsv==='function'){
+        window.__droneSidecarBridge.exportCsv();
+      }
+    });
     bar.appendChild(exp);
     root.appendChild(bar);
     var wrap=el('div','table-wrap');
@@ -162,9 +169,11 @@ export function renderViewerHtml(options: {
 	readonly viewId: PluginViewerKind;
 	readonly instanceId: string;
 	readonly nonce: string;
+	readonly csrfToken?: string;
 }): string {
 	const safeNonce = escapeHtmlAttr(options.nonce);
 	const heading = options.viewId === "citations" ? "Citations Viewer" : "Curated Dataset Viewer";
+	const emptyText = options.viewId === "dataset" ? "选择当前项目的数据整理记录" : "选择当前项目的核验记录";
 	return `<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -180,9 +189,9 @@ export function renderViewerHtml(options: {
   <span class="badge" id="viewer-meta">Offline · Same-Origin</span>
 </header>
 <main id="app-root">
-  <div class="empty">选择当前项目的核验记录</div>
+  <div class="empty">${escapeHtmlAttr(emptyText)}</div>
 </main>
-<script nonce="${safeNonce}">${buildViewerClientScript(options.viewId, options.instanceId)}</script>
+<script nonce="${safeNonce}">${buildViewerClientScript(options.viewId, options.instanceId, options.csrfToken)}</script>
 </body>
 </html>`;
 }

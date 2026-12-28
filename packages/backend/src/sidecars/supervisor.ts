@@ -60,8 +60,18 @@ interface ManagedSidecarInstance extends ViewerScope {
 export interface SidecarSupervisorOptions {
 	readonly baseDataDir: string;
 	readonly themePreset?: SidecarThemePreset;
-	readonly onReviewMessage?: (instanceId: string, payload: StructuredReviewPayload) => void;
+	readonly onReviewMessage?: (
+		instanceId: string,
+		payload: StructuredReviewPayload,
+		scope?: ViewerScope,
+	) => void;
 	readonly onStatusChanged?: (status: PluginsSidecarStatusDto) => void;
+}
+
+export function resolveSidecarOwnerPluginKey(pluginKey: string, viewId: PluginViewerKind): string {
+	if (viewId === "citations") return "builtin:literature";
+	if (viewId === "dataset") return "builtin:compute";
+	return pluginKey;
 }
 
 const scopeKey = (i: {
@@ -137,6 +147,7 @@ export class SidecarSupervisor {
 			pluginKey: inst.pluginKey,
 			viewId: inst.viewId,
 			panelKey: inst.panelKey,
+			...(inst.sessionId ? { sessionId: inst.sessionId } : {}),
 			state: inst.state,
 			...(inst.proxy.isListening ? { url: inst.proxy.bootstrapUrl } : {}),
 			...(inst.error ? { error: inst.error } : {}),
@@ -155,20 +166,40 @@ export class SidecarSupervisor {
 		if (input.viewId !== "citations" && input.viewId !== "dataset") {
 			throw new NshHostError("UNSUPPORTED_VIEW", `Unsupported sidecar viewId: ${input.viewId}`);
 		}
+		const ownerPluginKey = resolveSidecarOwnerPluginKey(input.pluginKey.trim(), input.viewId);
+		const themeTokens = buildSidecarThemeTokens(
+			input.themeMode ?? this.options.themePreset ?? "warm-alabaster",
+		);
 		const key = scopeKey({
-			pluginKey: input.pluginKey,
+			pluginKey: ownerPluginKey,
 			viewId: input.viewId,
 			projectCwd: input.cwd,
 			sessionId: input.sessionId,
 		});
 		const existing = this.instances.get(this.byScope.get(key) ?? "");
-		if (existing?.state === "running") return this.toStatusDto(existing);
+		if (existing?.state === "running") {
+			if (input.themeMode) existing.proxy.updateTheme(themeTokens);
+			return this.toStatusDto(existing);
+		}
+		const managed = await this.createManagedInstance(ownerPluginKey, input, themeTokens);
+		this.instances.set(managed.instanceId, managed);
+		this.byScope.set(key, managed.instanceId);
+		const dto = this.toStatusDto(managed);
+		this.options.onStatusChanged?.(dto);
+		return dto;
+	}
+
+	private async createManagedInstance(
+		ownerPluginKey: string,
+		input: PluginsOpenSidecarInput,
+		themeTokens: ReturnType<typeof buildSidecarThemeTokens>,
+	): Promise<ManagedSidecarInstance> {
 		const instanceId = generateOpaqueInstanceId();
 		const dataDir = join(this.options.baseDataDir, instanceId);
 		await mkdir(dataDir, { recursive: true, mode: 0o700 });
 		const scope: ViewerScope = {
 			instanceId,
-			pluginKey: input.pluginKey,
+			pluginKey: ownerPluginKey,
 			viewId: input.viewId,
 			...(input.cwd ? { projectCwd: input.cwd } : {}),
 			...(input.sessionId ? { sessionId: input.sessionId } : {}),
@@ -181,13 +212,13 @@ export class SidecarSupervisor {
 			instanceId,
 			viewId: input.viewId,
 			projectCwd: input.cwd,
-			theme: buildSidecarThemeTokens(this.options.themePreset ?? "warm-alabaster"),
+			theme: themeTokens,
 			artifactRegistry,
 			getState: () => (citations ? citations.getState() : dataset?.getState()),
 			onExportCsv: dataset ? () => dataset.exportCsv() : undefined,
 			onReviewMessage: (p) => {
 				reviewMessages.push(p);
-				this.options.onReviewMessage?.(instanceId, p);
+				this.options.onReviewMessage?.(instanceId, p, scope);
 			},
 			onMutate: (p) => this.handleProxyMutate(citations, dataset, p),
 			subscribeEvents: (l) =>
@@ -199,7 +230,7 @@ export class SidecarSupervisor {
 			await rm(dataDir, { recursive: true, force: true }).catch(() => undefined);
 			throw err;
 		}
-		const managed: ManagedSidecarInstance = {
+		return {
 			...scope,
 			panelKey: `sidecar:${instanceId}`,
 			dataDir,
@@ -210,11 +241,6 @@ export class SidecarSupervisor {
 			reviewMessages,
 			state: "running",
 		};
-		this.instances.set(instanceId, managed);
-		this.byScope.set(key, instanceId);
-		const dto = this.toStatusDto(managed);
-		this.options.onStatusChanged?.(dto);
-		return dto;
 	}
 
 	private handleProxyMutate(
@@ -287,7 +313,7 @@ export class SidecarSupervisor {
 			const review = inst.citations.buildReviewPayload(cid);
 			if (!review) return { ok: false, error: "Claim not found" };
 			inst.reviewMessages.push(review);
-			this.options.onReviewMessage?.(inst.instanceId, review);
+			this.options.onReviewMessage?.(inst.instanceId, review, inst);
 			return { ok: true, revision: inst.citations.getState().revision, data: review };
 		}
 		if (inst.dataset && input.action === "export_csv") {
@@ -311,6 +337,12 @@ export class SidecarSupervisor {
 				? dispatchDatasetMcpTool(inst.dataset, input.action, dsPayload, callerScope)
 				: null;
 		if (!res) return { ok: false, error: `Unsupported action: ${input.action}` };
+		if (
+			res.ok &&
+			(input.action === "load_audit" || input.action === "open_run" || input.action === "update_run")
+		) {
+			this.options.onStatusChanged?.(this.toStatusDto(inst));
+		}
 		const rev = inst.citations ? inst.citations.getState().revision : inst.dataset?.getProgress().revision;
 		return {
 			ok: res.ok,
@@ -342,7 +374,7 @@ export class SidecarSupervisor {
 		return pack.views.map((view) => {
 			const run = [...this.instances.values()].find(
 				(i) =>
-					i.pluginKey === pack.pluginKey &&
+					(i.pluginKey === view.ownerPluginKey || i.pluginKey === pack.pluginKey) &&
 					i.viewId === view.id &&
 					(cwd === undefined || i.projectCwd === cwd),
 			);

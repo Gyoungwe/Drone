@@ -1,4 +1,5 @@
-import type { AccountStore } from "../extensions/account-store";
+import type { GrantSummaryDto } from "@gyoungwe/drone-contracts/nsh-protocol";
+import type { AccountStore, ResolvedAccountSecret } from "../extensions/account-store";
 import { isBlockedEnvKey, isLoopbackHttpUrl, isPrototypeKey } from "../nsh-host/handlers/settings-guards";
 import { type GrantService, normalizeGrantDomain } from "./grant-service";
 import type { StoredGrantRecord } from "./provider-registry";
@@ -99,7 +100,7 @@ function denied(reason: string): InjectionResult {
 }
 
 function buildInjectedMaterial(
-	grant: StoredGrantRecord,
+	grant: Pick<GrantSummaryDto, "delivery" | "envKeys">,
 	secret: {
 		readonly apiKey?: string;
 		readonly accessToken?: string;
@@ -229,17 +230,45 @@ export class SecretInjector {
 		return this.materializeGrant(grant, input.allowedEnvKeys);
 	}
 
-	private async materializeGrant(
-		grant: StoredGrantRecord,
-		allowedKeysFilter?: readonly string[],
-	): Promise<InjectionResult> {
-		if (grant.status !== "active") return denied(`grant_${grant.status}`);
-		const resolved = await this.accountStore.resolveSecret(grant.accountId);
-		if (!resolved) return denied("account_secret_missing");
-
-		const { env, headers, rawSecrets } = buildInjectedMaterial(grant, resolved.secret, allowedKeysFilter);
+	/**
+	 * Synchronously compute scoped env/header injection for an active Grant with a pre-warmed secret,
+	 * verifying `targetUrl` against `grant.domains` and registering plaintext secrets with `SecretRedactor`.
+	 */
+	buildInjectionFromResolved(
+		grant: Pick<GrantSummaryDto, "grantId" | "status" | "domains" | "delivery" | "envKeys"> & {
+			readonly generation?: number;
+		},
+		resolved: ResolvedAccountSecret,
+		options?: { readonly targetUrl?: string; readonly allowedKeysFilter?: readonly string[] },
+	): InjectionResult {
+		if (grant.status !== "active") return denied(grant.status);
+		if (options?.targetUrl) {
+			let normalizedHost: string;
+			try {
+				const parsed = new URL(options.targetUrl);
+				if (parsed.username || parsed.password) return denied("invalid_target_url");
+				if (parsed.protocol === "http:" && !isLoopbackHttpUrl(options.targetUrl, parsed)) {
+					return denied("invalid_target_url");
+				}
+				normalizedHost = normalizeGrantDomain(parsed.origin);
+			} catch {
+				return denied("invalid_target_url");
+			}
+			if (!grant.domains.includes(normalizedHost)) {
+				return denied("target_domain_not_in_grant");
+			}
+		}
+		const { env, headers, rawSecrets } = buildInjectedMaterial(
+			grant,
+			resolved.secret,
+			options?.allowedKeysFilter,
+		);
 		const unregisters = rawSecrets.map((secret) => this.redactor?.register(secret));
 		const injectedCount = Object.keys(env).length + Object.keys(headers).length;
+		if (options?.targetUrl && injectedCount === 0) {
+			for (const fn of unregisters) fn?.();
+			return denied("account_secret_missing");
+		}
 		return {
 			allowed: true,
 			grantId: grant.grantId,
@@ -251,5 +280,15 @@ export class SecretInjector {
 				for (const fn of unregisters) fn?.();
 			},
 		};
+	}
+
+	private async materializeGrant(
+		grant: StoredGrantRecord,
+		allowedKeysFilter?: readonly string[],
+	): Promise<InjectionResult> {
+		if (grant.status !== "active") return denied(`grant_${grant.status}`);
+		const resolved = await this.accountStore.resolveSecret(grant.accountId);
+		if (!resolved) return denied("account_secret_missing");
+		return this.buildInjectionFromResolved(grant, resolved, { allowedKeysFilter });
 	}
 }

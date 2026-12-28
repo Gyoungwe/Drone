@@ -29,6 +29,8 @@ export {
 } from "./viewer-mcp";
 export {
 	buildSafeCsv,
+	EMPTY_DATASET_PROMPT_EN,
+	EMPTY_DATASET_PROMPT_ZH,
 	EMPTY_SESSION_PROMPT_EN,
 	EMPTY_SESSION_PROMPT_ZH,
 	isSameViewerScope,

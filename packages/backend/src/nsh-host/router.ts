@@ -169,6 +169,7 @@ export function createNshRouter(ctx: NshHostContext): NshRouter {
 		accountStore: baseAccountDeps.accountStore,
 		grantService: baseAccountDeps.grantService,
 		pool: hostMcpTransportPool,
+		agentDir: ctx.agentDir,
 	});
 	ctx.onClose?.(() => pluginSecurityRuntime.dispose());
 	const pluginAccountDeps = { ...baseAccountDeps, securityRuntime: pluginSecurityRuntime };
@@ -197,6 +198,7 @@ export function createNshRouter(ctx: NshHostContext): NshRouter {
 				accountResolver: createPluginAccountResolver(ctx.agentDir, pluginAccountDeps),
 				permissionResolver: createPluginPermissionResolver(ctx.agentDir),
 				sidecarResolver: pluginSidecars.sidecarResolver,
+				grantService: pluginAccountDeps.grantService,
 			}),
 			...createPluginAccountHandlers(ctx, pluginAccountDeps),
 			...createPluginPermissionHandlers(ctx),

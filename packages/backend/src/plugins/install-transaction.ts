@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir, readdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -14,14 +14,23 @@ import {
 	reconcileComponentOwners,
 } from "./component-owners";
 import type { DronePluginManifest } from "./manifest";
+import {
+	computePreviewDigest,
+	deriveInstallId,
+	removePluginMcpServersOnRemove,
+	syncPluginMcpServersOnInstall,
+} from "./plugin-mcp-sync";
 import { type InstalledPluginRecord, PluginRegistryStore } from "./registry";
 import {
 	detectPreExistingUserSkills,
 	projectManagedSkills,
 	removeProjectedSkills,
 	resolveSkillsProjectionRoot,
+	syncToggledSkillProjections,
 } from "./science-fetch";
-import { computeTreeDigest, copyStaticSnapshot, type SafeSourceFile } from "./source-tree";
+import { copyStaticSnapshot, type SafeSourceFile } from "./source-tree";
+
+export { computePreviewDigest, deriveInstallId };
 
 export interface TransactionJournalEntry {
 	readonly txId: string;
@@ -56,49 +65,19 @@ export interface RemoveTransactionOutcome {
 	readonly registryRevision: number;
 }
 
-export function computePreviewDigest(input: {
-	readonly manifest: DronePluginManifest;
-	readonly files: readonly SafeSourceFile[];
-	readonly scope: PluginScope;
-	readonly projectCwd?: string;
-}): string {
-	const treeDigest = computeTreeDigest(input.files);
-	const hash = createHash("sha256");
-	hash.update(
-		JSON.stringify({
-			sourceKey: input.manifest.sourceKey,
-			pluginKey: input.manifest.pluginKey,
-			version: input.manifest.version,
-			scope: input.scope,
-			projectCwd: input.projectCwd ?? null,
-			domains: input.manifest.domains,
-			skills: input.manifest.skills.map((s) => s.id),
-			mcpServers: input.manifest.mcpServers.map((m) => m.id),
-			sidecars: input.manifest.sidecars.map((v) => v.id),
-			treeDigest,
-		}),
-	);
-	return hash.digest("hex");
+function toggleSetItem(list: readonly string[], item: string, include: boolean): string[] {
+	const set = new Set(list);
+	if (include) set.add(item);
+	else set.delete(item);
+	return [...set].sort();
 }
 
 function collectManifestComponentKeys(manifest: DronePluginManifest): ComponentKey[] {
-	const keys: ComponentKey[] = [];
-	for (const skill of manifest.skills) keys.push(makeComponentKey("skill", skill.id));
-	for (const mcp of manifest.mcpServers) keys.push(makeComponentKey("mcp", mcp.id));
-	for (const view of manifest.sidecars) keys.push(makeComponentKey("view", view.id));
-	return keys;
-}
-
-export function deriveInstallId(pluginKey: string, scope: PluginScope, projectCwd?: string): string {
-	const hash = createHash("sha256")
-		.update(`${pluginKey}|${scope}|${projectCwd ?? ""}`)
-		.digest("hex")
-		.slice(0, 12);
-	const safeSlug = pluginKey
-		.replaceAll(/[^A-Za-z0-9_-]+/gu, "-")
-		.replaceAll(/^-+|-+$/gu, "")
-		.slice(0, 32);
-	return `${safeSlug || "plugin"}-${hash}`;
+	return [
+		...manifest.skills.map((s) => makeComponentKey("skill", s.id)),
+		...manifest.mcpServers.map((m) => makeComponentKey("mcp", m.id)),
+		...manifest.sidecars.map((v) => makeComponentKey("view", v.id)),
+	];
 }
 
 export class PluginInstallTransactionManager {
@@ -238,6 +217,7 @@ export class PluginInstallTransactionManager {
 		const nextOwners = this.store.read().componentOwners;
 		try {
 			await projectManagedSkills(projectionRoot, input.files, nextOwners);
+			await syncPluginMcpServersOnInstall(this.agentDir, input.manifest, input.scope, input.projectCwd);
 		} catch (err) {
 			this.store.writeLocked({ plugins: current.plugins, componentOwners: current.componentOwners });
 			throw err;
@@ -247,6 +227,7 @@ export class PluginInstallTransactionManager {
 				.filter(([k, r]) => r.managedByDrone && r.owners.includes(installId) && !Object.hasOwn(nextOwners, k))
 				.map(([k]) => k as ComponentKey);
 			await removeProjectedSkills(projectionRoot, dropped);
+			await removePluginMcpServersOnRemove(this.agentDir, dropped, input.scope, input.projectCwd);
 		}
 		return result;
 	}
@@ -337,6 +318,12 @@ export class PluginInstallTransactionManager {
 			);
 			const projectionRoot = resolveSkillsProjectionRoot(this.agentDir, target.scope, target.projectCwd);
 			await removeProjectedSkills(projectionRoot, plan.removableKeys);
+			await removePluginMcpServersOnRemove(
+				this.agentDir,
+				plan.removableKeys,
+				target.scope,
+				target.projectCwd,
+			);
 			await rm(join(this.store.rootDir, installId), { recursive: true, force: true }).catch(() => undefined);
 			return {
 				installId,
@@ -353,35 +340,43 @@ export class PluginInstallTransactionManager {
 		readonly cwd?: string;
 		readonly skillId?: string;
 	}): Promise<{ readonly enabled: boolean; readonly registryRevision: number }> {
-		return this.store.withLock(() => {
+		return this.store.withLock(async () => {
 			const current = this.store.read();
 			const target = current.plugins.find((p) => p.installId === input.installId);
-			if (!target) {
-				throw new NshHostError("NOT_FOUND", `Installed plugin not found: ${input.installId}`);
-			}
-			let updated: InstalledPluginRecord = target;
-			if (input.skillId) {
-				const disabled = new Set(target.disabledSkillIds);
-				if (input.enabled) disabled.delete(input.skillId);
-				else disabled.add(input.skillId);
-				updated = { ...target, disabledSkillIds: [...disabled].sort(), updatedAt: new Date().toISOString() };
-			} else if (input.cwd) {
-				const disabledProjects = new Set(target.disabledProjects);
-				if (input.enabled) disabledProjects.delete(input.cwd);
-				else disabledProjects.add(input.cwd);
-				updated = {
-					...target,
-					disabledProjects: [...disabledProjects].sort(),
-					updatedAt: new Date().toISOString(),
-				};
-			} else {
-				updated = { ...target, enabled: input.enabled, updatedAt: new Date().toISOString() };
-			}
+			if (!target) throw new NshHostError("NOT_FOUND", `Installed plugin not found: ${input.installId}`);
+			const now = new Date().toISOString();
+			const updated: InstalledPluginRecord = input.skillId
+				? {
+						...target,
+						disabledSkillIds: toggleSetItem(target.disabledSkillIds, input.skillId, !input.enabled),
+						updatedAt: now,
+					}
+				: input.cwd
+					? {
+							...target,
+							disabledProjects: toggleSetItem(target.disabledProjects, input.cwd, !input.enabled),
+							updatedAt: now,
+						}
+					: { ...target, enabled: input.enabled, updatedAt: now };
 			const nextPlugins = current.plugins.map((p) => (p.installId === input.installId ? updated : p));
 			const committed = this.store.writeLocked(
 				{ plugins: nextPlugins, componentOwners: current.componentOwners },
 				current.revision,
 			);
+			const affected = input.skillId
+				? [input.skillId]
+				: !input.cwd
+					? target.manifest.skills.map((s) => s.id)
+					: [];
+			if (affected.length > 0) {
+				await syncToggledSkillProjections({
+					projectionRoot: resolveSkillsProjectionRoot(this.agentDir, target.scope, target.projectCwd),
+					pluginsRootDir: this.store.rootDir,
+					componentOwners: current.componentOwners,
+					allPlugins: nextPlugins,
+					affectedSkillIds: affected,
+				});
+			}
 			return { enabled: input.enabled, registryRevision: committed.revision };
 		});
 	}

@@ -2,8 +2,8 @@ import { isPrototypeKey } from "../../nsh-host/handlers/settings-guards";
 import type { StructuredReviewPayload } from "../preload-bridge";
 import {
 	buildSafeCsv,
-	EMPTY_SESSION_PROMPT_EN,
-	EMPTY_SESSION_PROMPT_ZH,
+	EMPTY_DATASET_PROMPT_EN,
+	EMPTY_DATASET_PROMPT_ZH,
 	isSameViewerScope,
 	sanitizeText,
 	ViewerEventHub,
@@ -318,8 +318,8 @@ export class CuratedDatasetViewerEngine {
 		return {
 			viewId: "dataset",
 			empty: this.runId === null,
-			emptyPrompt: EMPTY_SESSION_PROMPT_ZH,
-			emptyPromptEn: EMPTY_SESSION_PROMPT_EN,
+			emptyPrompt: EMPTY_DATASET_PROMPT_ZH,
+			emptyPromptEn: EMPTY_DATASET_PROMPT_EN,
 			runId: this.runId,
 			title: this.title,
 			revision: this.revision,

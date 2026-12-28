@@ -33,6 +33,8 @@ function emitSidecarStatusChanged(
 		instanceId: status.instanceId,
 		viewId: status.viewId,
 		status: status.state,
+		pluginKey: status.pluginKey,
+		...(status.sessionId ? { sessionId: status.sessionId } : {}),
 	});
 }
 
@@ -65,6 +67,19 @@ export function createPluginSidecarHandlers(
 		existingSupervisor ??
 		new SidecarSupervisor({
 			baseDataDir: join(ctx.agentDir, "drone", "sidecars"),
+			onReviewMessage: (instanceId, payload, scope) => {
+				ctx.emitEvent({
+					type: "sidecar.reviewSnippet",
+					instanceId,
+					...(scope?.pluginKey ? { pluginKey: scope.pluginKey } : {}),
+					...(payload.viewId || scope?.viewId ? { viewId: payload.viewId ?? scope?.viewId } : {}),
+					...(scope?.sessionId ? { sessionId: scope.sessionId } : {}),
+					text: payload.reviewSnippet,
+					locator: payload.locator,
+					...(payload.recordId ? { recordId: payload.recordId } : {}),
+					...(payload.sourceId ? { sourceId: payload.sourceId } : {}),
+				});
+			},
 			onStatusChanged: (status) => {
 				eventRevision += 1;
 				emitSidecarStatusChanged(ctx, status, "project", eventRevision);
@@ -88,6 +103,7 @@ export function createPluginSidecarHandlers(
 				viewId: input.viewId,
 				cwd: input.cwd ?? ctx.defaultCwd,
 				...(input.sessionId ? { sessionId: input.sessionId } : {}),
+				...(input.themeMode ? { themeMode: input.themeMode } : {}),
 			});
 			const issued = supervisor.issueBootstrapTicket(opened.instanceId);
 			return { ...opened, bootstrapTicket: issued.ticket, csrfToken: issued.csrfToken };

@@ -2,6 +2,8 @@ import type { PluginViewerKind } from "@gyoungwe/drone-contracts/nsh-protocol";
 
 export const EMPTY_SESSION_PROMPT_ZH = "选择当前项目的核验记录";
 export const EMPTY_SESSION_PROMPT_EN = "Select a verification record in the current project";
+export const EMPTY_DATASET_PROMPT_ZH = "选择当前项目的数据整理记录";
+export const EMPTY_DATASET_PROMPT_EN = "Select a curated dataset record in the current project";
 
 /** Characters that trigger spreadsheet formula evaluation in Excel / Calc / Sheets. */
 const FORMULA_PREFIX_PATTERN = /^[\s]*["]?[\s]*[=+\-@\t\r]/u;

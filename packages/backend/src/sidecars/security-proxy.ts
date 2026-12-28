@@ -280,14 +280,28 @@ export class SidecarSecurityProxy {
 	private async handleGet(req: IncomingMessage, res: ServerResponse, pathname: string): Promise<void> {
 		const originErr = this.verifyOrigin(req, false);
 		if (originErr) return this.sendJson(res, 403, { error: originErr });
-		if (!this.ticketStore.verifySessionCookie(req.headers.cookie)) {
+		const session = this.ticketStore.verifySessionCookie(req.headers.cookie);
+		if (!session) {
 			return this.sendJson(res, 401, { error: "Missing or invalid instance session cookie" });
 		}
 		const nonce = generateCspNonce();
 		if (pathname === "/") {
-			res.writeHead(200, this.secHeaders(nonce, "text/html; charset=utf-8"));
-			res.end(renderViewerHtml({ viewId: this.options.viewId, instanceId: this.instanceId, nonce }));
+			res.writeHead(
+				200,
+				this.secHeaders(nonce, "text/html; charset=utf-8", { "X-Drone-CSRF": session.csrfToken }),
+			);
+			res.end(
+				renderViewerHtml({
+					viewId: this.options.viewId,
+					instanceId: this.instanceId,
+					nonce,
+					csrfToken: session.csrfToken,
+				}),
+			);
 			return;
+		}
+		if (pathname === "/api/csrf") {
+			return this.sendJson(res, 200, { csrfToken: session.csrfToken, instanceId: this.instanceId });
 		}
 		if (pathname === "/api/state") return this.sendJson(res, 200, this.options.getState());
 		if (pathname === "/api/stream") {
