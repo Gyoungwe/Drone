@@ -39,11 +39,14 @@ afterEach(() => {
 	}
 });
 
-function installManagedBin(agentDir: string): string {
+function installManagedBin(
+	agentDir: string,
+	platform: "darwin" | "win32" = process.platform === "win32" ? "win32" : "darwin",
+): string {
 	const content = "#!/bin/sh\necho ok\n";
 	const archKey = process.arch === "x64" ? "x64" : "arm64";
 	mkdirSync(managedAgentDesktopDir(agentDir), { recursive: true, mode: 0o700 });
-	const binPath = managedAgentDesktopBinaryPath(agentDir, "darwin");
+	const binPath = managedAgentDesktopBinaryPath(agentDir, platform);
 	writeFileSync(binPath, content, { mode: 0o755 });
 	chmodSync(binPath, 0o755);
 	writeFileSync(
@@ -51,9 +54,9 @@ function installManagedBin(agentDir: string): string {
 		JSON.stringify({
 			schemaVersion: 1,
 			version: "1.4.1",
-			archiveSha256: AGENT_DESKTOP_MANIFEST[`darwin/${archKey}`].sha256,
+			archiveSha256: AGENT_DESKTOP_MANIFEST[`${platform}/${archKey}`].sha256,
 			binarySha256: sha256Hex(Buffer.from(content)),
-			platform: "darwin",
+			platform,
 			arch: archKey,
 			installedAt: new Date().toISOString(),
 		}),
@@ -193,7 +196,7 @@ describe("P0-3 structured computerUseAction across tool_result, toolStep & repla
 describe("P0-1 & P0-4 RPC contract, opSeq race protection & single-entry toggle", () => {
 	it("invokes permissions & list-windows without --json, handles error envelopes and empty arrays, and rejects settings.patch computerUseEnabled", async () => {
 		const agentDir = makeTmp();
-		installManagedBin(agentDir);
+		installManagedBin(agentDir, "darwin");
 		const execFileImpl = vi.fn(async (_cmd: string, args: readonly string[]) => {
 			expect(args).not.toContain("--json");
 			if (args[0] === "permissions") {
