@@ -2,6 +2,7 @@ import type {
 	SessionEvent,
 	AskRequest as SharedAskRequest,
 	PermissionRequest as SharedPermissionRequest,
+	PermissionResolved as SharedPermissionResolved,
 } from "@drone/shared";
 import { extractTodos, newPromptIds, TODO_TOOL_NAME } from "@drone/shared";
 import type { BackendServices } from "../create-backend";
@@ -40,6 +41,7 @@ import { resolveLiveSessionCwd, TurnInlineImagesTracker } from "./turn-inline-im
 import type {
 	AskRequest,
 	DroneEvent,
+	PermissionDecision,
 	PermissionRequest,
 	ProcessTraceStep,
 	SubagentHandoffSnapshot,
@@ -59,6 +61,12 @@ export function mapAskRequest(req: SharedAskRequest): AskRequest {
 			multiSelect: q.type === "multi",
 		})),
 	};
+}
+
+function mapResolvedDecision(res: SharedPermissionResolved): PermissionDecision {
+	if (!res.answered || res.answer === "deny") return "deny";
+	if (res.answer === "allowAlways") return "always";
+	return res.answer === "allowSession" ? "session" : "once";
 }
 
 export function mapPermissionRequest(req: SharedPermissionRequest): PermissionRequest {
@@ -365,9 +373,9 @@ export function bridgeBackendEvents(
 		);
 	if (backend.approvals?.onResolved)
 		unsubs.push(
-			backend.approvals.onResolved((res) => {
-				if (!res.answered) emit({ type: "permission_resolved", requestId: res.requestId, decision: "deny" });
-			}),
+			backend.approvals.onResolved((res) =>
+				emit({ type: "permission_resolved", requestId: res.requestId, decision: mapResolvedDecision(res) }),
+			),
 		);
 	if (backend.computeAdapter?.onJobUpdated)
 		unsubs.push(

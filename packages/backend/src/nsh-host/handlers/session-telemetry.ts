@@ -230,7 +230,11 @@ function attachBackendListeners(
 		backend.approvals?.onResolved?.((r) => {
 			const decided = store.pendingDecisions.get(r.requestId);
 			store.pendingDecisions.delete(r.requestId);
-			collector.recordPermissionResolved(r.sessionId, r.requestId, decided ?? r.answered);
+			collector.recordPermissionResolved(
+				r.sessionId,
+				r.requestId,
+				decided ?? (r.answered && r.answer !== "deny"),
+			);
 		}),
 	);
 	store.unsubs.push(...local);

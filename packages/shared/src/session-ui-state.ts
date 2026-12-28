@@ -65,6 +65,7 @@ export interface PermissionResolved {
 	sessionId: string;
 	requestId: string;
 	answered: boolean;
+	answer?: PermissionAnswer;
 }
 
 /** 权限门控配置（enabled=false = 手改 permissions.json 卸载内置门控的隐藏逃生舱，UI 无入口） */

@@ -50,6 +50,13 @@ export interface PermissionEvalDeps {
 	readonly getMcpToolMeta?: (toolName: string) => McpToolPolicyMeta | undefined;
 }
 
+const SHELL_TOOLS = new Set(["bash", "exec"]);
+
+function permissionKindForTool(toolName: string, isPath: boolean, hasBashResult: boolean) {
+	if (isPath) return "path" as const;
+	return hasBashResult || SHELL_TOOLS.has(toolName) ? ("command" as const) : ("other" as const);
+}
+
 interface PromptPermissionOpts {
 	projectRoot: string | null;
 	input: Record<string, unknown>;
@@ -90,7 +97,7 @@ async function promptForPermission(
 		.filter(Boolean)
 		.join("\n\n");
 	const meta: PermissionRequestMeta = {
-		kind: isPath ? "path" : "command",
+		kind: permissionKindForTool(event.toolName, isPath, Boolean(bashResult)),
 		...(irreversible || bashAsk?.sessionOnly || opts.sessionOnly ? { sessionOnly: true } : {}),
 	};
 	let allowed = false;
@@ -246,7 +253,11 @@ async function applyTaintGuard(
 	);
 	if (decision.action === "deny") return { block: true, reason: decision.reason };
 	const title = `[Tainted] ${suggestPattern(event.toolName, input)}`;
-	const meta: PermissionRequestMeta = { kind: "command", explicit: true, sessionOnly: true };
+	const meta: PermissionRequestMeta = {
+		kind: permissionKindForTool(event.toolName, PATH_TOOLS.has(event.toolName), false),
+		explicit: true,
+		sessionOnly: true,
+	};
 	let allowed = false;
 	try {
 		allowed = deps.confirm

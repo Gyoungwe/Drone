@@ -109,7 +109,7 @@ export class ApprovalService {
 			gate.respond(requestId, answer);
 			const sessionId = gate.getSessionId();
 			for (const id of before) {
-				if (!gate.getRequest(id)) this.dispatchResolved({ sessionId, requestId: id, answered: true });
+				if (!gate.getRequest(id)) this.dispatchResolved({ sessionId, requestId: id, answered: true, answer });
 			}
 			if (answer === "allowAlways")
 				this.options.onDecision?.({ sessionId, requestId, answer, title: request.title, meta: request.meta });

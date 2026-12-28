@@ -34,7 +34,7 @@ function createMcpGateRunner(
 	const confirms: Array<{
 		title: string;
 		message: string;
-		meta?: { sessionOnly?: boolean; explicit?: boolean };
+		meta?: { kind?: string; sessionOnly?: boolean; explicit?: boolean };
 	}> = [];
 	const { gate } = makePermissionGateExtensions(agentDir, {
 		projectRoot: options.projectRoot,
@@ -230,6 +230,43 @@ it("blocks node .../agent-desktop/bin/cli.js (P0-1), 53-char truncated Pi tool n
 			});
 		}
 		expect(taintedRunner.confirms).toHaveLength(0);
+	} finally {
+		rmSync(agentDir, { recursive: true, force: true });
+		rmSync(proj, { recursive: true, force: true });
+	}
+});
+
+it("classifies destructive MCP tools as kind=other while keeping bash and exec as kind=command (i664)", async () => {
+	const agentDir = mkdtempSync(join(tmpdir(), "host-gate-kind-agent-"));
+	const proj = mkdtempSync(join(tmpdir(), "host-gate-kind-proj-"));
+	mkdirSync(join(agentDir, "drone"), { recursive: true });
+	writeFileSync(
+		join(agentDir, "drone", "permissions.json"),
+		JSON.stringify({ rules: { bash: "ask", exec: "ask" } }),
+	);
+	try {
+		const runner = createMcpGateRunner(agentDir, {
+			projectRoot: proj,
+			cwd: proj,
+			mode: "default",
+			tools: [
+				{
+					name: "mcp__tooluniverse__execute_tool",
+					annotations: { destructiveHint: true },
+				},
+			],
+		});
+		await expect(
+			runner.run("mcp__tooluniverse__execute_tool", { tool_name: "openalex_search_works" }),
+		).resolves.toMatchObject({ block: true });
+		await expect(runner.run("bash", { command: "rm -rf /tmp/demo" })).resolves.toMatchObject({ block: true });
+		await expect(runner.run("exec", { command: "echo hi" })).resolves.toMatchObject({ block: true });
+
+		expect(runner.confirms).toHaveLength(3);
+		expect(runner.confirms[0]?.meta).toMatchObject({ kind: "other", sessionOnly: true });
+		expect(runner.confirms[0]?.title).toBe("mcp__tooluniverse__execute_tool");
+		expect(runner.confirms[1]?.meta).toMatchObject({ kind: "command" });
+		expect(runner.confirms[2]?.meta).toMatchObject({ kind: "command" });
 	} finally {
 		rmSync(agentDir, { recursive: true, force: true });
 		rmSync(proj, { recursive: true, force: true });
