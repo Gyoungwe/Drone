@@ -1,6 +1,18 @@
-import type { DispatchEvent } from "@drone/shared";
+import type {
+	DispatchEvent,
+	AskRequest as SharedAskRequest,
+	PermissionRequest as SharedPermissionRequest,
+	PermissionResolved as SharedPermissionResolved,
+} from "@drone/shared";
 import type { BackendServices } from "../create-backend";
-import type { DroneEvent, ScheduleRunUpdatedEvent } from "./types";
+import type { SessionActivityTracker } from "./activity-classifier";
+import type {
+	AskRequest,
+	DroneEvent,
+	PermissionDecision,
+	PermissionRequest,
+	ScheduleRunUpdatedEvent,
+} from "./types";
 
 const SCHEDULE_RUN_KINDS = new Set<DispatchEvent["kind"]>(["started", "completed", "failed", "skipped"]);
 
@@ -97,4 +109,79 @@ export function subscribeScheduleBridgeEvents(
 			if (mapped) emit(mapped);
 		}),
 	);
+}
+
+function emitWaitActivityChange(
+	tracker: SessionActivityTracker,
+	sessionId: string,
+	requestId: string,
+	entering: boolean,
+	emit: (event: DroneEvent) => void,
+): void {
+	if (!sessionId) return;
+	const prev = tracker.get(sessionId);
+	const next = entering
+		? tracker.onWaitingUser(sessionId, requestId)
+		: tracker.onWaitingUserResolved(sessionId, requestId);
+	if (!next || (prev?.kind === next.kind && prev?.label === next.label)) return;
+	emit({
+		type: "tool_stage",
+		sessionId,
+		stage: next.label,
+		phase: "running",
+		activityKind: next.kind,
+		activityLabel: next.label,
+	});
+}
+
+/** Subscribes ask/permission request & resolution streams and syncs `waiting_user` live activity. */
+export function subscribeApprovalAndAskBridgeEvents(
+	backend: Partial<BackendServices>,
+	emit: (event: DroneEvent) => void,
+	tracker: SessionActivityTracker,
+	unsubs: Array<() => void>,
+	mappers: {
+		mapAskRequest: (req: SharedAskRequest) => AskRequest;
+		mapPermissionRequest: (req: SharedPermissionRequest) => PermissionRequest;
+		mapResolvedDecision: (res: SharedPermissionResolved) => PermissionDecision;
+	},
+): void {
+	const pushWait = (ev: DroneEvent, sid: string, rid: string, enter: boolean) => {
+		emit(ev);
+		emitWaitActivityChange(tracker, sid, rid, enter, emit);
+	};
+	if (backend.sessions?.onAskRequest)
+		unsubs.push(
+			backend.sessions.onAskRequest((r) =>
+				pushWait({ type: "ask_request", request: mappers.mapAskRequest(r) }, r.sessionId, r.id, true),
+			),
+		);
+	if (backend.sessions?.onAskResolved)
+		unsubs.push(
+			backend.sessions.onAskResolved(({ sessionId, requestId }) =>
+				pushWait({ type: "ask_resolved", sessionId, requestId }, sessionId, requestId, false),
+			),
+		);
+	if (backend.approvals?.onRequest)
+		unsubs.push(
+			backend.approvals.onRequest((r) =>
+				pushWait(
+					{ type: "permission_request", request: mappers.mapPermissionRequest(r) },
+					r.sessionId,
+					r.id,
+					true,
+				),
+			),
+		);
+	if (backend.approvals?.onResolved)
+		unsubs.push(
+			backend.approvals.onResolved((r) =>
+				pushWait(
+					{ type: "permission_resolved", requestId: r.requestId, decision: mappers.mapResolvedDecision(r) },
+					r.sessionId,
+					r.requestId,
+					false,
+				),
+			),
+		);
 }

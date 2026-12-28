@@ -120,6 +120,7 @@ export function sessionManageHandlers(
 			}
 			await view.sessions.deleteSession(meta.sessionId, meta.sessionFile);
 			fresh.delete(meta.sessionId);
+			ctx.activityTracker?.clearSession(meta.sessionId);
 			return { deleted: true, sessionId: meta.sessionId };
 		},
 

@@ -10,7 +10,12 @@ import type {
 } from "./client-types.ts";
 import type { NshRemoteRpcMethods, RemoteBindingUpdatedEvent } from "./remote-types.ts";
 import type { ResearchPlanUpdatedEvent } from "./research-plan-types.ts";
-import type { LocalLayaStatusView, LocalLayaUpdateCheckResult, TodoItem } from "./shared-types.ts";
+import type {
+	LocalLayaStatusView,
+	LocalLayaUpdateCheckResult,
+	SessionActivityKind,
+	TodoItem,
+} from "./shared-types.ts";
 import type { AuthLoginEvent, NshAuthRpcMethods } from "./types-auth.ts";
 import type { ScheduleEvent, ScheduleRunRecord } from "./types-calendar.ts";
 import type { ChatInlineImage } from "./types-inline-media.ts";
@@ -70,7 +75,6 @@ export interface BuiltinExtensionInfo {
 	description: string;
 	enabled: boolean;
 }
-
 export interface LocalExtensionEntry {
 	source: string;
 	id: string;
@@ -248,26 +252,22 @@ export interface FastBrainCorpusStats {
 }
 
 export type FastBrainCorpusExportMode = "clean-open" | "all";
-
 export interface FastBrainCorpusExportResult {
 	readonly canceled: boolean;
 	readonly path?: string;
 	readonly count: number;
 	readonly mode: FastBrainCorpusExportMode;
 }
-
 export interface FastBrainCorpusClearResult {
 	readonly cleared: number;
 	readonly corpusStats: FastBrainCorpusStats;
 }
-
 export interface FastBrainPatchInput {
 	readonly mode?: "local" | "jev" | null;
 	readonly model?: string;
 	readonly points?: Partial<Record<FastBrainDecisionPointKey, boolean>>;
 	readonly corpusCaptureEnabled?: boolean;
 }
-
 export interface FastBrainStatus {
 	installed: boolean;
 	mode: "local" | "jev" | null;
@@ -303,7 +303,6 @@ export interface MobileLinkDevice {
 	lastSeenAt?: string;
 	online: boolean;
 }
-
 export interface MobileLinkStatus {
 	enabled: boolean;
 	connectedDevices: number;
@@ -313,7 +312,6 @@ export interface MobileLinkStatus {
 	pairingUrl?: string;
 	devices?: MobileLinkDevice[];
 }
-
 export type DroneEvent =
 	| { type: "context_evaporated"; sessionId: string; count: number }
 	| {
@@ -336,6 +334,8 @@ export type DroneEvent =
 			stage: string;
 			phase: "running" | "done" | "error";
 			progress?: number;
+			readonly activityKind?: SessionActivityKind;
+			readonly activityLabel?: string;
 	  }
 	| { type: "ask_request"; request: AskRequest }
 	| { type: "ask_resolved"; sessionId: string; requestId: string }
