@@ -236,37 +236,108 @@ it("blocks node .../agent-desktop/bin/cli.js (P0-1), 53-char truncated Pi tool n
 	}
 });
 
-it("classifies destructive MCP tools as kind=other while keeping bash and exec as kind=command (i664)", async () => {
+const KIND_RULES = {
+	bash: "ask",
+	BASH: "ask",
+	exec: "ask",
+	Exec: "ask",
+	powershell: "ask",
+	PowerShell: "ask",
+	shell: "ask",
+	run_command: "ask",
+	terminal: "ask",
+	python: "ask",
+	codemode: "ask",
+	mcp__local__run_command: "ask",
+	mcp__host__exec: "ask",
+	mcp__python_docs__search: "ask",
+} as const;
+
+const COMMAND_TOOL_CASES = [
+	["bash", { command: "rm -rf /tmp/demo" }],
+	["BASH", { command: "echo hi" }],
+	["exec", { command: "echo hi" }],
+	["Exec", { command: "echo hi" }],
+	["powershell", { command: "Get-Process" }],
+	["PowerShell", { command: "Get-Process" }],
+	["shell", { command: "id" }],
+	["run_command", { command: "ls" }],
+	["terminal", { command: "ls" }],
+	["python", { code: "print(1)" }],
+	["codemode", { code: "1+1" }],
+	["mcp__local__run_command", { cmd: "ls" }],
+	["mcp__host__exec", { cmd: "id" }],
+] as const;
+
+it("classifies non-shell MCP tools as kind=other while keeping shell/code execution tools and case variants as kind=command (i664)", async () => {
 	const agentDir = mkdtempSync(join(tmpdir(), "host-gate-kind-agent-"));
 	const proj = mkdtempSync(join(tmpdir(), "host-gate-kind-proj-"));
 	mkdirSync(join(agentDir, "drone"), { recursive: true });
-	writeFileSync(
-		join(agentDir, "drone", "permissions.json"),
-		JSON.stringify({ rules: { bash: "ask", exec: "ask" } }),
-	);
+	writeFileSync(join(agentDir, "drone", "permissions.json"), JSON.stringify({ rules: KIND_RULES }));
 	try {
 		const runner = createMcpGateRunner(agentDir, {
 			projectRoot: proj,
 			cwd: proj,
 			mode: "default",
-			tools: [
-				{
-					name: "mcp__tooluniverse__execute_tool",
-					annotations: { destructiveHint: true },
-				},
-			],
+			tools: [{ name: "mcp__tooluniverse__execute_tool", annotations: { destructiveHint: true } }],
 		});
 		await expect(
 			runner.run("mcp__tooluniverse__execute_tool", { tool_name: "openalex_search_works" }),
 		).resolves.toMatchObject({ block: true });
-		await expect(runner.run("bash", { command: "rm -rf /tmp/demo" })).resolves.toMatchObject({ block: true });
-		await expect(runner.run("exec", { command: "echo hi" })).resolves.toMatchObject({ block: true });
+		await expect(runner.run("mcp__python_docs__search", { q: "asyncio" })).resolves.toMatchObject({
+			block: true,
+		});
+		for (const [toolName, input] of COMMAND_TOOL_CASES) {
+			await expect(runner.run(toolName, input)).resolves.toMatchObject({ block: true });
+		}
 
-		expect(runner.confirms).toHaveLength(3);
+		expect(runner.confirms).toHaveLength(2 + COMMAND_TOOL_CASES.length);
 		expect(runner.confirms[0]?.meta).toMatchObject({ kind: "other", sessionOnly: true });
 		expect(runner.confirms[0]?.title).toBe("mcp__tooluniverse__execute_tool");
-		expect(runner.confirms[1]?.meta).toMatchObject({ kind: "command" });
-		expect(runner.confirms[2]?.meta).toMatchObject({ kind: "command" });
+		expect(runner.confirms[1]?.meta).toMatchObject({ kind: "other" });
+		for (let i = 0; i < COMMAND_TOOL_CASES.length; i += 1) {
+			expect(runner.confirms[2 + i]?.meta, `tool=${COMMAND_TOOL_CASES[i]?.[0]}`).toMatchObject({
+				kind: "command",
+			});
+		}
+	} finally {
+		rmSync(agentDir, { recursive: true, force: true });
+		rmSync(proj, { recursive: true, force: true });
+	}
+});
+
+it("keeps tainted exec tools as kind=command and tainted non-exec MCP tools as kind=other with explicit+sessionOnly (i664)", async () => {
+	const agentDir = mkdtempSync(join(tmpdir(), "host-gate-taint-kind-agent-"));
+	const proj = mkdtempSync(join(tmpdir(), "host-gate-taint-kind-proj-"));
+	mkdirSync(join(agentDir, "drone"), { recursive: true });
+	try {
+		const taintedRunner = createMcpGateRunner(agentDir, {
+			projectRoot: proj,
+			cwd: proj,
+			mode: "fullAccess",
+			getTaint: () => ({ tainted: true, taintSources: ["untrusted.html"], interactive: true }),
+		});
+		await expect(taintedRunner.run("codemode", { code: "1+1" })).resolves.toMatchObject({ block: true });
+		await expect(taintedRunner.run("powershell", { command: "dir" })).resolves.toMatchObject({ block: true });
+		await expect(taintedRunner.run("mcp__zotero__search", { q: "x" })).resolves.toMatchObject({
+			block: true,
+		});
+		expect(taintedRunner.confirms).toHaveLength(3);
+		expect(taintedRunner.confirms[0]?.meta).toMatchObject({
+			kind: "command",
+			explicit: true,
+			sessionOnly: true,
+		});
+		expect(taintedRunner.confirms[1]?.meta).toMatchObject({
+			kind: "command",
+			explicit: true,
+			sessionOnly: true,
+		});
+		expect(taintedRunner.confirms[2]?.meta).toMatchObject({
+			kind: "other",
+			explicit: true,
+			sessionOnly: true,
+		});
 	} finally {
 		rmSync(agentDir, { recursive: true, force: true });
 		rmSync(proj, { recursive: true, force: true });

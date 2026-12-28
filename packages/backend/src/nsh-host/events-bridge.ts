@@ -75,7 +75,7 @@ export function mapPermissionRequest(req: SharedPermissionRequest): PermissionRe
 		sessionId: req.sessionId,
 		action: req.kind ?? "tool",
 		subject: req.title,
-		risk: req.kind === "command" ? "high" : "medium",
+		risk: req.kind === "command" || req.sessionOnly === true ? "high" : "medium",
 		sessionOnly: req.sessionOnly,
 		explicit: req.explicit,
 		sessionScope: req.sessionScope,
