@@ -1,8 +1,9 @@
-import { existsSync, lstatSync } from "node:fs";
-import { mkdir, rm } from "node:fs/promises";
-import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { lstatSync, realpathSync } from "node:fs";
+import { mkdir, rename, rm } from "node:fs/promises";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import type { PluginScope } from "@gyoungwe/drone-contracts/nsh-protocol";
-import { assertNoSymlinkAncestors } from "../nsh-host/handlers/settings-guards";
+import { assertNoSymlinkAncestors, isPrototypeKey } from "../nsh-host/handlers/settings-guards";
 import { type FetchedSkillBundle, fetchRemoteSkillBundle } from "../nsh-host/handlers/skills-fetch";
 import { NshHostError } from "../nsh-host/types";
 import { type ComponentKey, type ComponentOwnersTable, makeComponentKey } from "./component-owners";
@@ -30,6 +31,42 @@ export interface MaterializePackResult {
 }
 
 const SAFE_SKILL_SLUG_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/u;
+const PACK_MATERIALIZE_LIMITS = { maxFiles: 512, maxFileBytes: 1024 * 1024, maxTotalBytes: 16 * 1024 * 1024 };
+
+function isValidSkillSlug(id: string): boolean {
+	return SAFE_SKILL_SLUG_RE.test(id) && !id.includes("..") && !isPrototypeKey(id.toLowerCase());
+}
+
+function isStrictlyInside(candidate: string, root: string): boolean {
+	const rel = relative(root, candidate);
+	return Boolean(rel) && !rel.startsWith("..") && !isAbsolute(rel);
+}
+
+async function atomicReplaceDir(
+	parentDir: string,
+	skillId: string,
+	files: readonly SafeSourceFile[],
+): Promise<void> {
+	await assertNoSymlinkAncestors(parentDir);
+	await mkdir(parentDir, { recursive: true, mode: 0o700 });
+	const targetDir = resolve(parentDir, skillId);
+	if (!isStrictlyInside(targetDir, resolve(parentDir))) {
+		throw new NshHostError("INVALID_PATH", `Skill target escapes parent directory: ${skillId}`);
+	}
+	const existing = lstatSync(targetDir, { throwIfNoEntry: false });
+	if (existing && (existing.isSymbolicLink() || !existing.isDirectory())) {
+		throw new NshHostError("INVALID_PATH", `Refused symlink or non-directory at skill target: ${skillId}`);
+	}
+	const tmpDir = join(parentDir, `.tmp-${skillId}-${randomUUID().slice(0, 12)}`);
+	try {
+		await copyStaticSnapshot(files, tmpDir);
+		if (existing) await rm(targetDir, { recursive: true, force: true });
+		await rename(tmpDir, targetDir);
+	} catch (err) {
+		await rm(tmpDir, { recursive: true, force: true }).catch(() => undefined);
+		throw err;
+	}
+}
 
 export function resolveScienceCacheDir(agentDir: string): string {
 	return join(agentDir, "drone", "plugins", "cache", `science-skills-${SCIENCE_SKILLS_COMMIT}`);
@@ -52,8 +89,21 @@ async function readCachedSkillFiles(
 	skillId: string,
 ): Promise<readonly SafeSourceFile[] | null> {
 	const skillDir = join(cacheDir, "skills", skillId);
+	const dirStat = lstatSync(skillDir, { throwIfNoEntry: false });
+	if (!dirStat) return null;
+	await assertNoSymlinkAncestors(skillDir);
+	if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
+		throw new NshHostError("INVALID_PATH", `Refused unsafe cached skill directory: ${skillId}`);
+	}
 	const marker = join(skillDir, "SKILL.md");
-	if (!existsSync(marker)) return null;
+	const mStat = lstatSync(marker, { throwIfNoEntry: false });
+	if (!mStat) return null;
+	if (mStat.isSymbolicLink() || !mStat.isFile() || mStat.nlink > 1) {
+		throw new NshHostError("INVALID_PATH", `Refused unsafe cached SKILL.md: ${skillId}`);
+	}
+	if (!isStrictlyInside(realpathSync(skillDir), realpathSync(cacheDir))) {
+		throw new NshHostError("INVALID_PATH", `Cached skill directory escapes cache root: ${skillId}`);
+	}
 	const entries = await readSafeSourceTree(skillDir);
 	return entries.map((entry) => ({
 		...entry,
@@ -70,8 +120,10 @@ async function fetchAndCacheSkill(
 	const normalized = validateSourceTreeEntries(
 		bundle.files.map((f) => ({ relativePath: f.relativePath, content: f.content })),
 	);
-	const targetDir = join(cacheDir, "skills", skillId);
-	await copyStaticSnapshot(normalized, targetDir);
+	if (!normalized.some((f) => f.relativePath === "SKILL.md")) {
+		throw new NshHostError("INVALID_MANIFEST", `Fetched skill "${skillId}" is missing SKILL.md`);
+	}
+	await atomicReplaceDir(join(cacheDir, "skills"), skillId, normalized);
 	return normalized.map((entry) => ({
 		...entry,
 		relativePath: assertSafeTreeRelativePath(`skills/${skillId}/${entry.relativePath}`),
@@ -94,7 +146,7 @@ export async function materializeBuiltinPackFiles(
 	const fetcher: ScienceSkillFetcher = options.fetcher ?? ((_id, url) => fetchRemoteSkillBundle(url));
 
 	for (const skillId of pack.skills) {
-		if (!SAFE_SKILL_SLUG_RE.test(skillId)) {
+		if (!isValidSkillSlug(skillId)) {
 			throw new NshHostError("INVALID_PATH", `Invalid builtin skill id: ${skillId}`);
 		}
 		const cached = await readCachedSkillFiles(cacheDir, skillId);
@@ -116,7 +168,7 @@ export async function materializeBuiltinPackFiles(
 	}
 
 	return {
-		files: collected.sort((a, b) => a.relativePath.localeCompare(b.relativePath)),
+		files: validateSourceTreeEntries(collected, PACK_MATERIALIZE_LIMITS),
 		fromCache,
 	};
 }
@@ -132,9 +184,9 @@ export function detectPreExistingUserSkills(
 ): Set<ComponentKey> {
 	const userKeys = new Set<ComponentKey>();
 	for (const skillId of skillIds) {
-		if (!SAFE_SKILL_SLUG_RE.test(skillId)) continue;
+		if (!isValidSkillSlug(skillId)) continue;
 		const key = makeComponentKey("skill", skillId);
-		const ownerRec = existingOwners[key];
+		const ownerRec = Object.hasOwn(existingOwners, key) ? existingOwners[key] : undefined;
 		if (ownerRec?.managedByDrone) continue;
 		const targetDir = join(projectionRoot, skillId);
 		const st = lstatSync(targetDir, { throwIfNoEntry: false });
@@ -158,7 +210,7 @@ export async function projectManagedSkills(
 		if (!m) continue;
 		const skillId = m[1] ?? "";
 		const innerPath = m[2] ?? "";
-		if (!SAFE_SKILL_SLUG_RE.test(skillId) || !innerPath) continue;
+		if (!isValidSkillSlug(skillId) || !innerPath) continue;
 		const list = bySkill.get(skillId) ?? [];
 		list.push({ ...file, relativePath: assertSafeTreeRelativePath(innerPath) });
 		bySkill.set(skillId, list);
@@ -171,14 +223,8 @@ export async function projectManagedSkills(
 
 	for (const [skillId, skillFiles] of bySkill) {
 		const key = makeComponentKey("skill", skillId);
-		if (!componentOwners[key]?.managedByDrone) continue;
-		const targetDir = join(projectionRoot, skillId);
-		const st = lstatSync(targetDir, { throwIfNoEntry: false });
-		if (st?.isSymbolicLink()) {
-			throw new NshHostError("INVALID_PATH", `Refused symlink at skill projection target: ${skillId}`);
-		}
-		if (st) await rm(targetDir, { recursive: true, force: true });
-		await copyStaticSnapshot(skillFiles, targetDir);
+		if (!Object.hasOwn(componentOwners, key) || !componentOwners[key]?.managedByDrone) continue;
+		await atomicReplaceDir(projectionRoot, skillId, skillFiles);
 		projected.push(skillId);
 	}
 	return projected.sort();
@@ -189,14 +235,25 @@ export async function removeProjectedSkills(
 	projectionRoot: string,
 	removableKeys: readonly ComponentKey[],
 ): Promise<readonly string[]> {
+	if (removableKeys.length === 0) return [];
+	const rootStat = lstatSync(projectionRoot, { throwIfNoEntry: false });
+	if (!rootStat) return [];
+	await assertNoSymlinkAncestors(projectionRoot);
+	if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
+		throw new NshHostError("INVALID_PATH", "Refused symlink or non-directory at skill projection root");
+	}
+	const realRoot = realpathSync(projectionRoot);
 	const removed: string[] = [];
 	for (const key of removableKeys) {
 		if (!key.startsWith("skill:")) continue;
 		const skillId = key.slice("skill:".length);
-		if (!SAFE_SKILL_SLUG_RE.test(skillId)) continue;
-		const targetDir = join(projectionRoot, skillId);
+		if (!isValidSkillSlug(skillId)) continue;
+		const targetDir = resolve(projectionRoot, skillId);
 		const st = lstatSync(targetDir, { throwIfNoEntry: false });
 		if (!st || st.isSymbolicLink() || !st.isDirectory()) continue;
+		if (!isStrictlyInside(realpathSync(targetDir), realRoot)) {
+			throw new NshHostError("INVALID_PATH", `Refused skill removal outside projection root: ${skillId}`);
+		}
 		await rm(targetDir, { recursive: true, force: true });
 		removed.push(skillId);
 	}

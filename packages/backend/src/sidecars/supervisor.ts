@@ -301,10 +301,14 @@ export class SidecarSupervisor {
 			input.expectedRevision !== undefined
 				? { ...payload, expectedRevision: input.expectedRevision }
 				: payload;
+		const callerScope = {
+			...(inst.projectCwd ? { projectCwd: inst.projectCwd } : {}),
+			...(inst.sessionId ? { sessionId: inst.sessionId } : {}),
+		};
 		const res = inst.citations
-			? dispatchCitationsMcpTool(inst.citations, input.action, payload)
+			? dispatchCitationsMcpTool(inst.citations, input.action, payload, callerScope)
 			: inst.dataset
-				? dispatchDatasetMcpTool(inst.dataset, input.action, dsPayload)
+				? dispatchDatasetMcpTool(inst.dataset, input.action, dsPayload, callerScope)
 				: null;
 		if (!res) return { ok: false, error: `Unsupported action: ${input.action}` };
 		const rev = inst.citations ? inst.citations.getState().revision : inst.dataset?.getProgress().revision;

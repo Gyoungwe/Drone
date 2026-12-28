@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
 import { Type } from "typebox";
+import { isPrototypeKey } from "../../nsh-host/handlers/settings-guards";
 import type { ToolDefinition } from "../../session-engine/sdk";
 import type { SidecarSupervisor } from "../supervisor";
 
@@ -24,15 +25,51 @@ export interface ScienceViewerToolsOptions {
 }
 
 const ANY_RECORD = Type.Record(Type.String(), Type.Unknown());
+const MAX_TOOL_PAYLOAD_BYTES = 512 * 1024;
+const MAX_SANITIZE_DEPTH = 10;
+const BLOCKED_SCOPE_KEYS = new Set([
+	"projectCwd",
+	"projectRoot",
+	"cwd",
+	"sessionId",
+	"callerScope",
+	"scope",
+	"instanceId",
+	"pluginKey",
+	"viewId",
+]);
+
+function sanitizeNestedValue(value: unknown, depth: number): unknown {
+	if (depth > MAX_SANITIZE_DEPTH) return undefined;
+	if (value === null || typeof value !== "object") return value;
+	if (Array.isArray(value)) {
+		return value.map((item) => sanitizeNestedValue(item, depth + 1));
+	}
+	const out: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
+	for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+		if (isPrototypeKey(k)) continue;
+		out[k] = sanitizeNestedValue(v, depth + 1);
+	}
+	return { ...out };
+}
 
 function stripScopeOverrides(raw: unknown): Record<string, unknown> {
 	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
-	const out: Record<string, unknown> = {};
-	for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
-		if (k === "projectCwd" || k === "cwd" || k === "sessionId" || k === "callerScope") continue;
-		out[k] = v;
+	let serializedLen = 0;
+	try {
+		serializedLen = Buffer.byteLength(JSON.stringify(raw), "utf8");
+	} catch {
+		throw new Error("Viewer tool payload must be JSON-serializable");
 	}
-	return out;
+	if (serializedLen > MAX_TOOL_PAYLOAD_BYTES) {
+		throw new Error(`Viewer tool payload exceeds max size (${MAX_TOOL_PAYLOAD_BYTES} bytes)`);
+	}
+	const out: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
+	for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+		if (BLOCKED_SCOPE_KEYS.has(k) || isPrototypeKey(k)) continue;
+		out[k] = sanitizeNestedValue(v, 1);
+	}
+	return { ...out };
 }
 
 function makeViewerTool(

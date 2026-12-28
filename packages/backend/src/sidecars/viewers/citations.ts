@@ -173,7 +173,11 @@ export class CitationsViewerEngine {
 		this.references = normalizeReferences(payload.references);
 		this.title = sanitizeText(payload.title, 200) || "Citations Audit";
 		this.manuscriptName = sanitizeText(payload.manuscriptName, 200) || undefined;
-		this.artifactId = sanitizeText(payload.artifactId, 64) || undefined;
+		const cleanArtId = sanitizeText(payload.artifactId, 64);
+		this.artifactId =
+			cleanArtId && /^[A-Za-z0-9_.-]{1,64}$/u.test(cleanArtId) && !cleanArtId.includes("..")
+				? cleanArtId
+				: undefined;
 		this.selectedClaimId = this.claims[0]?.id;
 		this.loaded = true;
 		this.revision += 1;

@@ -1,3 +1,4 @@
+import { hasControlChar } from "@gyoungwe/drone-contracts";
 import type {
 	AccountSummaryDto,
 	AccountsConnectInput,
@@ -6,7 +7,11 @@ import type {
 } from "@gyoungwe/drone-contracts/nsh-protocol";
 import type { GrantService } from "../../plugins/grant-service";
 import type { OAuthBroker } from "../../plugins/oauth-broker";
-import { getTrustedProvider } from "../../plugins/provider-registry";
+import {
+	assertTrustedProviderPolicy,
+	getTrustedProvider,
+	normalizeGrantDomains,
+} from "../../plugins/provider-registry";
 import type { PluginSecurityRuntime } from "../../plugins/runtime-wiring";
 import { type NshHostContext, NshHostError } from "../types";
 import { startOAuthLoopbackServer } from "./oauth-loopback";
@@ -15,6 +20,7 @@ export interface PluginOAuthFlowDeps {
 	readonly oauthBroker: OAuthBroker;
 	readonly grantService: GrantService;
 	readonly securityRuntime?: PluginSecurityRuntime;
+	readonly isProtectorAvailable?: () => boolean;
 	readonly getRevision: () => Promise<number>;
 	readonly onChanged: (payload: {
 		readonly scope: "global" | "project";
@@ -31,14 +37,18 @@ function resolveConfiguredOAuthClientId(
 	metadata?: Readonly<Record<string, string>>,
 ): string {
 	const fromMeta = metadata?.clientId?.trim();
-	if (fromMeta) return fromMeta;
 	const envKey = `DRONE_OAUTH_CLIENT_ID_${provider.toUpperCase().replaceAll(/[^A-Z0-9]+/gu, "_")}`;
-	const fromEnv = process.env[envKey]?.trim();
-	if (fromEnv) return fromEnv;
-	throw new NshHostError(
-		"OAUTH_CLIENT_NOT_CONFIGURED",
-		`OAuth clientId is not configured for provider "${provider}". Set ${envKey} or provide metadata.clientId.`,
-	);
+	const clientId = fromMeta || process.env[envKey]?.trim();
+	if (!clientId) {
+		throw new NshHostError(
+			"OAUTH_CLIENT_NOT_CONFIGURED",
+			`OAuth clientId is not configured for provider "${provider}". Set ${envKey} or provide metadata.clientId.`,
+		);
+	}
+	if (clientId.length > 256 || hasControlChar(clientId, { includeLineSeparators: true })) {
+		throw new NshHostError("INVALID_ARGS", "OAuth clientId contains invalid characters");
+	}
+	return clientId;
 }
 
 function attachLoopbackCompletion(
@@ -52,10 +62,12 @@ function attachLoopbackCompletion(
 		.waitForCallback()
 		.then(async (callbackUrl) => {
 			const parsed = new URL(callbackUrl);
+			const iss = parsed.searchParams.get("iss")?.trim() || undefined;
 			const account = await deps.oauthBroker.handleLoopbackCallback({
 				state: parsed.searchParams.get("state") ?? "",
 				code: parsed.searchParams.get("code") ?? "",
 				redirectUri: loopback.redirectUri,
+				...(iss ? { issuer: iss } : {}),
 			});
 			const grant = input.consumerId?.trim()
 				? await deps.grantService.createGrant({
@@ -100,6 +112,24 @@ export async function startPluginOAuthLoopbackConnect(
 	const policy = getTrustedProvider(provider);
 	if (policy?.method !== "oauth" || !policy.oauth) {
 		throw new NshHostError("UNSUPPORTED_PROVIDER", `Provider "${provider}" does not support OAuth`);
+	}
+	if (deps.isProtectorAvailable && !deps.isProtectorAvailable()) {
+		throw new NshHostError(
+			"KEYCHAIN_UNAVAILABLE",
+			"No usable system keychain; OAuth credentials cannot be saved",
+		);
+	}
+	if (input.consumerId?.trim()) {
+		const scope = input.scope ?? (input.projectCwd ? "project" : "global");
+		if (scope === "project" && !input.projectCwd?.trim()) {
+			throw new NshHostError("INVALID_ARGS", "projectCwd is required for project-scoped grants");
+		}
+		assertTrustedProviderPolicy({
+			provider,
+			domains: normalizeGrantDomains(input.domains?.length ? input.domains : policy.allowedDomains),
+			delivery: input.delivery ?? policy.defaultDelivery,
+			envKeys: input.envKeys?.length ? input.envKeys : policy.allowedEnvKeys,
+		});
 	}
 	const clientId = resolveConfiguredOAuthClientId(provider, input.metadata);
 	const timeoutMs = Number(input.metadata?.timeoutMs ?? 0) || undefined;

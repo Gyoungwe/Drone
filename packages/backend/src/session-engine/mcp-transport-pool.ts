@@ -49,6 +49,60 @@ interface TrackedTransport {
 
 const NON_NEGATIVE_INT_RE = /^(?:0|[1-9]\d*)$/u;
 
+function redactDeepValue(
+	redactor: McpTransportRedactor,
+	value: unknown,
+	seen = new WeakMap<object, unknown>(),
+): unknown {
+	if (typeof value === "string") return redactor.redactString(value);
+	if (value === null || typeof value !== "object") return value;
+	if (seen.has(value)) return seen.get(value);
+	if (value instanceof Error) return redactTransportError(redactor, value, seen);
+	if (Array.isArray(value)) {
+		const mapped = value.map((item) => redactDeepValue(redactor, item, seen));
+		const res = mapped.some((v, i) => v !== value[i]) ? mapped : value;
+		seen.set(value, res);
+		return res;
+	}
+	const out: Record<string, unknown> = {};
+	let changed = false;
+	seen.set(value, out);
+	for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+		const next = redactDeepValue(redactor, v, seen);
+		if (next !== v) changed = true;
+		out[k] = next;
+	}
+	if (!changed) seen.set(value, value);
+	return changed ? out : value;
+}
+
+function redactTransportError(
+	redactor: McpTransportRedactor,
+	err: unknown,
+	seen = new WeakMap<object, unknown>(),
+): unknown {
+	if (!(err instanceof Error)) return redactDeepValue(redactor, err, seen);
+	if (seen.has(err)) return seen.get(err);
+	const safeMsg = redactor.redactString(err.message);
+	const rawCause = (err as { cause?: unknown }).cause;
+	const opts = rawCause !== undefined ? { cause: redactTransportError(redactor, rawCause, seen) } : undefined;
+	const cloned =
+		err instanceof AggregateError
+			? new AggregateError(
+					err.errors.map((e) => redactTransportError(redactor, e, seen)),
+					safeMsg,
+					opts,
+				)
+			: new Error(safeMsg, opts);
+	cloned.name = err.name;
+	if (err.stack) cloned.stack = redactor.redactString(err.stack);
+	seen.set(err, cloned);
+	for (const [k, v] of Object.entries(err)) {
+		(cloned as unknown as Record<string, unknown>)[k] = redactDeepValue(redactor, v, seen);
+	}
+	return cloned;
+}
+
 function jsonRpcIdKey(id: unknown): string | undefined {
 	if (typeof id === "number" && Number.isFinite(id)) return `n:${id}`;
 	if (typeof id === "string") {
@@ -171,7 +225,12 @@ export class HostMcpTransportPool {
 				}
 				if (decision.entry) resolvedEntry = decision.entry;
 			}
-			const raw = this.baseFactory(resolvedEntry, cwd, authProvider);
+			let raw: McpTransport;
+			try {
+				raw = this.baseFactory(resolvedEntry, cwd, authProvider);
+			} catch (err) {
+				throw this.redactor ? redactTransportError(this.redactor, err) : err;
+			}
 			this.totalSpawned += 1;
 			return this.wrapTransport(scopeId, resolvedEntry.name, raw);
 		};
@@ -229,7 +288,7 @@ export class HostMcpTransportPool {
 				await raw.send(message, options);
 			} catch (error) {
 				for (const reqKey of reqKeys) inFlight.delete(reqKey);
-				throw error;
+				throw this.redactor ? redactTransportError(this.redactor, error) : error;
 			} finally {
 				pendingSends = Math.max(0, pendingSends - 1);
 				touch();
@@ -252,35 +311,33 @@ export class HostMcpTransportPool {
 		const wrapped: McpTransport = {
 			...(raw.sendsHeaders !== undefined ? { sendsHeaders: raw.sendsHeaders } : {}),
 			...(raw.setProtocolVersion ? { setProtocolVersion: (v: string) => raw.setProtocolVersion?.(v) } : {}),
-			async start() {
+			start: async () => {
 				try {
 					await raw.start();
 				} catch (error) {
 					markClosed();
-					throw error;
+					throw this.redactor ? redactTransportError(this.redactor, error) : error;
 				}
 				touch();
 			},
 			send,
-			async close() {
+			close: async () => {
 				markClosed();
-				await raw.close();
+				try {
+					await raw.close();
+				} catch (error) {
+					throw this.redactor ? redactTransportError(this.redactor, error) : error;
+				}
 			},
-			onMessage(listener) {
-				return raw.onMessage(listener);
-			},
+			onMessage: (listener) =>
+				raw.onMessage((msg) => {
+					listener(
+						(this.redactor ? redactDeepValue(this.redactor, msg) : msg) as Parameters<typeof listener>[0],
+					);
+				}),
 			onError: (listener) =>
 				raw.onError((err) => {
-					if (this.redactor && err instanceof Error) {
-						const safeMsg = this.redactor.redactString(err.message);
-						if (safeMsg !== err.message) {
-							const sanitized = new Error(safeMsg);
-							sanitized.name = err.name;
-							listener(sanitized);
-							return;
-						}
-					}
-					listener(err);
+					listener((this.redactor ? redactTransportError(this.redactor, err) : err) as Error);
 				}),
 			onClose(listener) {
 				return raw.onClose(() => {

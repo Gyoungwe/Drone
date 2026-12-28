@@ -126,6 +126,7 @@ async function handleConnect(
 				oauthBroker: deps.oauthBroker,
 				grantService: deps.grantService,
 				securityRuntime: deps.securityRuntime,
+				isProtectorAvailable: () => deps.accountStore.isProtectorAvailable(),
 				getRevision: () => deps.accountStore.getRevision(),
 				onChanged: (payload) => emitChanged(ctx, payload),
 			},

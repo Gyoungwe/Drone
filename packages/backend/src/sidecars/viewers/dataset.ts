@@ -197,6 +197,9 @@ export class CuratedDatasetViewerEngine {
 		if (input.upsertRows?.length) {
 			const byId = new Map(this.rows.map((r) => [r.id, r]));
 			for (const row of normalizeRows(input.upsertRows)) byId.set(row.id, row);
+			if (byId.size > 2_000) {
+				throw new Error("Dataset row count exceeds limit (2000)");
+			}
 			this.rows = [...byId.values()];
 			this.columns = inferColumns(this.columns, this.rows);
 		}

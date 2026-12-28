@@ -23,6 +23,14 @@ export interface PluginSecurityRuntime {
 	dispose(): void;
 }
 
+function pickHighestPriorityGrant(grants: readonly GrantSummaryDto[]): GrantSummaryDto | undefined {
+	return (
+		grants.find((g) => g.status === "paused_domain_drift") ??
+		grants.find((g) => g.status === "active") ??
+		grants[0]
+	);
+}
+
 function selectRelevantGrant(
 	grants: readonly GrantSummaryDto[],
 	serverName: string,
@@ -32,14 +40,9 @@ function selectRelevantGrant(
 		(g) => g.consumerId === serverName && (g.scope === "global" || !g.projectCwd || g.projectCwd === cwd),
 	);
 	if (matching.length === 0) return undefined;
-	// Prefer project-scoped grant over global grant; never fall back past a paused_domain_drift project grant.
-	const projectGrant = matching.find((g) => g.scope === "project" && g.projectCwd === cwd);
-	if (projectGrant) return projectGrant;
-	return (
-		matching.find((g) => g.status === "paused_domain_drift") ??
-		matching.find((g) => g.status === "active") ??
-		matching[0]
-	);
+	const projectGrants = matching.filter((g) => g.scope === "project" && g.projectCwd === cwd);
+	if (projectGrants.length > 0) return pickHighestPriorityGrant(projectGrants);
+	return pickHighestPriorityGrant(matching);
 }
 
 function applyGrantToEntry(
@@ -68,7 +71,7 @@ function applyGrantToEntry(
 		}
 		const token = secret.secret.accessToken ?? secret.secret.apiKey;
 		if (!token) return { allowed: false, reason: "account_secret_missing", injectedCount: 0 };
-		redactor.register(token);
+		redactor.register(token, `grant:${grant.grantId}:token`);
 		const headerName = grant.delivery === "header" ? "X-API-Key" : "Authorization";
 		const headerVal = grant.delivery === "header" ? token : `Bearer ${token}`;
 		const nextEntry: McpServerEntry = {
@@ -90,7 +93,9 @@ function applyGrantToEntry(
 			(key.endsWith("_LIBRARY_ID") || key.endsWith("_LIBRARY_TYPE") ? undefined : primary);
 		if (!val) continue;
 		injectedEnv[key] = val;
-		if (!key.endsWith("_LIBRARY_ID") && !key.endsWith("_LIBRARY_TYPE")) redactor.register(val);
+		if (!key.endsWith("_LIBRARY_ID") && !key.endsWith("_LIBRARY_TYPE")) {
+			redactor.register(val, `grant:${grant.grantId}:env:${key}`);
+		}
 	}
 	const count = Object.keys(injectedEnv).length;
 	const baseEnv = "env" in cfg ? (cfg.env ?? {}) : {};
@@ -113,6 +118,12 @@ export function wirePluginSecurityRuntime(opts: PluginSecurityRuntimeOptions): P
 	const redactorUnregisters = new Map<string, Array<() => void>>();
 
 	const purgeAccount = (accountId: string): void => {
+		const cached = secretCache.get(accountId);
+		if (cached) {
+			for (const raw of [cached.secret.apiKey, cached.secret.accessToken, cached.secret.refreshToken]) {
+				if (raw) redactor.retainRetired(raw);
+			}
+		}
 		secretCache.delete(accountId);
 		const fns = redactorUnregisters.get(accountId);
 		if (fns) {
@@ -156,7 +167,7 @@ export function wirePluginSecurityRuntime(opts: PluginSecurityRuntimeOptions): P
 
 	const offFreeze = opts.grantService.onFreezeOrRotate((ev) => {
 		void opts.pool.disposeServer(ev.consumerId);
-		if (ev.reason === "revoked" || ev.reason === "expired") {
+		if (ev.reason === "revoked" || ev.reason === "expired" || ev.reason === "domain_drift") {
 			const remaining = opts.grantService.listGrants().grants.filter((g) => g.status === "active");
 			const activeAccountIds = new Set(remaining.map((g) => g.accountId));
 			for (const accountId of [...secretCache.keys()]) {

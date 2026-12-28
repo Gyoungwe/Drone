@@ -235,7 +235,19 @@ export class PluginInstallTransactionManager {
 			...input,
 			preExistingUserComponents: mergedUserComponents,
 		});
-		await projectManagedSkills(projectionRoot, input.files, this.store.read().componentOwners);
+		const nextOwners = this.store.read().componentOwners;
+		try {
+			await projectManagedSkills(projectionRoot, input.files, nextOwners);
+		} catch (err) {
+			this.store.writeLocked({ plugins: current.plugins, componentOwners: current.componentOwners });
+			throw err;
+		}
+		if (existing) {
+			const dropped = Object.entries(current.componentOwners)
+				.filter(([k, r]) => r.managedByDrone && r.owners.includes(installId) && !Object.hasOwn(nextOwners, k))
+				.map(([k]) => k as ComponentKey);
+			await removeProjectedSkills(projectionRoot, dropped);
+		}
 		return result;
 	}
 
