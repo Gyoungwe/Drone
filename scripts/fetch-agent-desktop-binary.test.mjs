@@ -222,6 +222,26 @@ test("fetchAgentDesktopBinary enforces HTTPS allowlist per redirect hop, max 5 r
 	}
 });
 
+function applyMockPlistBuddy(args) {
+	const [, expr = "", plistPath = ""] = args;
+	const escapeXml = (s) => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+	const xml = readFileSync(plistPath, "utf8");
+	const setMatch = /^Set :([^ ]+) ([\s\S]*)$/u.exec(expr);
+	if (setMatch) {
+		const [, key, value] = setMatch;
+		const keyRe = new RegExp(`(<key>${key}</key>\\s*<string>)[\\s\\S]*?(</string>)`, "u");
+		if (!keyRe.test(xml)) throw new Error(`Set: Entry, ":${key}", Does Not Exist`);
+		writeFileSync(plistPath, xml.replace(keyRe, `$1${escapeXml(value)}$2`), "utf8");
+		return;
+	}
+	const addMatch = /^Add :([^ ]+) string ([\s\S]*)$/u.exec(expr);
+	if (addMatch) {
+		const [, key, value] = addMatch;
+		const entry = `<key>${key}</key><string>${escapeXml(value)}</string>`;
+		writeFileSync(plistPath, xml.replace("</dict>", `${entry}</dict>`), "utf8");
+	}
+}
+
 test("packageNshMacos bundles agent-desktop + Info.plist usage descriptions before deep codesign and checker enforces them", () => {
 	const dir = mkdtempSync(join(tmpdir(), "drone-mac-ad-"));
 	try {
@@ -248,7 +268,7 @@ test("packageNshMacos bundles agent-desktop + Info.plist usage descriptions befo
 				return;
 			}
 			if (cmd === "/usr/libexec/PlistBuddy") {
-				return process.platform === "darwin" ? execFileSync(cmd, args, opts) : undefined;
+				return process.platform === "darwin" ? execFileSync(cmd, args, opts) : applyMockPlistBuddy(args);
 			}
 		};
 
