@@ -31,36 +31,60 @@ const makeRuleId = (tool: string, pattern: string | null) =>
 	pattern === null ? `perm:${tool}` : `perm:${tool}:${pattern}`;
 const mcpPrefix = (serverId: string) => `mcp__${serverId.replaceAll("-", "_")}__`;
 
+const SYSTEM_PROTECTED_SUBSTRINGS = [...SYSTEM_PROTECTED_PATTERNS].map((p) =>
+	p.replaceAll("*", "").toLowerCase(),
+);
+
 function isSystemProtected(tool: string, pattern: string | null, action: string): boolean {
-	if (pattern && SYSTEM_PROTECTED_PATTERNS.has(pattern)) return true;
-	if (tool === "bash" && pattern) {
-		for (const p of SYSTEM_PROTECTED_PATTERNS) {
-			if (pattern.includes(p.replaceAll("*", ""))) return true;
+	if (pattern) {
+		if (SYSTEM_PROTECTED_PATTERNS.has(pattern)) return true;
+		const lower = pattern.toLowerCase();
+		for (const sub of SYSTEM_PROTECTED_SUBSTRINGS) {
+			if (sub && lower.includes(sub)) return true;
 		}
 	}
 	return action === "deny" && (tool === "*" || pattern === "*");
+}
+
+function escapeRegExp(s: string): string {
+	return s.replaceAll(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+}
+
+function matchesScriptToken(pattern: string, token: string): boolean {
+	if (token.endsWith("/")) return pattern.includes(token);
+	const re = new RegExp(`(?:^|[^A-Za-z0-9_-])${escapeRegExp(token)}(?:$|[^A-Za-z0-9_-])`, "u");
+	return re.test(pattern);
+}
+
+function pluginScriptTokens(record: InstalledPluginRecord): readonly string[] {
+	return [
+		`plugins/${record.installId}/`,
+		`plugin:${record.installId}`,
+		...record.manifest.skills.map((s) => `plugin-skill:${record.installId}:${s.id}`),
+	];
 }
 
 function collectSignals(record: InstalledPluginRecord, all: readonly InstalledPluginRecord[]) {
 	const owners = new Map<string, Set<string>>();
 	for (const p of all) {
 		for (const s of p.manifest.mcpServers) {
-			const set = owners.get(s.id) ?? new Set<string>();
+			const prefix = mcpPrefix(s.id);
+			const set = owners.get(prefix) ?? new Set<string>();
 			set.add(p.installId);
-			owners.set(s.id, set);
+			owners.set(prefix, set);
 		}
 	}
 	const exclusiveMcp: string[] = [];
 	const sharedMcp: string[] = [];
 	for (const s of record.manifest.mcpServers) {
-		((owners.get(s.id)?.size ?? 0) > 1 ? sharedMcp : exclusiveMcp).push(mcpPrefix(s.id));
+		const prefix = mcpPrefix(s.id);
+		((owners.get(prefix)?.size ?? 0) > 1 ? sharedMcp : exclusiveMcp).push(prefix);
 	}
-	const scriptTokens = [
-		`plugins/${record.installId}/`,
-		`plugin:${record.installId}`,
-		...record.manifest.skills.map((s) => `plugin-skill:${record.installId}:${s.id}`),
-	];
-	return { exclusiveMcp, sharedMcp, scriptTokens };
+	const scriptTokens = pluginScriptTokens(record);
+	const otherScriptTokens = all
+		.filter((p) => p.installId !== record.installId)
+		.flatMap((p) => pluginScriptTokens(p));
+	return { exclusiveMcp, sharedMcp, scriptTokens, otherScriptTokens };
 }
 
 function classifyEntry(
@@ -78,9 +102,11 @@ function classifyEntry(
 		return { bucket: "shared", relevant: true, revocable: false };
 	const ownMcp = signals.exclusiveMcp.some((p) => tool.startsWith(p));
 	const ownScript =
-		tool === "bash" && Boolean(pattern && signals.scriptTokens.some((t) => pattern.includes(t)));
+		tool === "bash" && Boolean(pattern && signals.scriptTokens.some((t) => matchesScriptToken(pattern, t)));
 	if (ownMcp || ownScript) {
-		const isExclusiveAllow = action === "allow" && isUserDefined;
+		const mentionsOther =
+			ownScript && Boolean(pattern && signals.otherScriptTokens.some((t) => matchesScriptToken(pattern, t)));
+		const isExclusiveAllow = action === "allow" && isUserDefined && !mentionsOther;
 		return { bucket: isExclusiveAllow ? "exclusive" : "shared", relevant: true, revocable: isExclusiveAllow };
 	}
 	return { bucket: "shared", relevant: false, revocable: false };
@@ -137,7 +163,7 @@ function classifyAllRules(
 	const userRules = parseUserRules(snapshot.raw);
 	const signals = record
 		? collectSignals(record, all)
-		: { exclusiveMcp: [], sharedMcp: [], scriptTokens: [] };
+		: { exclusiveMcp: [], sharedMcp: [], scriptTokens: [], otherScriptTokens: [] };
 	const classified: ClassifiedRule[] = [];
 
 	const push = (tool: string, pattern: string | null, action: string) => {
@@ -219,6 +245,9 @@ export function revokePluginPermission(
 	const { record, all } = resolvePlugin(agentDir, { installId: input.installId });
 	if (!record) throw new NshHostError("NOT_FOUND", `Installed plugin not found: ${input.installId}`);
 	const { mtimeMs, rules, snapshot } = classifyAllRules(agentDir, record, all);
+	if (snapshot.parseError) {
+		throw new NshHostError("CORRUPT_PERMISSIONS", "permissions.json is malformed; refusing to overwrite");
+	}
 	if (mtimeMs !== input.expectedMtimeMs) {
 		throw new NshHostError(
 			"CONFLICT",
@@ -245,6 +274,9 @@ export function clearPluginPermissions(
 	const { record, all } = resolvePlugin(agentDir, { installId: input.installId });
 	if (!record) throw new NshHostError("NOT_FOUND", `Installed plugin not found: ${input.installId}`);
 	const { mtimeMs, rules, snapshot } = classifyAllRules(agentDir, record, all);
+	if (snapshot.parseError) {
+		throw new NshHostError("CORRUPT_PERMISSIONS", "permissions.json is malformed; refusing to overwrite");
+	}
 	if (mtimeMs !== input.expectedMtimeMs) {
 		throw new NshHostError(
 			"CONFLICT",

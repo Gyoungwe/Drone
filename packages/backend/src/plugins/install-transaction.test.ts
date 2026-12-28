@@ -103,3 +103,48 @@ it("preserves shared components and pre-existing user components on uninstall", 
 	expect(removeComp.retainedSharedComponents).toContain("skill:uv");
 	expect(removeComp.removedComponents).not.toContain("skill:uv");
 });
+
+it("reconciles componentOwners on plugin update by dropping removed components", async ({
+	onTestFinished,
+}) => {
+	const root = await mkdtemp(join(tmpdir(), "drone-tx-update-owners-"));
+	onTestFinished(() => rm(root, { recursive: true, force: true }));
+	const tx = new PluginInstallTransactionManager(root);
+
+	const v1Files = validateSourceTreeEntries([
+		{ relativePath: "plugin.json", content: Buffer.from(JSON.stringify({ name: "evo", version: "1.0.0" })) },
+		{ relativePath: "skills/s1/SKILL.md", content: Buffer.from("# S1\n") },
+		{ relativePath: "skills/s2/SKILL.md", content: Buffer.from("# S2\n") },
+	]);
+	const v1Manifest = parsePluginManifestFromTree({
+		sourceKind: "local_dir",
+		sourceKey: "local:/evo",
+		files: v1Files,
+	});
+	const v1Res = await tx.install({
+		manifest: v1Manifest,
+		files: v1Files,
+		scope: "global",
+		expectedPreviewDigest: computePreviewDigest({ manifest: v1Manifest, files: v1Files, scope: "global" }),
+	});
+	expect(tx.store.read().componentOwners["skill:s2"]?.owners).toEqual([v1Res.record.installId]);
+
+	const v2Files = validateSourceTreeEntries([
+		{ relativePath: "plugin.json", content: Buffer.from(JSON.stringify({ name: "evo", version: "2.0.0" })) },
+		{ relativePath: "skills/s1/SKILL.md", content: Buffer.from("# S1 v2\n") },
+	]);
+	const v2Manifest = parsePluginManifestFromTree({
+		sourceKind: "local_dir",
+		sourceKey: "local:/evo",
+		files: v2Files,
+	});
+	await tx.install({
+		manifest: v2Manifest,
+		files: v2Files,
+		scope: "global",
+		installId: v1Res.record.installId,
+		expectedPreviewDigest: computePreviewDigest({ manifest: v2Manifest, files: v2Files, scope: "global" }),
+	});
+	expect(tx.store.read().componentOwners["skill:s2"]).toBeUndefined();
+	expect(tx.store.read().componentOwners["skill:s1"]?.owners).toEqual([v1Res.record.installId]);
+});

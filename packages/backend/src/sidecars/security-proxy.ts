@@ -37,15 +37,21 @@ export interface SidecarProxyOptions {
 const isLoopbackAddress = (addr: string | undefined): boolean =>
 	addr === "127.0.0.1" || addr === "::ffff:127.0.0.1" || addr === "::1";
 
-function inspectRawHeaders(rawHeaders: readonly string[]): { hostCount: number; hasForwarded: boolean } {
+function inspectRawHeaders(rawHeaders: readonly string[]): {
+	hostCount: number;
+	originCount: number;
+	hasForwarded: boolean;
+} {
 	let hostCount = 0;
+	let originCount = 0;
 	let hasForwarded = false;
 	for (let i = 0; i < rawHeaders.length; i += 2) {
 		const name = (rawHeaders[i] ?? "").toLowerCase();
 		if (name === "host") hostCount += 1;
+		if (name === "origin") originCount += 1;
 		if (name === "forwarded" || name.startsWith("x-forwarded-")) hasForwarded = true;
 	}
-	return { hostCount, hasForwarded };
+	return { hostCount, originCount, hasForwarded };
 }
 
 const isBlockedPath = (pathname: string): boolean => {
@@ -123,7 +129,10 @@ export class SidecarSecurityProxy {
 			return { port: this.boundPort, origin: this.expectedOrigin, bootstrapUrl: this.bootstrapUrl };
 		}
 		const server = createServer((req, res) => {
-			void this.handleRequest(req, res);
+			void this.handleRequest(req, res).catch(() => {
+				if (!res.headersSent) this.sendJson(res, 500, { error: "Internal proxy error" });
+				else res.end();
+			});
 		});
 		await new Promise<void>((res, rej) => {
 			server.once("error", rej);
@@ -177,14 +186,27 @@ export class SidecarSecurityProxy {
 
 	private verifyEnvelope(req: IncomingMessage): string | null {
 		if (!isLoopbackAddress(req.socket.remoteAddress)) return "Non-loopback peer rejected";
-		const { hostCount, hasForwarded } = inspectRawHeaders(req.rawHeaders);
-		if (hostCount !== 1 || hasForwarded || req.headers.host !== this.expectedHost) {
-			return "Invalid Host or forbidden Forwarded header";
+		const { hostCount, originCount, hasForwarded } = inspectRawHeaders(req.rawHeaders);
+		if (hostCount !== 1 || originCount > 1 || hasForwarded || req.headers.host !== this.expectedHost) {
+			return "Invalid Host, duplicate Origin, or forbidden Forwarded header";
+		}
+		const instHdr = req.headers["x-drone-instance"];
+		if (instHdr !== undefined) {
+			if (typeof instHdr !== "string" || !timingSafeEqualUtf8(instHdr, this.instanceId)) {
+				return "Instance header mismatch";
+			}
 		}
 		return null;
 	}
 
 	private verifyOrigin(req: IncomingMessage, required: boolean): string | null {
+		const fetchSite = req.headers["sec-fetch-site"];
+		if (fetchSite !== undefined) {
+			const site = typeof fetchSite === "string" ? fetchSite.trim().toLowerCase() : "";
+			if (required ? site !== "same-origin" : site === "cross-site") {
+				return "Cross-site Sec-Fetch-Site rejected";
+			}
+		}
 		const origin = req.headers.origin;
 		if (origin === undefined) return required ? "Missing Origin header" : null;
 		return origin === this.expectedOrigin ? null : "Origin mismatch";
@@ -258,10 +280,6 @@ export class SidecarSecurityProxy {
 	private async handleGet(req: IncomingMessage, res: ServerResponse, pathname: string): Promise<void> {
 		const originErr = this.verifyOrigin(req, false);
 		if (originErr) return this.sendJson(res, 403, { error: originErr });
-		const instHdr = req.headers["x-drone-instance"];
-		if (typeof instHdr === "string" && !timingSafeEqualUtf8(instHdr, this.instanceId)) {
-			return this.sendJson(res, 403, { error: "Instance header mismatch" });
-		}
 		if (!this.ticketStore.verifySessionCookie(req.headers.cookie)) {
 			return this.sendJson(res, 401, { error: "Missing or invalid instance session cookie" });
 		}
@@ -296,7 +314,13 @@ export class SidecarSecurityProxy {
 			return;
 		}
 		if (pathname.startsWith("/api/artifacts/")) {
-			return this.serveArtifact(res, nonce, decodeURIComponent(pathname.slice("/api/artifacts/".length)));
+			let artifactId: string;
+			try {
+				artifactId = decodeURIComponent(pathname.slice("/api/artifacts/".length));
+			} catch {
+				return this.sendJson(res, 400, { error: "Malformed artifact identifier" });
+			}
+			return this.serveArtifact(res, nonce, artifactId);
 		}
 		this.sendJson(res, 404, { error: "Not found" });
 	}
@@ -317,8 +341,17 @@ export class SidecarSecurityProxy {
 	private async handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
 		const envelopeErr = this.verifyEnvelope(req);
 		if (envelopeErr) return this.sendJson(res, 403, { error: envelopeErr });
+		const rawUrl = req.url ?? "/";
+		if (!rawUrl.startsWith("/") || rawUrl.startsWith("//")) {
+			return this.sendJson(res, 400, { error: "Invalid request target" });
+		}
 		const method = (req.method ?? "GET").toUpperCase();
-		const pathname = new URL(req.url ?? "/", this.expectedOrigin).pathname;
+		let pathname: string;
+		try {
+			pathname = new URL(rawUrl, this.expectedOrigin).pathname;
+		} catch {
+			return this.sendJson(res, 400, { error: "Malformed request URL" });
+		}
 		if (isBlockedPath(pathname)) return this.sendJson(res, 403, { error: "Endpoint forbidden" });
 		if (method === "GET" && (pathname === "/bootstrap" || pathname === "/preload.js")) {
 			const originErr = this.verifyOrigin(req, false);

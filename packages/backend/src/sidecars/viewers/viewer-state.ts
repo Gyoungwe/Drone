@@ -4,7 +4,7 @@ export const EMPTY_SESSION_PROMPT_ZH = "选择当前项目的核验记录";
 export const EMPTY_SESSION_PROMPT_EN = "Select a verification record in the current project";
 
 /** Characters that trigger spreadsheet formula evaluation in Excel / Calc / Sheets. */
-const FORMULA_PREFIX_PATTERN = /^[\s]*[=+\-@\t\r]/u;
+const FORMULA_PREFIX_PATTERN = /^[\s]*["]?[\s]*[=+\-@\t\r]/u;
 
 export interface ViewerScope {
 	readonly instanceId: string;
@@ -48,8 +48,10 @@ export function sanitizeText(value: unknown, maxLen = 2_000): string {
  */
 export function sanitizeCsvCell(value: unknown): string {
 	const raw = value === null || value === undefined ? "" : String(value);
+	const needsNeutralize = FORMULA_PREFIX_PATTERN.test(raw);
 	const normalized = raw.replaceAll("\r\n", "\n").replaceAll("\r", "\n");
-	const neutralized = FORMULA_PREFIX_PATTERN.test(normalized) ? `'${normalized}` : normalized;
+	const neutralized =
+		needsNeutralize || FORMULA_PREFIX_PATTERN.test(normalized) ? `'${normalized}` : normalized;
 	if (/[",\n\t]/u.test(neutralized)) {
 		return `"${neutralized.replaceAll('"', '""')}"`;
 	}

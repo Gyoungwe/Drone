@@ -87,6 +87,23 @@ it("handles connect, list, switch, and disconnectProvider without leaking secret
 		projectCwd: cwd,
 	})) as AccountsSwitchResult;
 	expect(sw.grant.accountId).toBe(c2.account.accountId);
+	const otherProvider = (await acct["accounts.connect"]?.({
+		provider: "openalex",
+		label: "OpenAlex",
+		method: "api_key",
+		secret: "openalex_secret_999999",
+	})) as AccountsConnectResult;
+	await expect(
+		acct["accounts.switch"]?.({
+			provider: "ncbi",
+			accountId: otherProvider.account.accountId,
+			consumerKind: "plugin",
+			consumerId: "builtin:literature",
+			scope: "project",
+			projectCwd: cwd,
+		}),
+	).rejects.toMatchObject({ code: "INVALID_ARGS" });
+	await expect(acct["accounts.revoke"]?.({})).rejects.toMatchObject({ code: "INVALID_ARGS" });
 	const disc = (await acct["accounts.disconnectProvider"]?.({
 		provider: "ncbi",
 	})) as AccountsDisconnectProviderResult;

@@ -281,7 +281,10 @@ export function parsePluginManifestFromTree(input: {
 		throw new NshHostError("INVALID_MANIFEST", "No recognized plugin manifest found");
 	}
 
-	const rawName = String(primary?.name ?? input.subPackage ?? "unnamed-plugin").trim();
+	const rawName = String(primary?.name ?? input.subPackage ?? "unnamed-plugin").trim() || "unnamed-plugin";
+	if (isPrototypeKey(rawName.toLowerCase())) {
+		throw new NshHostError("INVALID_MANIFEST", `Invalid plugin name "${rawName}"`);
+	}
 	const displayName = parseLocalized(primary?.displayName ?? rawName, rawName);
 	const risks: PluginPreviewRiskDto[] = [];
 	const executableFiles: string[] = [];

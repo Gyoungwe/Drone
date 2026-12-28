@@ -131,6 +131,24 @@ describe("SidecarSecurityProxy envelope guards", () => {
 			headers: { Host: `127.0.0.1:${started.port}` },
 		});
 		expect(mcpBlocked.statusCode).toBe(403);
+
+		const dupOrigin = await rawHttpExchange(
+			started.port,
+			`POST /api/session HTTP/1.1\r\nHost: 127.0.0.1:${started.port}\r\nOrigin: ${started.origin}\r\nOrigin: https://evil.test\r\nConnection: close\r\n\r\n`,
+		);
+		expect(dupOrigin.statusCode).toBe(403);
+
+		const protoRel = await rawHttpExchange(
+			started.port,
+			`GET //evil.test/bootstrap HTTP/1.1\r\nHost: 127.0.0.1:${started.port}\r\nConnection: close\r\n\r\n`,
+		);
+		expect(protoRel.statusCode).toBe(400);
+
+		const crossSiteGet = await sendHttp(started.port, {
+			path: "/bootstrap",
+			headers: { Host: `127.0.0.1:${started.port}`, "Sec-Fetch-Site": "cross-site" },
+		});
+		expect(crossSiteGet.statusCode).toBe(403);
 	});
 });
 
@@ -218,4 +236,43 @@ describe("SidecarSecurityProxy isolation, artifacts, and shutdown", () => {
 		await proxy.stop();
 		await expect(sendHttp(started.port, { path: "/bootstrap", headers: { Host: host } })).rejects.toThrow();
 	});
+});
+
+it("rejects wrong X-Drone-Instance, cross-site Sec-Fetch-Site on POST, and malformed artifact percent-encoding", async ({
+	onTestFinished,
+}) => {
+	const { proxy, started } = await setupProxyFixture(onTestFinished);
+	const { host, ticket, cookie } = await createAuthenticatedSession(proxy, started.port, started.origin);
+	const postBody = JSON.stringify({ reviewSnippet: "Test", locator: "p.1" });
+	const badInst = await sendHttp(started.port, {
+		method: "POST",
+		path: "/_sidecar/send-message",
+		headers: {
+			Host: host,
+			Origin: started.origin,
+			Cookie: cookie,
+			"X-Drone-CSRF": ticket.csrfToken,
+			"X-Drone-Instance": generateOpaqueInstanceId(),
+		},
+		body: postBody,
+	});
+	expect(badInst.statusCode).toBe(403);
+	const badSite = await sendHttp(started.port, {
+		method: "POST",
+		path: "/_sidecar/send-message",
+		headers: {
+			Host: host,
+			Origin: started.origin,
+			Cookie: cookie,
+			"X-Drone-CSRF": ticket.csrfToken,
+			"Sec-Fetch-Site": "same-site",
+		},
+		body: postBody,
+	});
+	expect(badSite.statusCode).toBe(403);
+	const badArt = await sendHttp(started.port, {
+		path: "/api/artifacts/%E0%A4%A",
+		headers: { Host: host, Cookie: cookie },
+	});
+	expect(badArt.statusCode).toBe(400);
 });

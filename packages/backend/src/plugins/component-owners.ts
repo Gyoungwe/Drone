@@ -34,7 +34,7 @@ export function addComponentOwners(
 ): ComponentOwnersTable {
 	const next: Record<string, ComponentOwnershipRecord> = { ...table };
 	for (const key of keys) {
-		const existing = next[key];
+		const existing = Object.hasOwn(next, key) ? next[key] : undefined;
 		const { kind, componentId } = parseComponentKey(key);
 		if (existing) {
 			const ownerSet = new Set(existing.owners);
@@ -54,6 +54,33 @@ export function addComponentOwners(
 		}
 	}
 	return next;
+}
+
+/**
+ * Reconciles component ownership when updating an existing plugin: drops `installId`
+ * from removed components while preserving shared/user-managed records, then attaches current keys.
+ */
+export function reconcileComponentOwners(
+	table: ComponentOwnersTable,
+	installId: string,
+	nextKeys: readonly ComponentKey[],
+	preExistingUserKeys?: ReadonlySet<ComponentKey>,
+): ComponentOwnersTable {
+	const keepSet = new Set<string>(nextKeys);
+	const pruned: Record<string, ComponentOwnershipRecord> = {};
+	for (const [rawKey, record] of Object.entries(table)) {
+		if (!record.owners.includes(installId) || keepSet.has(rawKey)) {
+			pruned[rawKey] = record;
+			continue;
+		}
+		const remaining = record.owners.filter((id) => id !== installId);
+		if (remaining.length > 0) {
+			pruned[rawKey] = { ...record, owners: remaining };
+		} else if (!record.managedByDrone) {
+			pruned[rawKey] = { ...record, owners: [] };
+		}
+	}
+	return addComponentOwners(pruned, installId, nextKeys, preExistingUserKeys);
 }
 
 export interface ComponentRemovalPlan {
@@ -102,5 +129,5 @@ export function planComponentRemoval(table: ComponentOwnersTable, installId: str
 }
 
 export function getComponentOwnerCount(table: ComponentOwnersTable, key: ComponentKey): number {
-	return table[key]?.owners.length ?? 0;
+	return Object.hasOwn(table, key) ? (table[key]?.owners.length ?? 0) : 0;
 }

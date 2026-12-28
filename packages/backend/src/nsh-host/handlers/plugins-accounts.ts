@@ -192,6 +192,7 @@ async function handleDisconnect(
 	let remoteRevokeStatus: "revoked" | "not_applicable" | "failed" = "not_applicable";
 	let remoteRevokeError: string | undefined;
 
+	const affectedConsumers = new Set<string>();
 	for (const acct of targets) {
 		const resolved = await deps.accountStore.resolveSecret(acct.accountId);
 		if (resolved?.method === "oauth" && (resolved.secret.refreshToken || resolved.secret.accessToken)) {
@@ -202,13 +203,20 @@ async function handleDisconnect(
 			remoteRevokeStatus = res.status;
 			if (res.error) remoteRevokeError = res.error;
 		}
+		for (const g of deps.grantService.listGrants({ accountId: acct.accountId }).grants) {
+			affectedConsumers.add(g.consumerId);
+		}
 		revokedGrantIds.push(...(await deps.grantService.revokeGrants({ accountId: acct.accountId })));
 		if ((await deps.accountStore.deleteAccount(acct.accountId)).removed)
 			removedAccountIds.push(acct.accountId);
 	}
 	if (revokedGrantIds.length === 0 && !input.accountId) {
+		for (const g of deps.grantService.listGrants({ provider }).grants) {
+			affectedConsumers.add(g.consumerId);
+		}
 		revokedGrantIds.push(...(await deps.grantService.revokeGrants({ provider })));
 	}
+	for (const cid of affectedConsumers) await hostMcpTransportPool.disposeServer(cid);
 	emitChanged(ctx, {
 		scope: "global",
 		revision: await deps.accountStore.getRevision(),
@@ -251,8 +259,16 @@ async function handleSwitch(
 	raw: unknown,
 ): Promise<AccountsSwitchResult> {
 	const input = asObj<AccountsSwitchInput>(raw);
-	if (!(await deps.accountStore.getAccountSummary(String(input.accountId ?? "")))) {
+	const acct = await deps.accountStore.getAccountSummary(String(input.accountId ?? ""));
+	if (!acct) {
 		throw new NshHostError("NOT_FOUND", `Account not found: ${input.accountId}`);
+	}
+	const requestedProvider = canonicalizeProviderId(String(input.provider ?? ""));
+	if (!requestedProvider || canonicalizeProviderId(acct.provider) !== requestedProvider) {
+		throw new NshHostError(
+			"INVALID_ARGS",
+			`Account "${acct.accountId}" belongs to provider "${acct.provider}", not "${requestedProvider}"`,
+		);
 	}
 	const switched = await deps.grantService.switchAccount(input);
 	await hostMcpTransportPool.disposeServer(input.consumerId);
@@ -277,8 +293,13 @@ export function createPluginAccountHandlers(
 		"accounts.switch": (raw: unknown) => handleSwitch(ctx, deps, raw),
 		"accounts.revoke": async (raw: unknown): Promise<AccountsRevokeResult> => {
 			const input = asObj<AccountsRevokeInput>(raw);
+			if (!input.grantId && !input.provider && !input.consumerId && !input.projectCwd) {
+				throw new NshHostError("INVALID_ARGS", "At least one grant filter field is required to revoke");
+			}
+			const consumers = new Set(deps.grantService.listGrants(input).grants.map((g) => g.consumerId));
+			if (input.consumerId) consumers.add(input.consumerId);
 			const revokedGrantIds = await deps.grantService.revokeGrants(input);
-			if (input.consumerId) await hostMcpTransportPool.disposeServer(input.consumerId);
+			for (const cid of consumers) await hostMcpTransportPool.disposeServer(cid);
 			emitChanged(ctx, {
 				scope: input.projectCwd ? "project" : "global",
 				revision: deps.grantService.getGeneration(),

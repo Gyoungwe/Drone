@@ -166,12 +166,16 @@ export class PluginRegistryStore {
 		if (rec.schemaVersion !== 1 || !Array.isArray(rec.plugins) || typeof rec.revision !== "number") {
 			throw new NshHostError("CORRUPT_REGISTRY", "Unsupported or corrupt plugins/registry.json schema");
 		}
+		const owners =
+			rec.componentOwners && typeof rec.componentOwners === "object" && !Array.isArray(rec.componentOwners)
+				? rec.componentOwners
+				: {};
 		return {
 			schemaVersion: 1,
 			revision: rec.revision,
 			updatedAt: typeof rec.updatedAt === "string" ? rec.updatedAt : new Date(0).toISOString(),
 			plugins: rec.plugins,
-			componentOwners: rec.componentOwners ?? {},
+			componentOwners: owners,
 		};
 	}
 

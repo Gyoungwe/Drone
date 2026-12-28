@@ -4,16 +4,25 @@ const MIN_SECRET_LENGTH = 4;
 const SENSITIVE_FIELD_RE =
 	/^(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|authorization|x-api-key|secret|password|passphrase|token)$/iu;
 
+function addUrlEncodedVariants(variants: Set<string>, encoded: string): void {
+	if (encoded.length < MIN_SECRET_LENGTH) return;
+	const lowerHex = encoded.replaceAll(/%[0-9A-F]{2}/gu, (m) => m.toLowerCase());
+	for (const form of [encoded, lowerHex, encoded.toLowerCase()]) {
+		variants.add(form);
+		if (form.includes("%20") || form.includes("%20".toLowerCase())) {
+			variants.add(form.replaceAll(/%20/giu, "+"));
+		}
+	}
+}
+
 function deriveVariants(raw: string): readonly string[] {
 	const trimmed = raw.trim();
 	if (trimmed.length < MIN_SECRET_LENGTH) return [];
 	const variants = new Set<string>([trimmed]);
 	const urlEncoded = encodeURIComponent(trimmed);
-	if (urlEncoded.length >= MIN_SECRET_LENGTH) {
-		variants.add(urlEncoded);
-		variants.add(urlEncoded.toLowerCase());
-		variants.add(urlEncoded.replaceAll("%20", "+"));
-	}
+	addUrlEncodedVariants(variants, urlEncoded);
+	const rfc3986 = urlEncoded.replaceAll(/[!'()*]/gu, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+	if (rfc3986 !== urlEncoded) addUrlEncodedVariants(variants, rfc3986);
 	const b64 = Buffer.from(trimmed, "utf8").toString("base64");
 	if (b64.length >= MIN_SECRET_LENGTH) {
 		variants.add(b64);

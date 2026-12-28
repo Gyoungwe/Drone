@@ -187,10 +187,13 @@ export class CitationsViewerEngine {
 		return this.getState();
 	}
 
-	setFilter(input: {
-		readonly verdict?: CitationVerdict | "";
-		readonly query?: string;
-	}): CitationsViewerState {
+	setFilter(
+		input: { readonly verdict?: CitationVerdict | ""; readonly query?: string },
+		callerScope?: { readonly projectCwd?: string; readonly sessionId?: string },
+	): CitationsViewerState {
+		if (!isSameViewerScope(this.scope, callerScope)) {
+			throw new Error("Cross-project or cross-session audit filter is forbidden");
+		}
 		this.filterVerdict =
 			input.verdict && VALID_VERDICTS.has(input.verdict as CitationVerdict)
 				? (input.verdict as CitationVerdict)
@@ -260,7 +263,10 @@ export class CitationsViewerEngine {
 		};
 	}
 
-	clear(): void {
+	clear(callerScope?: { readonly projectCwd?: string; readonly sessionId?: string }): void {
+		if (!isSameViewerScope(this.scope, callerScope)) {
+			throw new Error("Cross-project or cross-session audit clear is forbidden");
+		}
 		this.loaded = false;
 		this.claims = [];
 		this.references = [];

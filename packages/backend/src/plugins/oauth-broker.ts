@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { AccountSummaryDto } from "@gyoungwe/drone-contracts/nsh-protocol";
 import type { AccountStore } from "../extensions/account-store";
+import { sanitizeSecretText } from "../nsh-host/handlers/settings-guards";
 import { NshHostError } from "../nsh-host/types";
 import type { GrantService } from "./grant-service";
 import { canonicalizeProviderId, getTrustedProvider, type OAuthEndpointPolicy } from "./provider-registry";
@@ -39,6 +40,7 @@ export interface OAuthBrokerOptions {
 }
 
 const DEFAULT_SESSION_TTL_MS = 10 * 60 * 1000;
+const MAX_PENDING_OAUTH_SESSIONS = 64;
 const LOOPBACK_CALLBACK_RE = /^http:\/\/127\.0\.0\.1:(\d{2,5})\/oauth\/callback$/u;
 
 export function generatePkcePair(): PkcePair {
@@ -101,6 +103,17 @@ export class OAuthBroker {
 		this.sessionTtlMs = options.sessionTtlMs ?? DEFAULT_SESSION_TTL_MS;
 	}
 
+	private prunePending(nowMs: number): void {
+		for (const [key, entry] of this.pending) {
+			if (entry.expiresAtMs <= nowMs) this.pending.delete(key);
+		}
+		while (this.pending.size >= MAX_PENDING_OAUTH_SESSIONS) {
+			const oldest = this.pending.keys().next().value;
+			if (oldest === undefined) break;
+			this.pending.delete(oldest);
+		}
+	}
+
 	startAuthorization(input: {
 		readonly provider: string;
 		readonly clientId: string;
@@ -112,10 +125,12 @@ export class OAuthBroker {
 		const clientId = input.clientId.trim();
 		if (!clientId) throw new NshHostError("INVALID_ARGS", "OAuth clientId is required");
 		const redirectUri = validateLoopbackRedirectUri(`http://127.0.0.1:${input.redirectPort}/oauth/callback`);
+		const nowMs = Date.now();
+		this.prunePending(nowMs);
 		const pkce = generatePkcePair();
 		const state = randomBytes(24).toString("base64url");
 		const scopes = input.scopes?.length ? [...new Set(input.scopes)] : [...oauth.defaultScopes];
-		const expiresAtMs = Date.now() + this.sessionTtlMs;
+		const expiresAtMs = nowMs + this.sessionTtlMs;
 		this.pending.set(state, {
 			provider: canonical,
 			clientId,
@@ -156,6 +171,8 @@ export class OAuthBroker {
 		if (!session) throw new NshHostError("INVALID_STATE", "OAuth state is unknown or already consumed");
 		if (Date.now() > session.expiresAtMs)
 			throw new NshHostError("EXPIRED_STATE", "OAuth authorization session expired");
+		const code = typeof input.code === "string" ? input.code.trim() : "";
+		if (!code) throw new NshHostError("INVALID_ARGS", "OAuth authorization code is required");
 		if (input.redirectUri !== session.redirectUri) {
 			throw new NshHostError("INVALID_REDIRECT", "OAuth callback redirect URI mismatch");
 		}
@@ -165,7 +182,7 @@ export class OAuthBroker {
 		const { oauth } = requireOAuthPolicy(session.provider);
 		const body = new URLSearchParams({
 			grant_type: "authorization_code",
-			code: input.code,
+			code,
 			client_id: session.clientId,
 			redirect_uri: session.redirectUri,
 			code_verifier: session.codeVerifier,
@@ -272,7 +289,12 @@ export class OAuthBroker {
 			});
 			return resp.ok ? { status: "revoked" } : { status: "failed", error: `HTTP ${resp.status}` };
 		} catch (err) {
-			return { status: "failed", error: err instanceof Error ? err.message : String(err) };
+			return {
+				status: "failed",
+				error: sanitizeSecretText(err instanceof Error ? err.message : String(err), "Revocation failed", [
+					token,
+				]),
+			};
 		}
 	}
 }

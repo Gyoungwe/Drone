@@ -8,6 +8,7 @@ import type {
 } from "@gyoungwe/drone-contracts/nsh-protocol";
 import type { AccountStore } from "../extensions/account-store";
 import type { HostCredentialVault } from "../extensions/credential-vault";
+import { sanitizeSecretText } from "../nsh-host/handlers/settings-guards";
 import { NshHostError } from "../nsh-host/types";
 import {
 	extractMcpServers,
@@ -18,7 +19,8 @@ import {
 import type { GrantService } from "./grant-service";
 import { canonicalizeProviderId, getTrustedProvider, listTrustedProviders } from "./provider-registry";
 
-const SENSITIVE_ENV_KEY_RE = /(?:^|_)(?:API_KEY|TOKEN|SECRET|PASSWORD|PRIVATE_KEY|ACCESS_KEY)$/iu;
+const SENSITIVE_ENV_KEY_RE =
+	/(?:^|_)(?:API_?KEY|TOKEN|SECRET|PASSWORD|PASSPHRASE|PRIVATE_KEY|ACCESS_KEY|CREDENTIALS?)$/iu;
 const SENSITIVE_HEADER_RE = /^(?:authorization|x-api-key|api-key|x-auth-token)$/iu;
 
 const KNOWN_ENV_TO_PROVIDER = new Map<string, string>();
@@ -214,7 +216,15 @@ export class AccountMigrationService {
 				await this.migrateSingleMcpEntry(entry);
 				migratedIds.push(entry.dto.itemId);
 			} catch (err) {
-				failed.push({ itemId: entry.dto.itemId, error: err instanceof Error ? err.message : String(err) });
+				const secrets = [...Object.values(entry.envSecrets), ...Object.values(entry.headerSecrets)];
+				failed.push({
+					itemId: entry.dto.itemId,
+					error: sanitizeSecretText(
+						err instanceof Error ? err.message : String(err),
+						"Migration failed",
+						secrets,
+					),
+				});
 			}
 		}
 		return { ok: failed.length === 0, migratedIds, skippedIds, failed };

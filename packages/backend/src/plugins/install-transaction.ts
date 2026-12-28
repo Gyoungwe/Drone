@@ -11,6 +11,7 @@ import {
 	type ComponentKey,
 	makeComponentKey,
 	planComponentRemoval,
+	reconcileComponentOwners,
 } from "./component-owners";
 import type { DronePluginManifest } from "./manifest";
 import { type InstalledPluginRecord, PluginRegistryStore } from "./registry";
@@ -185,12 +186,19 @@ export class PluginInstallTransactionManager {
 		const nextPlugins = existing
 			? current.plugins.map((p) => (p.installId === installId ? record : p))
 			: [...current.plugins, record];
-		const nextOwners = addComponentOwners(
-			current.componentOwners,
-			installId,
-			collectManifestComponentKeys(input.manifest),
-			input.preExistingUserComponents,
-		);
+		const nextOwners = existing
+			? reconcileComponentOwners(
+					current.componentOwners,
+					installId,
+					collectManifestComponentKeys(input.manifest),
+					input.preExistingUserComponents,
+				)
+			: addComponentOwners(
+					current.componentOwners,
+					installId,
+					collectManifestComponentKeys(input.manifest),
+					input.preExistingUserComponents,
+				);
 		const committed = this.store.writeLocked(
 			{ plugins: nextPlugins, componentOwners: nextOwners },
 			current.revision,

@@ -1,4 +1,5 @@
 import type { AccountStore } from "../extensions/account-store";
+import { isBlockedEnvKey, isLoopbackHttpUrl, isPrototypeKey } from "../nsh-host/handlers/settings-guards";
 import { type GrantService, normalizeGrantDomain } from "./grant-service";
 import type { StoredGrantRecord } from "./provider-registry";
 import type { SecretRedactor } from "./stream-redactor";
@@ -42,8 +43,12 @@ const HIJACK_ENV_KEYS = new Set([
 ]);
 
 export function isHijackEnvKey(key: string): boolean {
+	if (isPrototypeKey(key)) return true;
 	const upper = key.toUpperCase();
-	return HIJACK_ENV_KEYS.has(upper) || upper.startsWith("DYLD_") || upper.startsWith("LD_");
+	if (SAFE_BASE_ENV_KEYS.has(upper)) return false;
+	return (
+		HIJACK_ENV_KEYS.has(upper) || upper.startsWith("DYLD_") || upper.startsWith("LD_") || isBlockedEnvKey(key)
+	);
 }
 
 /**
@@ -55,16 +60,16 @@ export function buildSanitizedChildEnv(
 	baseEnv: Readonly<Record<string, string | undefined>>,
 	injectedEnv: Readonly<Record<string, string>>,
 ): Record<string, string> {
-	const out: Record<string, string> = {};
+	const out: Record<string, string> = Object.create(null) as Record<string, string>;
 	for (const [k, v] of Object.entries(baseEnv)) {
 		if (v === undefined || isHijackEnvKey(k) || !SAFE_BASE_ENV_KEYS.has(k.toUpperCase())) continue;
 		out[k] = v;
 	}
 	for (const [k, v] of Object.entries(injectedEnv)) {
-		if (isHijackEnvKey(k)) continue;
+		if (isHijackEnvKey(k) || isBlockedEnvKey(k)) continue;
 		out[k] = v;
 	}
-	return out;
+	return { ...out };
 }
 
 export interface InjectionResult {
@@ -193,6 +198,10 @@ export class SecretInjector {
 			let normalizedHost: string;
 			try {
 				const parsed = new URL(input.targetUrl);
+				if (parsed.username || parsed.password) return denied("invalid_target_url");
+				if (parsed.protocol === "http:" && !isLoopbackHttpUrl(input.targetUrl, parsed)) {
+					return denied("invalid_target_url");
+				}
 				normalizedHost = normalizeGrantDomain(parsed.origin);
 			} catch {
 				return denied("invalid_target_url");

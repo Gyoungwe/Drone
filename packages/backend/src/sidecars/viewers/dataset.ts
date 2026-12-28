@@ -1,3 +1,4 @@
+import { isPrototypeKey } from "../../nsh-host/handlers/settings-guards";
 import type { StructuredReviewPayload } from "../preload-bridge";
 import {
 	buildSafeCsv,
@@ -96,7 +97,7 @@ function normalizeRows(raw: readonly Partial<DatasetRowRecord>[] | undefined): D
 		if (item.values && typeof item.values === "object") {
 			for (const [k, v] of Object.entries(item.values)) {
 				const ck = sanitizeText(k, 128);
-				if (!ck) continue;
+				if (!ck || isPrototypeKey(ck)) continue;
 				values[ck] =
 					v == null
 						? null
@@ -211,12 +212,17 @@ export class CuratedDatasetViewerEngine {
 		return this.getState();
 	}
 
-	setView(patch: Partial<DatasetViewConfig>): DatasetViewerState {
+	setView(
+		patch: Partial<DatasetViewConfig>,
+		caller?: { projectCwd?: string; sessionId?: string },
+	): DatasetViewerState {
+		if (!isSameViewerScope(this.scope, caller))
+			throw new Error("Cross-project dataset set_view is forbidden");
 		const filters: Record<string, string> = {};
 		for (const [k, v] of Object.entries(patch.filters ?? {})) {
 			const ck = sanitizeText(k, 128);
 			const cv = sanitizeText(v, 200);
-			if (ck && cv) filters[ck] = cv;
+			if (ck && cv && !isPrototypeKey(ck)) filters[ck] = cv;
 		}
 		const sortBy =
 			patch.sortBy !== undefined ? sanitizeText(patch.sortBy, 128) || undefined : this.view.sortBy;
@@ -233,7 +239,10 @@ export class CuratedDatasetViewerEngine {
 		return this.getState();
 	}
 
-	getProgress(): DatasetProgressDto {
+	getProgress(caller?: { projectCwd?: string; sessionId?: string }): DatasetProgressDto {
+		if (!isSameViewerScope(this.scope, caller)) {
+			throw new Error("Cross-project dataset progress read is forbidden");
+		}
 		return {
 			runId: this.runId,
 			status: this.status,
@@ -322,7 +331,10 @@ export class CuratedDatasetViewerEngine {
 		};
 	}
 
-	clearRun(): DatasetViewerState {
+	clearRun(caller?: { projectCwd?: string; sessionId?: string }): DatasetViewerState {
+		if (!isSameViewerScope(this.scope, caller)) {
+			throw new Error("Cross-project dataset clear_run is forbidden");
+		}
 		this.runId = null;
 		this.rows = [];
 		this.columns = [];

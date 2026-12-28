@@ -153,17 +153,18 @@ export class GrantService {
 		},
 	): StoredGrantRecord | null {
 		const prov = canonicalizeProviderId(q.provider);
-		const active = this.readDoc().grants.filter(
-			(g) =>
-				g.status === "active" &&
-				g.consumerKind === q.consumerKind &&
-				g.consumerId === q.consumerId &&
-				g.provider === prov,
+		const scoped = this.readDoc().grants.filter(
+			(g) => g.consumerKind === q.consumerKind && g.consumerId === q.consumerId && g.provider === prov,
 		);
-		const proj = q.projectCwd
-			? active.find((g) => g.scope === "project" && g.projectCwd === q.projectCwd)
-			: undefined;
-		return proj ?? active.find((g) => g.scope === "global" && (g.projectCwd ?? null) === null) ?? null;
+		if (q.projectCwd) {
+			const proj = scoped.find((g) => g.scope === "project" && g.projectCwd === q.projectCwd);
+			// A frozen/revoked/expired project grant must block fallback to a global grant.
+			if (proj) return proj.status === "active" ? proj : null;
+		}
+		return (
+			scoped.find((g) => g.scope === "global" && (g.projectCwd ?? null) === null && g.status === "active") ??
+			null
+		);
 	}
 
 	createGrant(input: CreateGrantInput): Promise<GrantSummaryDto> {

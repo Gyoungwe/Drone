@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import { constants, lstatSync, readFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync } from "node:fs";
 import { mkdir, open, readdir, writeFile } from "node:fs/promises";
-import { dirname, isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { PluginsReadSkillDocResult } from "@gyoungwe/drone-contracts/nsh-protocol";
 import { isPrototypeKey } from "../nsh-host/handlers/settings-guards";
 import { hasControlChars, sha256Hex } from "../nsh-host/handlers/skills-security";
@@ -31,6 +31,21 @@ export const DEFAULT_SOURCE_TREE_LIMITS: Required<SourceTreeLimits> = {
 
 const PROTO_SEGMENT_RE = /^(?:__proto__|constructor|prototype)$/iu;
 const DRIVE_PREFIX_RE = /^[A-Za-z]:/u;
+const ENCODED_UNSAFE_RE = /(?:%2f|%5c|%00|%25(?:2f|5c|00|2e))/iu;
+
+function decodeSegmentSafely(seg: string): string {
+	let cur = seg;
+	for (let i = 0; i < 2; i += 1) {
+		try {
+			const next = decodeURIComponent(cur);
+			if (next === cur) break;
+			cur = next;
+		} catch {
+			throw new NshHostError("INVALID_PATH", `Malformed percent-encoding in plugin path segment: ${seg}`);
+		}
+	}
+	return cur;
+}
 
 export function assertSafeTreeRelativePath(
 	rawPath: string,
@@ -39,7 +54,12 @@ export function assertSafeTreeRelativePath(
 	if (typeof rawPath !== "string" || !rawPath.trim()) {
 		throw new NshHostError("INVALID_PATH", "Empty relative path in plugin source");
 	}
-	if (rawPath.includes("\0") || hasControlChars(rawPath) || rawPath.includes("\\")) {
+	if (
+		rawPath.includes("\0") ||
+		hasControlChars(rawPath) ||
+		rawPath.includes("\\") ||
+		ENCODED_UNSAFE_RE.test(rawPath)
+	) {
 		throw new NshHostError("INVALID_PATH", `Unsafe characters in plugin path: ${rawPath}`);
 	}
 	if (isAbsolute(rawPath) || rawPath.startsWith("/") || DRIVE_PREFIX_RE.test(rawPath)) {
@@ -50,10 +70,26 @@ export function assertSafeTreeRelativePath(
 		throw new NshHostError("INVALID_PATH", `Path depth exceeds limit (${maxDepth}): ${rawPath}`);
 	}
 	for (const seg of segments) {
-		if (!seg || seg === "." || seg === "..") {
+		const decoded = seg.includes("%") ? decodeSegmentSafely(seg) : seg;
+		if (
+			!seg ||
+			seg === "." ||
+			seg === ".." ||
+			decoded === "." ||
+			decoded === ".." ||
+			decoded.includes("/") ||
+			decoded.includes("\\") ||
+			decoded.includes("\0") ||
+			hasControlChars(decoded)
+		) {
 			throw new NshHostError("INVALID_PATH", `Path traversal segment refused: ${rawPath}`);
 		}
-		if (isPrototypeKey(seg) || PROTO_SEGMENT_RE.test(seg)) {
+		if (
+			isPrototypeKey(seg) ||
+			PROTO_SEGMENT_RE.test(seg) ||
+			isPrototypeKey(decoded) ||
+			PROTO_SEGMENT_RE.test(decoded)
+		) {
 			throw new NshHostError("INVALID_PATH", `Prototype key segment refused: ${rawPath}`);
 		}
 	}
@@ -119,6 +155,9 @@ async function readRegularFileBounded(filePath: string, maxBytes: number): Promi
 		if (!stat.isFile()) {
 			throw new NshHostError("INVALID_PATH", `Refused non-regular file: ${filePath}`);
 		}
+		if (stat.nlink > 1) {
+			throw new NshHostError("INVALID_PATH", `Refused hardlinked file: ${filePath}`);
+		}
 		if (stat.size > maxBytes) {
 			throw new NshHostError("BUNDLE_TOO_LARGE", `File exceeds max allowed bytes (${maxBytes})`);
 		}
@@ -158,7 +197,14 @@ export async function readSafeSourceTree(
 		if (depth > cfg.maxDepth) {
 			throw new NshHostError("INVALID_PATH", `Directory nesting exceeds max depth (${cfg.maxDepth})`);
 		}
-		const entries = await readdir(join(rootDir, prefix), { withFileTypes: true });
+		const dirPath = join(rootDir, prefix);
+		if (prefix) {
+			const dirStat = lstatSync(dirPath, { throwIfNoEntry: false });
+			if (!dirStat || dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
+				throw new NshHostError("INVALID_PATH", `Refused symlink or non-directory: ${prefix}`);
+			}
+		}
+		const entries = await readdir(dirPath, { withFileTypes: true });
 		for (const entry of entries) {
 			if (entry.isSymbolicLink() || (!entry.isDirectory() && !entry.isFile())) {
 				throw new NshHostError("INVALID_PATH", `Refused symlink or special file: ${prefix}${entry.name}`);
@@ -212,6 +258,41 @@ export function computeTreeDigest(files: readonly SafeSourceFile[]): string {
 
 const DEFAULT_SKILL_DOC_MAX_BYTES = 32 * 1024;
 const SAFE_SKILL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/u;
+const SAFE_SINGLE_SEGMENT_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/u;
+
+function isStrictlyInside(candidate: string, root: string): boolean {
+	const rel = relative(root, candidate);
+	return Boolean(rel) && !rel.startsWith("..") && !isAbsolute(rel);
+}
+
+function readBoundedRegularFileSync(
+	realDoc: string,
+	maxBytes: number,
+	skillId: string,
+): { readonly content: string; readonly truncated: boolean; readonly totalBytes: number } {
+	const fd = openSync(realDoc, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+	try {
+		const fdStat = fstatSync(fd);
+		if (!fdStat.isFile() || fdStat.nlink > 1) {
+			throw new NshHostError("INVALID_PATH", `Refused non-regular SKILL.md for ${skillId}`);
+		}
+		const toRead = Math.min(fdStat.size, maxBytes);
+		const buf = Buffer.alloc(toRead);
+		let offset = 0;
+		while (offset < toRead) {
+			const n = readSync(fd, buf, offset, toRead - offset, offset);
+			if (n === 0) break;
+			offset += n;
+		}
+		return {
+			content: buf.subarray(0, offset).toString("utf8"),
+			truncated: fdStat.size > maxBytes,
+			totalBytes: fdStat.size,
+		};
+	} finally {
+		closeSync(fd);
+	}
+}
 
 export function readPluginSkillDoc(
 	store: PluginRegistryStore,
@@ -227,26 +308,37 @@ export function readPluginSkillDoc(
 	if (!rec) throw new NshHostError("NOT_FOUND", `Installed plugin not found: ${pluginKey}`);
 	const skillEntry = rec.manifest.skills.find((s) => s.id === skillId);
 	if (!skillEntry) throw new NshHostError("NOT_FOUND", `Skill "${skillId}" not found in ${pluginKey}`);
-	const docPath = join(
-		store.rootDir,
-		rec.installId,
-		"revisions",
-		rec.activeRevision,
-		skillEntry.relativePath,
-		"SKILL.md",
-	);
-	const st = lstatSync(docPath, { throwIfNoEntry: false });
-	if (!st || st.isSymbolicLink() || !st.isFile()) {
+	if (
+		!SAFE_SINGLE_SEGMENT_RE.test(rec.installId) ||
+		!SAFE_SINGLE_SEGMENT_RE.test(rec.activeRevision) ||
+		rec.installId.includes("..") ||
+		rec.activeRevision.includes("..")
+	) {
+		throw new NshHostError("INVALID_PATH", "Invalid plugin installId or revision");
+	}
+	const safeRel = assertSafeTreeRelativePath(skillEntry.relativePath);
+	if (!safeRel.startsWith("skills/")) {
+		throw new NshHostError("INVALID_PATH", `Skill path must reside under skills/: ${safeRel}`);
+	}
+	const revDir = resolve(store.rootDir, rec.installId, "revisions", rec.activeRevision);
+	const docPath = resolve(revDir, safeRel, "SKILL.md");
+	const st = isStrictlyInside(docPath, revDir) ? lstatSync(docPath, { throwIfNoEntry: false }) : null;
+	if (!st || st.isSymbolicLink() || !st.isFile() || st.nlink > 1) {
 		throw new NshHostError("NOT_FOUND", `SKILL.md not available for ${skillId}`);
 	}
+	let realRoot: string;
+	let realRevDir: string;
+	let realDoc: string;
+	try {
+		realRoot = realpathSync(store.rootDir);
+		realRevDir = realpathSync(revDir);
+		realDoc = realpathSync(docPath);
+	} catch {
+		throw new NshHostError("NOT_FOUND", `SKILL.md not available for ${skillId}`);
+	}
+	if (!isStrictlyInside(realRevDir, realRoot) || !isStrictlyInside(realDoc, realRevDir)) {
+		throw new NshHostError("INVALID_PATH", "SKILL.md symlink target escapes plugin revision directory");
+	}
 	const maxBytes = Math.min(Math.max(256, maxBytesInput ?? DEFAULT_SKILL_DOC_MAX_BYTES), 128 * 1024);
-	const rawBuf = readFileSync(docPath);
-	const truncated = rawBuf.byteLength > maxBytes;
-	return {
-		pluginKey: rec.pluginKey,
-		skillId,
-		content: (truncated ? rawBuf.subarray(0, maxBytes) : rawBuf).toString("utf8"),
-		truncated,
-		totalBytes: rawBuf.byteLength,
-	};
+	return { pluginKey: rec.pluginKey, skillId, ...readBoundedRegularFileSync(realDoc, maxBytes, skillId) };
 }

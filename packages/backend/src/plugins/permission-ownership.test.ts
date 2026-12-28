@@ -160,3 +160,47 @@ describe("Plugin permission ownership & optimistic concurrency", () => {
 		expect((onDisk.rules.bash as Record<string, string>)["*permissions.json*"]).toBe("ask");
 	});
 });
+
+it("prevents installId prefix collisions, normalized MCP collisions, and case-bypassed system rules", async ({
+	onTestFinished,
+}) => {
+	const root = await mkdtemp(join(tmpdir(), "drone-perm-collision-"));
+	onTestFinished(() => rm(root, { recursive: true, force: true }));
+	const agentDir = join(root, "agent");
+	await mkdir(join(agentDir, "drone"), { recursive: true });
+	new PluginRegistryStore(agentDir).writeLocked({
+		plugins: [
+			buildPluginRecord("inst_lit", "literature", [
+				{ id: "foo-bar", transport: "stdio", exposure: "deferred", sourcePath: "mcp_config.json" },
+			]),
+			buildPluginRecord("inst_lit_2", "compute", [
+				{ id: "foo_bar", transport: "stdio", exposure: "deferred", sourcePath: "mcp_config.json" },
+			]),
+		],
+		componentOwners: {},
+	});
+	const permPath = join(agentDir, "drone", "permissions.json");
+	await writeFile(
+		permPath,
+		JSON.stringify({
+			rules: {
+				mcp__foo_bar__query: "allow",
+				bash: {
+					"run plugin:inst_lit_2": "allow",
+					"node plugins/inst_lit/a.mjs && node plugins/inst_lit_2/b.mjs": "allow",
+					"cat /tmp/PERMISSIONS.JSON": "allow",
+				},
+			},
+		}),
+		"utf8",
+	);
+	const listed = listPluginPermissions(agentDir, { installId: "inst_lit" });
+	expect(listed.rules.filter((r) => r.scope === "exclusive")).toEqual([]);
+	expect(listed.rules.find((r) => r.ruleId === "perm:mcp__foo_bar__query")?.scope).toBe("shared");
+	expect(
+		listed.rules.find(
+			(r) => r.ruleId === "perm:bash:node plugins/inst_lit/a.mjs && node plugins/inst_lit_2/b.mjs",
+		)?.scope,
+	).toBe("shared");
+	expect(listed.rules.find((r) => r.ruleId === "perm:bash:cat /tmp/PERMISSIONS.JSON")?.scope).toBe("system");
+});

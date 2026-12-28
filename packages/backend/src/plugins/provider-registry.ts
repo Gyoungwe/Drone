@@ -7,7 +7,7 @@ import type {
 	PluginLocalizedText,
 	PluginSecretDelivery,
 } from "@gyoungwe/drone-contracts/nsh-protocol";
-import { isLoopbackHost } from "../nsh-host/handlers/settings-guards";
+import { isLoopbackHttpUrl } from "../nsh-host/handlers/settings-guards";
 import { NshHostError } from "../nsh-host/types";
 
 export interface GrantDeclaration {
@@ -242,15 +242,20 @@ export function assertTrustedProviderPolicy(
 	if (input.audience && input.audience !== policy.audience) {
 		throw new Error(`Provider "${policy.provider}" audience mismatch: expected ${policy.audience}`);
 	}
-	const allowedDomains = new Set(policy.allowedDomains);
-	const forbiddenDomains = new Set(policy.forbiddenDomains ?? []);
-	for (const domain of input.domains) {
-		const host = domain.split(":")[0]?.toLowerCase() ?? domain.toLowerCase();
-		if (forbiddenDomains.has(host) || forbiddenDomains.has(domain)) {
-			throw new Error(`Provider "${policy.provider}" forbids credential delivery to domain "${domain}"`);
+	const allowedDomains = new Set(policy.allowedDomains.map((d) => normalizeGrantDomain(d)));
+	const forbiddenDomains = new Set(policy.forbiddenDomains?.map((d) => normalizeGrantDomain(d)) ?? []);
+	for (const rawDomain of input.domains) {
+		const normalized = normalizeGrantDomain(rawDomain);
+		const bareHost =
+			normalized
+				.replace(/^https?:\/\//u, "")
+				.split(":")[0]
+				?.toLowerCase() ?? normalized;
+		if (forbiddenDomains.has(normalized) || forbiddenDomains.has(bareHost)) {
+			throw new Error(`Provider "${policy.provider}" forbids credential delivery to domain "${rawDomain}"`);
 		}
-		if (!allowedDomains.has(host) && !allowedDomains.has(domain)) {
-			throw new Error(`Provider "${policy.provider}" does not allow domain "${domain}"`);
+		if (!allowedDomains.has(normalized)) {
+			throw new Error(`Provider "${policy.provider}" does not allow domain "${rawDomain}"`);
 		}
 	}
 	const allowedEnv = new Set(policy.allowedEnvKeys);
@@ -265,12 +270,14 @@ export function assertTrustedProviderPolicy(
 /** Normalize an exact HTTPS destination domain; rejects wildcards, non-loopback HTTP, userinfo/path/query. */
 export function normalizeGrantDomain(raw: string): string {
 	const trimmed = raw.trim();
-	if (!trimmed || /\s/u.test(trimmed) || hasControlChar(trimmed) || /[*@?#]/.test(trimmed)) {
+	if (!trimmed || /\s/u.test(trimmed) || hasControlChar(trimmed) || /[*@?#\\%]/u.test(trimmed)) {
 		throw new NshHostError("INVALID_DOMAIN", `Invalid grant domain: "${raw}"`);
 	}
+	const hasScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//u.test(trimmed);
+	const candidate = hasScheme ? trimmed : `https://${trimmed}`;
 	let parsed: URL;
 	try {
-		parsed = new URL(/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//u.test(trimmed) ? trimmed : `https://${trimmed}`);
+		parsed = new URL(candidate);
 	} catch {
 		throw new NshHostError("INVALID_DOMAIN", `Malformed grant domain: "${raw}"`);
 	}
@@ -284,17 +291,23 @@ export function normalizeGrantDomain(raw: string): string {
 		throw new NshHostError("INVALID_DOMAIN", `Grant domain must not contain path/query/userinfo: "${raw}"`);
 	}
 	if (parsed.protocol === "http:") {
-		if (!isLoopbackHost(parsed.hostname)) {
+		if (!isLoopbackHttpUrl(candidate, parsed)) {
 			throw new NshHostError("INVALID_DOMAIN", `Non-loopback HTTP forbidden: "${raw}"`);
 		}
-		return `http://${parsed.host}`;
+		return `http://${parsed.host.toLowerCase()}`;
 	}
 	if (parsed.protocol !== "https:") {
 		throw new NshHostError("INVALID_DOMAIN", `Only HTTPS domains allowed: "${raw}"`);
 	}
-	const host = parsed.host.toLowerCase();
-	if (!host || host.includes("*")) throw new NshHostError("INVALID_DOMAIN", `Invalid domain: "${raw}"`);
-	return host;
+	const rawHost = parsed.hostname.toLowerCase();
+	if (!rawHost || rawHost.includes("*") || rawHost.includes("..")) {
+		throw new NshHostError("INVALID_DOMAIN", `Invalid domain: "${raw}"`);
+	}
+	const hostname = rawHost.endsWith(".") ? rawHost.slice(0, -1) : rawHost;
+	if (!hostname || hostname.startsWith(".") || hostname.endsWith(".")) {
+		throw new NshHostError("INVALID_DOMAIN", `Invalid domain: "${raw}"`);
+	}
+	return parsed.port ? `${hostname}:${parsed.port}` : hostname;
 }
 
 export function normalizeGrantDomains(domains: readonly string[]): readonly string[] {

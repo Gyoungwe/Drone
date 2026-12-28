@@ -12,21 +12,45 @@ import { assertTrustedProviderPolicy } from "./provider-registry";
 it("normalizes exact HTTPS domains (IDNA/lowercase/default port) and rejects wildcards/non-loopback HTTP/userinfo/path", () => {
 	expect(normalizeGrantDomain("API.NCBI.NLM.NIH.GOV:443")).toBe("api.ncbi.nlm.nih.gov");
 	expect(normalizeGrantDomain("https://Eutils.NCBI.nlm.nih.gov/")).toBe("eutils.ncbi.nlm.nih.gov");
+	expect(normalizeGrantDomain("api.ncbi.nlm.nih.gov.")).toBe("api.ncbi.nlm.nih.gov");
 	expect(normalizeGrantDomain("https://münchen.de")).toBe("xn--mnchen-3ya.de");
 	expect(normalizeGrantDomain("http://127.0.0.1:8080")).toBe("http://127.0.0.1:8080");
+	expect(normalizeGrantDomain("http://[::1]:8080")).toBe("http://[::1]:8080");
 
 	expect(() => normalizeGrantDomain("*.ncbi.nlm.nih.gov")).toThrow();
 	expect(() => normalizeGrantDomain("http://api.ncbi.nlm.nih.gov")).toThrow();
+	expect(() => normalizeGrantDomain("http://127.0.0.1.evil.com")).toThrow();
+	expect(() => normalizeGrantDomain("http://0x7f000001:8080")).toThrow();
+	expect(() => normalizeGrantDomain("http://2130706433:8080")).toThrow();
+	expect(() => normalizeGrantDomain("http://127.1:8080")).toThrow();
 	expect(() => normalizeGrantDomain("https://user:pass@api.ncbi.nlm.nih.gov")).toThrow();
 	expect(() => normalizeGrantDomain("https://api.ncbi.nlm.nih.gov/v1")).toThrow();
 	expect(() => normalizeGrantDomain("https://api.ncbi.nlm.nih.gov?key=1")).toThrow();
+	expect(() => normalizeGrantDomain("https://api.ncbi.nlm.nih.gov\\@evil.com")).toThrow();
+	expect(() => normalizeGrantDomain("https://api.ncbi.nlm.nih.gov%2f.evil.com")).toThrow();
 });
 
-it("blocks third-party spoofing of trusted providers and forbidden domains", () => {
+it("blocks third-party spoofing of trusted providers, port bypasses, and forbidden domains", () => {
 	expect(() =>
 		assertTrustedProviderPolicy({
 			provider: "alphagenome",
 			domains: ["storage.googleapis.com"],
+			delivery: "env",
+			envKeys: ["ALPHAGENOME_API_KEY"],
+		}),
+	).toThrow(/forbids/i);
+	expect(() =>
+		assertTrustedProviderPolicy({
+			provider: "alphagenome",
+			domains: ["gdmscience.googleapis.com:8443"],
+			delivery: "env",
+			envKeys: ["ALPHAGENOME_API_KEY"],
+		}),
+	).toThrow(/does not allow/i);
+	expect(() =>
+		assertTrustedProviderPolicy({
+			provider: "alphagenome",
+			domains: ["https://STORAGE.GOOGLEAPIS.COM:8443"],
 			delivery: "env",
 			envKeys: ["ALPHAGENOME_API_KEY"],
 		}),
@@ -162,4 +186,62 @@ it("enforces RFC 8252 PKCE S256, single-use state, loopback callback, and dedupl
 	]);
 	expect(tokens).toEqual(["oauth_access_2222", "oauth_access_2222", "oauth_access_2222"]);
 	expect(refreshCalls).toBe(1);
+
+	const emptyCodeStart = broker.startAuthorization({
+		provider: "drive",
+		clientId: "cid-1",
+		redirectPort: 49153,
+	});
+	await expect(
+		broker.handleLoopbackCallback({
+			state: emptyCodeStart.state,
+			code: "   ",
+			redirectUri: emptyCodeStart.redirectUri,
+		}),
+	).rejects.toMatchObject({ code: "INVALID_ARGS" });
+});
+
+it("does not fall back to global grant when project grant is paused_domain_drift", async ({
+	onTestFinished,
+}) => {
+	const dir = await mkdtemp(join(tmpdir(), "drone-grant-proj-freeze-"));
+	onTestFinished(() => rm(dir, { recursive: true, force: true }));
+	const svc = new GrantService(dir);
+	await svc.createGrant({
+		accountId: "acct_global",
+		provider: "ncbi",
+		consumerKind: "plugin",
+		consumerId: "builtin:literature",
+		scope: "global",
+		domains: ["eutils.ncbi.nlm.nih.gov"],
+		delivery: "env",
+		envKeys: ["NCBI_API_KEY"],
+	});
+	const proj = await svc.createGrant({
+		accountId: "acct_proj",
+		provider: "ncbi",
+		consumerKind: "plugin",
+		consumerId: "builtin:literature",
+		scope: "project",
+		projectCwd: "/proj/frozen",
+		domains: ["eutils.ncbi.nlm.nih.gov"],
+		delivery: "env",
+		envKeys: ["NCBI_API_KEY"],
+	});
+	await svc.checkDeclarationAndFreeze(proj.grantId, {
+		domains: ["eutils.ncbi.nlm.nih.gov", "api.ncbi.nlm.nih.gov"],
+		envKeys: ["NCBI_API_KEY"],
+		delivery: "env",
+		issuer: "https://api.ncbi.nlm.nih.gov",
+		audience: "https://eutils.ncbi.nlm.nih.gov",
+		scope: "project",
+	});
+	expect(
+		svc.findActiveGrant({
+			consumerKind: "plugin",
+			consumerId: "builtin:literature",
+			provider: "ncbi",
+			projectCwd: "/proj/frozen",
+		}),
+	).toBeNull();
 });

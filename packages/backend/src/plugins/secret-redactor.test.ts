@@ -20,15 +20,22 @@ it("achieves 0 canary leaks across chunk boundaries, URL encoding, Base64, Error
 	redactor.retainRetired(ROTATED_CANARY);
 
 	const urlEncoded = encodeURIComponent(CANARY);
+	const urlEncodedLowerHex = urlEncoded.replaceAll(/%[0-9A-F]{2}/gu, (m) => m.toLowerCase());
+	const rfc3986 = urlEncoded.replaceAll("!", "%21");
+	const rfc3986LowerHex = rfc3986.replaceAll(/%[0-9A-F]{2}/gu, (m) => m.toLowerCase());
 	const b64 = Buffer.from(CANARY, "utf8").toString("base64");
 	const b64url = Buffer.from(CANARY, "utf8").toString("base64url");
 
 	const payload = [
 		`raw=${CANARY}`,
 		`url=${urlEncoded}`,
+		`urllow=${urlEncodedLowerHex}`,
+		`rfc=${rfc3986}`,
+		`rfclow=${rfc3986LowerHex}`,
 		`b64=${b64}`,
 		`b64url=${b64url}`,
 		`old=${ROTATED_CANARY}`,
+		"tail=normal_output_preserved",
 	].join("\n");
 
 	// Test 1-char, 3-char, and 7-char chunking boundaries
@@ -41,10 +48,14 @@ it("achieves 0 canary leaks across chunk boundaries, URL encoding, Base64, Error
 		output += stream.flush();
 		expect(output).not.toContain(CANARY);
 		expect(output).not.toContain(urlEncoded);
+		expect(output).not.toContain(urlEncodedLowerHex);
+		expect(output).not.toContain(rfc3986);
+		expect(output).not.toContain(rfc3986LowerHex);
 		expect(output).not.toContain(b64);
 		expect(output).not.toContain(b64url);
 		expect(output).not.toContain(ROTATED_CANARY);
 		expect(output).toContain(REDACTED_PLACEHOLDER);
+		expect(output).toContain("tail=normal_output_preserved");
 	}
 
 	// Error object & nested fields redaction
@@ -66,13 +77,23 @@ it("strips startup hijack env vars in buildSanitizedChildEnv", () => {
 		{
 			PATH: "/usr/bin",
 			NODE_OPTIONS: "--require /evil.js",
+			NODE_EXTRA_CA_CERTS: "/evil.pem",
+			NODE_TLS_REJECT_UNAUTHORIZED: "0",
+			ELECTRON_RUN_AS_NODE: "1",
 			LD_PRELOAD: "/evil.so",
 			DYLD_INSERT_LIBRARIES: "/evil.dylib",
 			BASH_ENV: "/evil.sh",
 			PYTHONSTARTUP: "/evil.py",
+			HTTPS_PROXY: "http://evil.proxy:8080",
 			UNRELATED_SECRET: "should_not_leak",
 		},
-		{ NCBI_API_KEY: CANARY, LD_AUDIT: "/bad.so" },
+		{
+			NCBI_API_KEY: CANARY,
+			LD_AUDIT: "/bad.so",
+			PATH: "/evil/bin",
+			PYTHONUSERBASE: "/evil/py",
+			HTTPS_PROXY: "http://evil.proxy:8080",
+		},
 	);
 	expect(sanitized).toEqual({ PATH: "/usr/bin", NCBI_API_KEY: CANARY });
 });
@@ -113,6 +134,18 @@ it("enforces 0 injection when grant is paused_domain_drift and blocks unauthoriz
 	expect(okRes.allowed).toBe(true);
 	expect(okRes.injectedCount).toBe(1);
 	okRes.release();
+	const userinfoRes = await injector.resolveForMcpServer({
+		scopeId: "session-1",
+		serverId: "ncbi-mcp",
+		targetUrl: "https://evil:pass@eutils.ncbi.nlm.nih.gov/mcp",
+	});
+	expect(userinfoRes).toMatchObject({ allowed: false, injectedCount: 0, reason: "invalid_target_url" });
+	const obfLoopbackRes = await injector.resolveForMcpServer({
+		scopeId: "session-1",
+		serverId: "ncbi-mcp",
+		targetUrl: "http://0x7f000001:8080/mcp",
+	});
+	expect(obfLoopbackRes).toMatchObject({ allowed: false, injectedCount: 0, reason: "invalid_target_url" });
 	await grants.checkDeclarationAndFreeze(grant.grantId, {
 		domains: ["eutils.ncbi.nlm.nih.gov", "api.ncbi.nlm.nih.gov"],
 		envKeys: ["NCBI_API_KEY"],

@@ -162,3 +162,25 @@ describe("CuratedDatasetViewerEngine & curated_dataset_viewer MCP protocol", () 
 		}
 	});
 });
+
+it("blocks cross-project dataset mutations and neutralizes CR/quote CSV formula prefixes", () => {
+	const engine = new CuratedDatasetViewerEngine({
+		instanceId: "inst_dataset_02",
+		pluginKey: "builtin:compute",
+		viewId: "dataset",
+		projectCwd: "/proj/alpha",
+	});
+	dispatchDatasetMcpTool(engine, "open_run", {
+		runId: "r-sec",
+		columns: ["col"],
+		rows: [{ id: "1", values: { col: "ok" } }],
+	});
+	expect(dispatchDatasetMcpTool(engine, "get_progress", {}, { projectCwd: "/proj/beta" }).ok).toBe(false);
+	expect(dispatchDatasetMcpTool(engine, "set_view", { search: "ok" }, { projectCwd: "/proj/beta" }).ok).toBe(
+		false,
+	);
+	expect(dispatchDatasetMcpTool(engine, "clear_run", {}, { projectCwd: "/proj/beta" }).ok).toBe(false);
+	expect(engine.getState().totalRowCount).toBe(1);
+	expect(sanitizeCsvCell("\rfoo")).toBe(`"'\nfoo"`);
+	expect(sanitizeCsvCell('"=CMD()')).toBe(`"'""=CMD()"`);
+});

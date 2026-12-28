@@ -119,7 +119,7 @@ export function dispatchDatasetMcpTool(
 			return okResult(engine.openRun(args as unknown as OpenDatasetRunInput, callerScope));
 		}
 		if (toolName === "get_progress") {
-			return okResult(engine.getProgress());
+			return okResult(engine.getProgress(callerScope));
 		}
 		if (toolName === "get_state") {
 			return okResult(engine.getState(callerScope));
@@ -141,10 +141,10 @@ export function dispatchDatasetMcpTool(
 			return okResult(state);
 		}
 		if (toolName === "clear_run") {
-			return okResult(engine.clearRun());
+			return okResult(engine.clearRun(callerScope));
 		}
 		if (toolName === "set_view") {
-			return okResult(engine.setView(args));
+			return okResult(engine.setView(args, callerScope));
 		}
 		return errResult("UNKNOWN_TOOL", `Unsupported curated_dataset_viewer tool: ${toolName}`);
 	} catch (err) {

@@ -131,3 +131,15 @@ it("strips control/bidi characters and pads missing suggestedPrompts with local 
 	expect(prompts[0]?.[0]).toBe("Hello world");
 	expect(warnings.some((w) => w.includes("prompt-injection"))).toBe(true);
 });
+
+it("rejects prototype pollution keys as plugin names", () => {
+	for (const bad of ["__proto__", "constructor", "prototype"]) {
+		expect(() =>
+			parsePluginManifestFromTree({
+				sourceKind: "local_dir",
+				sourceKey: "local:/proto",
+				files: [f("plugin.json", { name: bad })],
+			}),
+		).toThrow(/Invalid plugin name/u);
+	}
+});

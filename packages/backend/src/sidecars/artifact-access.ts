@@ -1,6 +1,8 @@
 import { randomBytes } from "node:crypto";
-import { lstat, readFile, realpath } from "node:fs/promises";
+import { constants } from "node:fs";
+import { lstat, open, realpath } from "node:fs/promises";
 import { basename, extname, resolve } from "node:path";
+import { hasControlChar } from "@gyoungwe/drone-contracts";
 import {
 	assertNoSymlinkAncestors,
 	assertNotProtectedDir,
@@ -43,7 +45,8 @@ export interface ArtifactReadResult {
 }
 
 function inferMimeType(filePath: string, override?: string): string {
-	if (override?.trim()) return override.trim();
+	const cleaned = override?.trim();
+	if (cleaned && !hasControlChar(cleaned, { includeLineSeparators: true })) return cleaned;
 	return MIME_BY_EXT[extname(filePath).toLowerCase()] ?? "application/octet-stream";
 }
 
@@ -146,7 +149,32 @@ export class ArtifactAccessRegistry {
 		if (size > this.maxBytes) {
 			throw new NshHostError("PAYLOAD_TOO_LARGE", `Artifact exceeds max size of ${this.maxBytes} bytes`);
 		}
-		const content = await readFile(canonicalFile);
+		const handle = await open(canonicalFile, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+		let content: Buffer;
+		try {
+			const fdStat = await handle.stat();
+			if (!fdStat.isFile()) {
+				throw new NshHostError("INVALID_PATH", "Artifact target must be a regular file");
+			}
+			if (fdStat.size > this.maxBytes) {
+				throw new NshHostError("PAYLOAD_TOO_LARGE", `Artifact exceeds max size of ${this.maxBytes} bytes`);
+			}
+			const chunks: Buffer[] = [];
+			let total = 0;
+			const buf = Buffer.allocUnsafe(Math.min(65_536, Math.max(1, this.maxBytes)));
+			for (;;) {
+				const { bytesRead } = await handle.read(buf, 0, buf.length, null);
+				if (bytesRead === 0) break;
+				total += bytesRead;
+				if (total > this.maxBytes) {
+					throw new NshHostError("PAYLOAD_TOO_LARGE", `Artifact exceeds max size of ${this.maxBytes} bytes`);
+				}
+				chunks.push(Buffer.from(buf.subarray(0, bytesRead)));
+			}
+			content = Buffer.concat(chunks, total);
+		} finally {
+			await handle.close();
+		}
 		return {
 			artifactId: meta.artifactId,
 			filename: meta.filename,

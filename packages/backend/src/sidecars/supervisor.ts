@@ -103,7 +103,11 @@ export async function readAndValidateExternalServerInfo(
 	expectedToken: string,
 ): Promise<ExternalSidecarServerInfo> {
 	await assertNoSymlinkAncestors(infoPath);
-	const p = JSON.parse(await readFile(infoPath, "utf8")) as Record<string, unknown>;
+	const raw: unknown = JSON.parse(await readFile(infoPath, "utf8"));
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+		throw new NshHostError("SECURITY_ERROR", "External sidecar server_info is invalid");
+	}
+	const p = raw as Record<string, unknown>;
 	const port = typeof p.port === "number" ? p.port : 0;
 	const pid = typeof p.pid === "number" ? p.pid : 0;
 	const token = typeof p.token === "string" ? p.token : "";
@@ -189,7 +193,12 @@ export class SidecarSupervisor {
 			subscribeEvents: (l) =>
 				citations ? citations.subscribe(l) : dataset ? dataset.subscribe(l) : () => undefined,
 		});
-		await proxy.start();
+		try {
+			await proxy.start();
+		} catch (err) {
+			await rm(dataDir, { recursive: true, force: true }).catch(() => undefined);
+			throw err;
+		}
 		const managed: ManagedSidecarInstance = {
 			...scope,
 			panelKey: `sidecar:${instanceId}`,
