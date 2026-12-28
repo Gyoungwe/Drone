@@ -106,6 +106,8 @@ export async function openVerifiedRegularImage(
 ): Promise<{
 	buf: Buffer;
 	mtimeMs: number;
+	mtimeNs: bigint;
+	ino: bigint;
 	size: number;
 }> {
 	const beforeStat = lstatSync(safePath, { bigint: true, throwIfNoEntry: false });
@@ -117,7 +119,12 @@ export async function openVerifiedRegularImage(
 	if (beforeStat.size > BigInt(maxAllowed)) {
 		throw new NshHostError("INVALID_FILE", "Image exceeds maximum allowed file size");
 	}
-	const handle = await open(safePath, OPEN_RDONLY_FLAGS);
+	let handle: Awaited<ReturnType<typeof open>>;
+	try {
+		handle = await open(safePath, OPEN_RDONLY_FLAGS);
+	} catch {
+		throw new NshHostError("INVALID_FILE", "Target image cannot be opened safely");
+	}
 	try {
 		const fdStat = await handle.stat({ bigint: true });
 		if (
@@ -132,7 +139,13 @@ export async function openVerifiedRegularImage(
 		if (buf.byteLength > maxAllowed) {
 			throw new NshHostError("INVALID_FILE", "Target image exceeds maximum allowed file size");
 		}
-		return { buf, mtimeMs: Number(fdStat.mtimeMs), size: buf.byteLength };
+		return {
+			buf,
+			mtimeMs: Number(fdStat.mtimeMs),
+			mtimeNs: fdStat.mtimeNs,
+			ino: fdStat.ino,
+			size: buf.byteLength,
+		};
 	} finally {
 		await handle.close();
 	}
@@ -162,8 +175,8 @@ async function renderVerifiedImageThumbnail(
 	maxWidth: number,
 	options?: ThumbnailTransformOptions,
 ): Promise<WorkspaceImageThumbnail> {
-	const { buf, mtimeMs, size } = await openVerifiedRegularImage(safePath);
-	const cacheKey = `${safePath}\0${mtimeMs}\0${size}\0${maxWidth}`;
+	const { buf, mtimeNs, ino, size } = await openVerifiedRegularImage(safePath);
+	const cacheKey = `${safePath}\0${mtimeNs}\0${ino}\0${size}\0${maxWidth}`;
 	const cached = options ? undefined : getCached(cacheKey);
 	if (cached) return cached;
 
@@ -248,5 +261,10 @@ export async function readAttachmentImageThumbnail(
 ): Promise<WorkspaceImageThumbnail> {
 	const parsed = parseAttachmentThumbnailInput(rawInput);
 	const safePath = await authorizeAttachmentThumbnailPath(ctx, parsed);
-	return renderVerifiedImageThumbnail(safePath, parsed.maxWidth, options);
+	try {
+		return await renderVerifiedImageThumbnail(safePath, parsed.maxWidth, options);
+	} catch (error) {
+		if (error instanceof NshHostError) throw error;
+		throw new NshHostError("ATTACHMENT_UNREADABLE", "Attachment is not available");
+	}
 }
