@@ -83,7 +83,7 @@ export function startBackgroundUpdateScheduler(
 	const slotsDir = resolveHotSlotsDir(ctx.agentDir, env);
 	const loaded = readHotSlotsStateWithStatus(slotsDir);
 	if (!loaded.corrupt) {
-		const synced = syncBootedSlotState(loaded.state, env);
+		const synced = syncBootedSlotState(loaded.state, env, resolveShellVersion(opts, env), platform);
 		if (synced.changed) writeHotSlotsStateAtomic(slotsDir, synced.state);
 	}
 	const withUpdateLock = getOrCreateUpdateLock(ctx);

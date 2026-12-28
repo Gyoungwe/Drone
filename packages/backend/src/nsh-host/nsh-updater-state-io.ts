@@ -46,6 +46,27 @@ export interface HotSlotsState {
 	readonly lastBootedSlot?: string | null;
 }
 
+export const CLEARED_STAGED_METADATA: Partial<HotSlotsState> = {
+	stagedAt: null,
+	stagedUiReady: false,
+	stagedByBackground: false,
+	stagedNotesZh: null,
+	stagedNotesEn: null,
+	stagedChangelog: undefined,
+	stagedNshPkgPath: null,
+	stagedNshPkgSha256: null,
+	stagedNshPkgIdentity: null,
+};
+
+export const CLEARED_OBSOLETE_SLOT: Partial<HotSlotsState> = {
+	activeSlot: null,
+	activeVersion: null,
+	activeSeq: 0,
+	activeCommitSha: null,
+	lastBootedSlot: null,
+	...CLEARED_STAGED_METADATA,
+};
+
 export function normalizeCheckInterval(raw: unknown): UpdateCheckInterval {
 	if (raw === "auto" || raw === "hours" || raw === "daily" || raw === "manual") return raw;
 	return "auto";

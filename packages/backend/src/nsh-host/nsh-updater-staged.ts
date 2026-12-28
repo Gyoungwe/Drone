@@ -8,9 +8,19 @@ import type {
 } from "@gyoungwe/drone-contracts/nsh-protocol";
 import { compareSemver } from "./nsh-updater";
 import { NSH_HOT_MANIFEST_FILENAME, type NshHotManifest } from "./nsh-updater-crypto";
-import type { StagedFileIdentity } from "./nsh-updater-nshpkg";
+import {
+	readEmbeddedShellBuildNumber,
+	removeStagedUiNshPackage,
+	type StagedFileIdentity,
+} from "./nsh-updater-nshpkg";
 import type { ApplyHotUpdateUiState } from "./nsh-updater-slots";
-import { type HotSlotsState, isSafeSlotId, normalizeCheckInterval } from "./nsh-updater-state-io";
+import {
+	CLEARED_OBSOLETE_SLOT,
+	CLEARED_STAGED_METADATA,
+	type HotSlotsState,
+	isSafeSlotId,
+	normalizeCheckInterval,
+} from "./nsh-updater-state-io";
 
 export {
 	auditSlotTreeNoSymlinks,
@@ -72,11 +82,17 @@ export function readRunningSlotInfo(
 	shellVersion: string,
 	state: HotSlotsState,
 	env: NodeJS.ProcessEnv,
+	platform: NodeJS.Platform = process.platform,
 ): RunningSlotInfo {
 	const rawRunning = env.DRONE_ACTIVE_HOT_SLOT?.trim() || null;
 	const runningSlot = isSafeSlotId(rawRunning) ? rawRunning : null;
 	if (!runningSlot) {
-		return { runningSlot: null, runningVersion: shellVersion, runningSeq: 0, runningCommitSha: null };
+		return {
+			runningSlot: null,
+			runningVersion: shellVersion,
+			runningSeq: readEmbeddedShellBuildNumber(env, platform),
+			runningCommitSha: null,
+		};
 	}
 	const manifestMeta = readSlotManifestMeta(slotsDir, runningSlot);
 	if (manifestMeta?.version) {
@@ -98,16 +114,41 @@ export function readRunningSlotInfo(
 	return { runningSlot, runningVersion: shellVersion, runningSeq: 0, runningCommitSha: null };
 }
 
-export function resolveStagedSlotInfo(state: HotSlotsState, running: RunningSlotInfo): StagedSlotInfo {
-	if (!state.activeSlot || state.activeSlot === running.runningSlot) {
-		return {
-			stagedSlot: null,
-			stagedVersion: null,
-			stagedSeq: 0,
-			stagedCommitSha: null,
-			stagedAt: null,
-			stagedUiReady: false,
-		};
+const EMPTY_STAGED_INFO: StagedSlotInfo = {
+	stagedSlot: null,
+	stagedVersion: null,
+	stagedSeq: 0,
+	stagedCommitSha: null,
+	stagedAt: null,
+	stagedUiReady: false,
+};
+
+function safeCmp(left: string, right: string): -1 | 0 | 1 | null {
+	try {
+		return compareSemver(left, right);
+	} catch {
+		return null;
+	}
+}
+
+export function resolveStagedSlotInfo(
+	state: HotSlotsState,
+	running: RunningSlotInfo,
+	shellVersion?: string,
+): StagedSlotInfo {
+	if (!state.activeSlot || state.activeSlot === running.runningSlot || !state.activeVersion) {
+		return EMPTY_STAGED_INFO;
+	}
+	const effectiveShell = shellVersion ?? running.runningVersion;
+	const cmpShell = safeCmp(state.activeVersion, effectiveShell);
+	const cmpRun = safeCmp(state.activeVersion, running.runningVersion);
+	if (cmpShell === null || cmpShell < 0 || cmpRun === null || cmpRun < 0) {
+		return EMPTY_STAGED_INFO;
+	}
+	const channel = state.channel ?? "stable";
+	if (channel !== "rolling" && cmpShell === 0) return EMPTY_STAGED_INFO;
+	if (cmpRun === 0 && running.runningSeq > 0 && (state.activeSeq ?? 0) <= running.runningSeq) {
+		return EMPTY_STAGED_INFO;
 	}
 	return {
 		stagedSlot: state.activeSlot,
@@ -281,13 +322,51 @@ export function buildNextHotSlotsState(input: BuildNextHotSlotsStateInput): {
 	return { nextState, supersededSlot, redundantUiBackupDir };
 }
 
+function isActiveSlotObsoleteForColdShell(
+	state: HotSlotsState,
+	shellVersion: string | undefined,
+	shellBuild: number,
+): boolean {
+	if (!state.activeSlot) return false;
+	if (!state.activeVersion) return true;
+	if (!shellVersion) return false;
+	const cmp = safeCmp(state.activeVersion, shellVersion);
+	if (cmp === null || cmp < 0) return true;
+	const channel = state.channel ?? "stable";
+	if (channel !== "rolling" && cmp === 0) return true;
+	return channel === "rolling" && cmp === 0 && shellBuild > 0 && (state.activeSeq ?? 0) <= shellBuild;
+}
+
 export function syncBootedSlotState(
 	state: HotSlotsState,
 	env: NodeJS.ProcessEnv,
+	shellVersion?: string,
+	platform: NodeJS.Platform = process.platform,
 ): { readonly state: HotSlotsState; readonly changed: boolean } {
 	const rawRunning = env.DRONE_ACTIVE_HOT_SLOT?.trim() || null;
 	const runningSlot = isSafeSlotId(rawRunning) ? rawRunning : null;
-	if (!runningSlot) return { state, changed: false };
+	if (!runningSlot) {
+		const shellBuild = readEmbeddedShellBuildNumber(env, platform);
+		const nextRollingHighWater = Math.max(state.rollingHighWaterSeq ?? 0, shellBuild);
+		const obsolete = isActiveSlotObsoleteForColdShell(state, shellVersion, shellBuild);
+		if (obsolete) {
+			if (state.stagedNshPkgPath && state.stagedNshPkgSha256 && state.stagedNshPkgIdentity) {
+				removeStagedUiNshPackage(
+					state.stagedNshPkgPath,
+					state.stagedNshPkgSha256,
+					state.stagedNshPkgIdentity,
+				);
+			}
+			return {
+				changed: true,
+				state: { ...state, ...CLEARED_OBSOLETE_SLOT, rollingHighWaterSeq: nextRollingHighWater },
+			};
+		}
+		if (nextRollingHighWater > (state.rollingHighWaterSeq ?? 0)) {
+			return { changed: true, state: { ...state, rollingHighWaterSeq: nextRollingHighWater } };
+		}
+		return { state, changed: false };
+	}
 	if (state.lastBootedSlot === runningSlot && state.activeSlot !== runningSlot) {
 		return { state, changed: false };
 	}
@@ -306,15 +385,7 @@ export function syncBootedSlotState(
 			state: {
 				...state,
 				lastBootedSlot: runningSlot,
-				stagedAt: null,
-				stagedUiReady: false,
-				stagedByBackground: false,
-				stagedNotesZh: null,
-				stagedNotesEn: null,
-				stagedChangelog: undefined,
-				stagedNshPkgPath: null,
-				stagedNshPkgSha256: null,
-				stagedNshPkgIdentity: null,
+				...CLEARED_STAGED_METADATA,
 			},
 		};
 	}

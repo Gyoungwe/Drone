@@ -152,16 +152,51 @@ function combineLogs(upd: StepResult, upg: StepResult): HomebrewExecOutput {
 	return { stdout: join(upd.stdout, upg.stdout), stderr: join(upd.stderr, upg.stderr) };
 }
 
-function clearHomebrewUpgradeFlag(slotsDir: string): HotSlotsState {
+function clearHomebrewUpgradeFlag(slotsDir: string, installedVersion?: string | null): HotSlotsState {
 	const prev = readHotSlotsState(slotsDir);
-	if (!prev.lastCheckResult) return prev;
+	let obsoleteSlot = false;
+	if (installedVersion && prev.activeSlot) {
+		if (!prev.activeVersion) {
+			obsoleteSlot = true;
+		} else {
+			try {
+				obsoleteSlot = compareSemver(prev.activeVersion, installedVersion) < 0;
+			} catch {
+				obsoleteSlot = true;
+			}
+		}
+	}
+	if (!prev.lastCheckResult && !obsoleteSlot) return prev;
+	const clearedSlot: Partial<HotSlotsState> = obsoleteSlot
+		? {
+				activeSlot: null,
+				activeVersion: null,
+				activeSeq: 0,
+				activeCommitSha: null,
+				lastBootedSlot: null,
+				stagedAt: null,
+				stagedUiReady: false,
+				stagedByBackground: false,
+				stagedNotesZh: null,
+				stagedNotesEn: null,
+				stagedChangelog: undefined,
+				stagedNshPkgPath: null,
+				stagedNshPkgSha256: null,
+				stagedNshPkgIdentity: null,
+			}
+		: {};
 	const next: HotSlotsState = {
 		...prev,
-		lastCheckResult: {
-			...prev.lastCheckResult,
-			homebrewUpgradeAvailable: false,
-			updateAvailable: prev.lastCheckResult.hotUpdateAvailable,
-		},
+		...clearedSlot,
+		...(prev.lastCheckResult
+			? {
+					lastCheckResult: {
+						...prev.lastCheckResult,
+						homebrewUpgradeAvailable: false,
+						updateAvailable: prev.lastCheckResult.hotUpdateAvailable,
+					},
+				}
+			: {}),
 	};
 	writeHotSlotsStateAtomic(slotsDir, next);
 	return next;
@@ -265,7 +300,7 @@ export async function runHomebrewUpgrade(
 		);
 	}
 
-	const status = buildUpdateStatus(prevVer, clearHomebrewUpgradeFlag(slotsDir), env, platform);
+	const status = buildUpdateStatus(prevVer, clearHomebrewUpgradeFlag(slotsDir, installed), env, platform);
 	emitUpdateProgress(ctx, "done", 100, `Homebrew 升级完成（v${installed}）`, installed);
 	return { ok: true, ...base, exitCode: 0, status, installedVersion: installed, tapNotSynced: false };
 }

@@ -13,7 +13,12 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { basename, dirname, join, posix, resolve, sep, win32 } from "node:path";
-import { computeSha256Hex, constantTimeHexEqual, MAX_UI_BUNDLE_BYTES } from "./nsh-updater-crypto";
+import {
+	computeSha256Hex,
+	constantTimeHexEqual,
+	MAX_UI_BUILD,
+	MAX_UI_BUNDLE_BYTES,
+} from "./nsh-updater-crypto";
 import {
 	assertSafeTargetDirChain,
 	assertTargetFileNotSymlink,
@@ -52,6 +57,47 @@ export interface ApplyUiNshPackageResult {
 	readonly stagedIdentity: StagedFileIdentity;
 }
 
+interface EmbeddedUpdaterConfig {
+	readonly id?: unknown;
+	readonly build?: unknown;
+	readonly packages?: { readonly roots?: unknown };
+}
+
+function readEmbeddedUpdaterConfig(
+	env: NodeJS.ProcessEnv,
+	platform: NodeJS.Platform,
+): EmbeddedUpdaterConfig | null {
+	const rawUiDir = env.DRONE_NSH_UI_DIR;
+	if (!isSafeAbsoluteBase(rawUiDir, platform)) return null;
+	const uiDir = resolve(rawUiDir);
+	const assetsDir = join(uiDir, "assets");
+	const configPath = join(assetsDir, NSH_UPDATER_CONFIG_FILENAME);
+	let fd: number | null = null;
+	try {
+		const chain = inspectExistingPathChain(configPath, platform);
+		if (chain.missingSegments.length > 0) return null;
+		if (!isRegularNonSymlink(uiDir, "dir") || !isRegularNonSymlink(assetsDir, "dir")) return null;
+		const preStat = lstatSync(configPath);
+		if (preStat.isSymbolicLink() || !preStat.isFile()) return null;
+		if (preStat.size <= 0 || preStat.size > MAX_UPDATER_CONFIG_BYTES) return null;
+		const realUiDir = realpathSync(uiDir);
+		const realConfigPath = realpathSync(configPath);
+		if (!realConfigPath.startsWith(`${realUiDir}${sep}`)) return null;
+		fd = openSync(configPath, OPEN_READ_NOFOLLOW);
+		const fdStat = fstatSync(fd);
+		if (!fdStat.isFile() || fdStat.size <= 0 || fdStat.size > MAX_UPDATER_CONFIG_BYTES) return null;
+		if (!sameFileIdentity(preStat, fdStat)) return null;
+		const parsed = JSON.parse(readFileSync(fd, "utf8")) as EmbeddedUpdaterConfig;
+		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+		if (parsed.id !== DRONE_APP_ID) return null;
+		return parsed;
+	} catch {
+		return null;
+	} finally {
+		closeQuietly(fd);
+	}
+}
+
 /**
  * Read-only check verifying that the running shell embeds a valid `assets/nsh-updater.json`
  * trusting at least one root key for `ai.drone.desktop`, using symlink-safe ancestor checks,
@@ -61,41 +107,28 @@ export function hasEmbeddedNshPkgTrust(
 	env: NodeJS.ProcessEnv = process.env,
 	platform: NodeJS.Platform = process.platform,
 ): boolean {
-	const rawUiDir = env.DRONE_NSH_UI_DIR;
-	if (!isSafeAbsoluteBase(rawUiDir, platform)) return false;
-	const uiDir = resolve(rawUiDir);
-	const assetsDir = join(uiDir, "assets");
-	const configPath = join(assetsDir, NSH_UPDATER_CONFIG_FILENAME);
-	let fd: number | null = null;
-	try {
-		const chain = inspectExistingPathChain(configPath, platform);
-		if (chain.missingSegments.length > 0) return false;
-		if (!isRegularNonSymlink(uiDir, "dir") || !isRegularNonSymlink(assetsDir, "dir")) return false;
-		const preStat = lstatSync(configPath);
-		if (preStat.isSymbolicLink() || !preStat.isFile()) return false;
-		if (preStat.size <= 0 || preStat.size > MAX_UPDATER_CONFIG_BYTES) return false;
-		const realUiDir = realpathSync(uiDir);
-		const realConfigPath = realpathSync(configPath);
-		if (!realConfigPath.startsWith(`${realUiDir}${sep}`)) return false;
-		fd = openSync(configPath, OPEN_READ_NOFOLLOW);
-		const fdStat = fstatSync(fd);
-		if (!fdStat.isFile() || fdStat.size <= 0 || fdStat.size > MAX_UPDATER_CONFIG_BYTES) return false;
-		if (!sameFileIdentity(preStat, fdStat)) return false;
-		const parsed = JSON.parse(readFileSync(fd, "utf8")) as {
-			id?: unknown;
-			packages?: { roots?: unknown };
-		};
-		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return false;
-		if (parsed.id !== DRONE_APP_ID) return false;
-		const roots = parsed.packages?.roots;
-		return (
-			Array.isArray(roots) && roots.length > 0 && roots.every((r) => typeof r === "string" && r.trim() !== "")
-		);
-	} catch {
-		return false;
-	} finally {
-		closeQuietly(fd);
-	}
+	const parsed = readEmbeddedUpdaterConfig(env, platform);
+	if (!parsed) return false;
+	const roots = parsed.packages?.roots;
+	return (
+		Array.isArray(roots) && roots.length > 0 && roots.every((r) => typeof r === "string" && r.trim() !== "")
+	);
+}
+
+/**
+ * Reads the embedded positive u32 `build` number from `DRONE_NSH_UI_DIR/assets/nsh-updater.json`
+ * using the same symlink-safe `O_NOFOLLOW` + `(dev, ino)` verification. Returns `0` if absent/invalid.
+ */
+export function readEmbeddedShellBuildNumber(
+	env: NodeJS.ProcessEnv = process.env,
+	platform: NodeJS.Platform = process.platform,
+): number {
+	const parsed = readEmbeddedUpdaterConfig(env, platform);
+	if (!parsed) return 0;
+	const build = parsed.build;
+	return typeof build === "number" && Number.isSafeInteger(build) && build > 0 && build <= MAX_UI_BUILD
+		? build
+		: 0;
 }
 
 export function resolveNshPkgBaseDir(

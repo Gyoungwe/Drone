@@ -20,6 +20,7 @@ import { type NshHostContext, NshHostError } from "../types";
 import { sanitizeChangelogMarkdown } from "./updates-changelog";
 import type { EvaluatedCheck } from "./updates-hot";
 import { countActiveRunningSessions } from "./updates-interrupted";
+import { firstNonEmpty } from "./updates-policy";
 
 export const INITIAL_AUTO_UPDATE_DELAY_MS = 15_000;
 export const UPDATE_CHECK_INTERVAL_MS: Readonly<Record<UpdateCheckInterval, number | null>> = {
@@ -193,9 +194,9 @@ export function buildUpdateStateChangedEvent(params: {
 	const version = snapshot.stagedVersion ?? snapshot.lastResult?.latestVersion ?? snapshot.currentVersion;
 	const seq = snapshot.stagedSeq ?? snapshot.lastResult?.latestSeq ?? snapshot.activeSeq ?? 0;
 	const fallback = sanitizeChangelogMarkdown(snapshot.lastResult?.releaseNotes ?? "");
-	const notesZh = snapshot.notesZh ?? snapshot.lastResult?.notesZh ?? fallback;
-	const notesEn = snapshot.notesEn ?? snapshot.lastResult?.notesEn ?? fallback;
-	const changelogMarkdown = snapshot.changelogMarkdown ?? (notesZh || notesEn);
+	const notesZh = firstNonEmpty(snapshot.notesZh, snapshot.lastResult?.notesZh, fallback);
+	const notesEn = firstNonEmpty(snapshot.notesEn, snapshot.lastResult?.notesEn, fallback);
+	const changelogMarkdown = firstNonEmpty(snapshot.changelogMarkdown, notesZh, notesEn);
 	const changelogCount =
 		snapshot.changelogEntries?.length ?? snapshot.lastResult?.changelogEntries?.length ?? 0;
 	return {

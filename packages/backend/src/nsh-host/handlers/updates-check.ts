@@ -1,7 +1,8 @@
 import { compareSemver } from "../nsh-updater";
 import { type NshHotManifest, resolveHotUpdatePublicKeys, verifyNshHotManifest } from "../nsh-updater-crypto";
-import { hasEmbeddedNshPkgTrust } from "../nsh-updater-nshpkg";
+import { hasEmbeddedNshPkgTrust, readEmbeddedShellBuildNumber } from "../nsh-updater-nshpkg";
 import { readHotSlotsState, resolveHotSlotsDir, writeHotSlotsStateAtomic } from "../nsh-updater-slots";
+import { readRunningSlotInfo } from "../nsh-updater-staged";
 import type { NshHostContext, UpdateChannel, UpdateCheckResult } from "../types";
 import { enrichCheckWithChangelog } from "./updates-changelog";
 import {
@@ -20,12 +21,16 @@ import {
 	buildTrustedReleaseUrls,
 	computeShellUpgradeState,
 	formatShellUpgradeReason,
+	type HotEligibilityRuntime,
 	TRUSTED_RELEASES_LATEST_URL,
 } from "./updates-policy";
 
 interface PersistCheckParams {
 	readonly slotsDir: string;
 	readonly shellVersion: string;
+	readonly env: NodeJS.ProcessEnv;
+	readonly platform: NodeJS.Platform;
+	readonly runtime: HotEligibilityRuntime;
 	readonly checkedAt: string;
 	readonly result: UpdateCheckResult;
 	readonly manifest: NshHotManifest | null;
@@ -34,6 +39,42 @@ interface PersistCheckParams {
 	readonly homebrewUpgradeAvailable: boolean;
 	readonly verificationFailed: boolean;
 	readonly clearSkip?: boolean;
+}
+
+function clearSupersededStagingOnColdUpgrade(
+	latestState: ReturnType<typeof readHotSlotsState>,
+	slotsDir: string,
+	shellVersion: string,
+	env: NodeJS.ProcessEnv,
+	platform: NodeJS.Platform,
+	latestVersion: string,
+): Partial<ReturnType<typeof readHotSlotsState>> {
+	const running = readRunningSlotInfo(slotsDir, shellVersion, latestState, env, platform);
+	if (!latestState.activeSlot || latestState.activeSlot === running.runningSlot) return {};
+	let olderThanTarget = !latestState.activeVersion;
+	if (latestState.activeVersion) {
+		try {
+			olderThanTarget = compareSemver(latestState.activeVersion, latestVersion) < 0;
+		} catch {
+			olderThanTarget = true;
+		}
+	}
+	if (!olderThanTarget) return {};
+	return {
+		activeSlot: running.runningSlot,
+		activeVersion: running.runningSlot ? running.runningVersion : null,
+		activeSeq: running.runningSlot ? running.runningSeq : 0,
+		activeCommitSha: running.runningSlot ? running.runningCommitSha : null,
+		stagedAt: null,
+		stagedUiReady: false,
+		stagedByBackground: false,
+		stagedNotesZh: null,
+		stagedNotesEn: null,
+		stagedChangelog: undefined,
+		stagedNshPkgPath: null,
+		stagedNshPkgSha256: null,
+		stagedNshPkgIdentity: null,
+	};
 }
 
 function persistUpdateCheckState(params: PersistCheckParams): UpdateCheckResult {
@@ -45,7 +86,14 @@ function persistUpdateCheckState(params: PersistCheckParams): UpdateCheckResult 
 	const latestCurrentVersion = effectiveVersion(params.shellVersion, latestState);
 	const hotUpdateAvailable =
 		params.result.verified && params.manifest
-			? isHotUpdateEligible(params.manifest, latestCurrentVersion, params.shellVersion, latestState, channel)
+			? isHotUpdateEligible(
+					params.manifest,
+					latestCurrentVersion,
+					params.shellVersion,
+					latestState,
+					channel,
+					params.runtime,
+				)
 			: false;
 	const { shellUpgradeRequired } = computeShellUpgradeState({
 		shellVersion: params.shellVersion,
@@ -69,8 +117,20 @@ function persistUpdateCheckState(params: PersistCheckParams): UpdateCheckResult 
 				compareSemver(params.latestVersion, latestCurrentVersion) > 0,
 	};
 	const preserveVerified = params.verificationFailed && latestState.lastCheckResult?.verified === true;
+	const clearedStaging =
+		!params.verificationFailed && shellUpgradeRequired
+			? clearSupersededStagingOnColdUpgrade(
+					latestState,
+					params.slotsDir,
+					params.shellVersion,
+					params.env,
+					params.platform,
+					params.latestVersion,
+				)
+			: {};
 	writeHotSlotsStateAtomic(params.slotsDir, {
 		...latestState,
+		...clearedStaging,
 		...(params.clearSkip ? { skippedVersion: null, skippedSeq: null, skippedAt: null } : {}),
 		lastCheckedAt: params.checkedAt,
 		lastCheckResult: preserveVerified ? latestState.lastCheckResult : mergedResult,
@@ -87,6 +147,7 @@ function evaluateRemoteManifest(
 	channel: UpdateChannel,
 	publicKeys: Readonly<Record<string, string>>,
 	preferUiPackage: boolean,
+	runtime: HotEligibilityRuntime,
 ) {
 	const empty = {
 		verified: false,
@@ -143,7 +204,14 @@ function evaluateRemoteManifest(
 	return {
 		verified: true,
 		verificationFailed: false,
-		hotUpdateAvailable: isHotUpdateEligible(check.manifest, currentVersion, shellVersion, state, channel),
+		hotUpdateAvailable: isHotUpdateEligible(
+			check.manifest,
+			currentVersion,
+			shellVersion,
+			state,
+			channel,
+			runtime,
+		),
 		assetBytes: check.manifest.bundle.bytes + uiBytes,
 		reason: undefined,
 		manifest: check.manifest,
@@ -249,6 +317,7 @@ async function resolveAndEnrichCheckResult(params: {
 					state: params.state,
 					channel: params.channel,
 					env,
+					platform,
 					fetchImpl: params.opts.fetchImpl,
 					loopbackBaseUrl: remote.loopbackBaseUrl,
 					releaseNotes: remote.releaseNotes,
@@ -277,6 +346,12 @@ export async function performUpdateCheck(
 		signal: checkOpts?.signal,
 		stallTimeoutMs: opts.stallTimeoutMs,
 	});
+	const running = readRunningSlotInfo(slotsDir, shellVersion, state, env, platform);
+	const runtime: HotEligibilityRuntime = {
+		runningVersion: running.runningVersion,
+		shellBuildNumber: readEmbeddedShellBuildNumber(env, platform),
+		runningHostSha256: env.DRONE_NSH_HOST_SHA256 ?? null,
+	};
 	const evaluated = evaluateRemoteManifest(
 		remote.rawManifestBytes,
 		remote.sigBase64,
@@ -286,6 +361,7 @@ export async function performUpdateCheck(
 		channel,
 		resolveHotUpdatePublicKeys(remote.loopbackBaseUrl, env),
 		hasEmbeddedNshPkgTrust(env, platform),
+		runtime,
 	);
 	const { result, latestVersion, homebrewUpgradeAvailable } = await resolveAndEnrichCheckResult({
 		evaluated,
@@ -305,6 +381,9 @@ export async function performUpdateCheck(
 		persistUpdateCheckState({
 			slotsDir,
 			shellVersion,
+			env,
+			platform,
+			runtime,
 			checkedAt,
 			result,
 			manifest: evaluated.manifest,

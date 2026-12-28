@@ -1,4 +1,8 @@
 import { compareSemver } from "../nsh-updater";
+import type { NshHotManifest } from "../nsh-updater-crypto";
+import type { HotSlotsState } from "../nsh-updater-slots";
+import { isUpdateSkipped } from "../nsh-updater-staged";
+import type { UpdateChannel, UpdateCheckResult, UpdateLifecycleStage } from "../types";
 
 export const UI_DOWNLOAD_TIMEOUT_MS = 5 * 60_000;
 export const CORE_DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
@@ -91,6 +95,68 @@ export function computeShellUpgradeState(input: ShellUpgradePolicyInput): {
 	const shellUpgradeRequired =
 		shellIncompatible || (input.verified && newerThanShell && newerThanCurrent && !input.hotUpdateAvailable);
 	return { shellIncompatible, shellUpgradeRequired };
+}
+
+export function firstNonEmpty(...values: ReadonlyArray<string | null | undefined>): string {
+	for (const v of values) {
+		if (typeof v === "string" && v.trim().length > 0) return v;
+	}
+	return "";
+}
+
+export function isColdUpgradeSupersedingStaged(
+	last: UpdateCheckResult | null | undefined,
+	shellVersion: string,
+	stagedVersion: string | null | undefined,
+): boolean {
+	if (!last) return false;
+	const isCold =
+		last.shellUpgradeRequired ||
+		last.homebrewUpgradeAvailable ||
+		(last.updateAvailable && !last.hotUpdateAvailable);
+	if (!isCold) return false;
+	const baseline = stagedVersion || shellVersion;
+	return (safeCompareSemver(last.latestVersion, baseline) ?? 0) > 0;
+}
+
+export interface HotEligibilityRuntime {
+	readonly runningVersion?: string;
+	readonly shellBuildNumber?: number;
+	readonly runningHostSha256?: string | null;
+}
+
+export function isSameShellRollingRedundant(
+	manifest: NshHotManifest,
+	shellVersion: string,
+	channel: UpdateChannel,
+	runtime?: HotEligibilityRuntime,
+): boolean {
+	if (channel !== "rolling" || safeCompareSemver(manifest.version, shellVersion) !== 0) return false;
+	const shellBuild = runtime?.shellBuildNumber ?? 0;
+	if (shellBuild > 0 && manifest.seq <= shellBuild) return true;
+	const hostSha = runtime?.runningHostSha256?.trim().toLowerCase();
+	if (!hostSha || !manifest.entrySha256 || manifest.entrySha256.toLowerCase() !== hostSha) return false;
+	return !manifest.uiPackage || (shellBuild > 0 && manifest.uiPackage.build <= shellBuild);
+}
+
+export function deriveLifecycleStage(
+	state: HotSlotsState,
+	channel: UpdateChannel,
+	restartRecommended: boolean,
+	shellVersion: string,
+	stagedVersion: string | null,
+): UpdateLifecycleStage {
+	const last = state.lastCheckResult;
+	const skipped = Boolean(last && isUpdateSkipped(state, channel, last.latestVersion, last.latestSeq));
+	if (!skipped && isColdUpgradeSupersedingStaged(last, shellVersion, stagedVersion)) {
+		return "cold-update-available";
+	}
+	if (restartRecommended) return "ready";
+	if (!last || skipped) return "idle";
+	if (last.shellUpgradeRequired || (last.updateAvailable && !last.hotUpdateAvailable)) {
+		return "cold-update-available";
+	}
+	return last.verified && last.hotUpdateAvailable ? "available" : "idle";
 }
 
 export function isWindowsFileLockError(error: unknown): boolean {

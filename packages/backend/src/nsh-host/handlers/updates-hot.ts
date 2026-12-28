@@ -25,7 +25,7 @@ import {
 	type StagedNextPkgRollback,
 } from "./updates-hot-ui";
 import { countActiveRunningSessions } from "./updates-interrupted";
-import { CORE_DOWNLOAD_TIMEOUT_MS } from "./updates-policy";
+import { CORE_DOWNLOAD_TIMEOUT_MS, firstNonEmpty } from "./updates-policy";
 
 const MAX_TARBALL_BYTES = 128 * 1024 * 1024;
 
@@ -209,9 +209,15 @@ function buildSlotCommitParams(params: {
 		runningSlot: params.env.DRONE_ACTIVE_HOT_SLOT?.trim() || null,
 		isBackgroundStage: params.runOpts?.isBackgroundStage === true,
 		stagedNotesZh:
-			params.checked.result.notesZh ?? sanitizeChangelogMarkdown(params.checked.result.releaseNotes),
+			firstNonEmpty(
+				params.checked.result.notesZh,
+				sanitizeChangelogMarkdown(params.checked.result.releaseNotes),
+			) || null,
 		stagedNotesEn:
-			params.checked.result.notesEn ?? sanitizeChangelogMarkdown(params.checked.result.releaseNotes),
+			firstNonEmpty(
+				params.checked.result.notesEn,
+				sanitizeChangelogMarkdown(params.checked.result.releaseNotes),
+			) || null,
 		...(params.checked.result.changelogEntries
 			? { stagedChangelog: params.checked.result.changelogEntries }
 			: {}),
