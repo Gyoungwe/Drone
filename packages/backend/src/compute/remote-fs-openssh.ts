@@ -81,6 +81,8 @@ elif op == "read":
     strict_max = bool(req.get("strictMax", False))
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     try:
+        if stat.S_ISLNK(os.lstat(target).st_mode):
+            fail("symlink", "Refusing to read symbolic link")
         fd = os.open(target, flags)
     except FileNotFoundError:
         fail("not_found", "Remote file not found")

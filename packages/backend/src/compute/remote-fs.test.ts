@@ -17,13 +17,15 @@ import { Ssh2RunnerTransport } from "./ssh2-runner-transport";
 
 const HOST: HostProfile = { alias: "hpc-test", host: "hpc.example.edu", transport: "openssh" };
 
-function makeLocalPythonTransport(): RemoteFsExecTransport {
+function makeLocalPythonTransport(homeDir: string): RemoteFsExecTransport {
 	return {
 		async exec(request: TransportExecRequest): Promise<TransportExecResult> {
+			const bin = process.platform === "win32" ? "python" : (request.argv[0] ?? "python3");
 			return await new Promise((resolve, reject) => {
-				const child = spawn(request.argv[0] ?? "python3", request.argv.slice(1), {
+				const child = spawn(bin, request.argv.slice(1), {
 					stdio: ["pipe", "pipe", "pipe"],
 					shell: false,
+					env: { ...process.env, HOME: homeDir, USERPROFILE: homeDir },
 				});
 				const out: Buffer[] = [];
 				const err: Buffer[] = [];
@@ -54,57 +56,70 @@ async function createRemoteFixture() {
 	await writeFile(join(remoteDir, "big.txt"), "x".repeat(600 * 1024));
 	await writeFile(join(remoteDir, "blob.bin"), Buffer.from([0x00, 0x01, 0x02, 0xff]));
 	await writeFile(join(remoteDir, "plot.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
-	await symlink(join(remoteDir, "notes.txt"), join(remoteDir, "link.txt"));
-	return { root, remoteDir, projectDir, outsideDir };
+	let hasFileSymlink = true;
+	try {
+		await symlink(join(remoteDir, "notes.txt"), join(remoteDir, "link.txt"));
+	} catch (error) {
+		if (process.platform === "win32" && (error as NodeJS.ErrnoException).code === "EPERM") {
+			hasFileSymlink = false;
+		} else {
+			throw error;
+		}
+	}
+	return { root, remoteDir, projectDir, outsideDir, hasFileSymlink };
 }
 
 describe("remote-fs OpenSSH stdin-JSON transport", () => {
 	it("lists dirs without following symlinks and previews text, 512KiB truncation, binary, and images", async () => {
-		const { root, remoteDir } = await createRemoteFixture();
-		const opts = { agentDir: root, openSshTransport: makeLocalPythonTransport() };
+		const { root, hasFileSymlink } = await createRemoteFixture();
+		const opts = { agentDir: root, openSshTransport: makeLocalPythonTransport(root) };
 		try {
-			const listing = await listRemoteDir(HOST, remoteDir, opts);
+			const listing = await listRemoteDir(HOST, "~/remote", opts);
 			expect(listing.exists).toBe(true);
 			expect(listing.entries[0]).toMatchObject({ name: "sub", kind: "dir" });
-			expect(listing.entries.find((e) => e.name === "link.txt")?.kind).toBe("symlink");
-			expect((await listRemoteDir(HOST, join(remoteDir, "missing"), opts)).exists).toBe(false);
+			if (hasFileSymlink) {
+				expect(listing.entries.find((e) => e.name === "link.txt")?.kind).toBe("symlink");
+			}
+			expect((await listRemoteDir(HOST, "~/remote/missing", opts)).exists).toBe(false);
 
-			const textPrev = await readRemoteFile(HOST, join(remoteDir, "notes.txt"), undefined, opts);
+			const textPrev = await readRemoteFile(HOST, "~/remote/notes.txt", undefined, opts);
 			expect(textPrev).toMatchObject({ content: "hello remote world", binary: false, truncated: false });
 
-			const truncPrev = await readRemoteFile(HOST, join(remoteDir, "big.txt"), undefined, opts);
+			const truncPrev = await readRemoteFile(HOST, "~/remote/big.txt", undefined, opts);
 			expect(truncPrev).toMatchObject({ truncated: true, bytes: 512 * 1024, totalBytes: 600 * 1024 });
 
-			const binPrev = await readRemoteFile(HOST, join(remoteDir, "blob.bin"), undefined, opts);
+			const binPrev = await readRemoteFile(HOST, "~/remote/blob.bin", undefined, opts);
 			expect(binPrev).toMatchObject({ binary: true, content: "" });
 			expect(binPrev.dataUrl).toBeUndefined();
 
-			const imgPrev = await readRemoteFile(HOST, join(remoteDir, "plot.png"), undefined, opts);
+			const imgPrev = await readRemoteFile(HOST, "~/remote/plot.png", undefined, opts);
 			expect(imgPrev.dataUrl).toMatch(/^data:image\/png;base64,/u);
-			await expect(readRemoteFile(HOST, join(remoteDir, "link.txt"), undefined, opts)).rejects.toThrow(
-				/symbolic link/iu,
-			);
+			if (hasFileSymlink) {
+				await expect(readRemoteFile(HOST, "~/remote/link.txt", undefined, opts)).rejects.toThrow(
+					/symbolic link/iu,
+				);
+			}
 		} finally {
 			await rm(root, { recursive: true, force: true });
 		}
 	});
 
 	it("creates remote dirs idempotently and blocks traversal or symlink escape on pullRemoteFile", async () => {
-		const { root, remoteDir, projectDir, outsideDir } = await createRemoteFixture();
-		const opts = { agentDir: root, openSshTransport: makeLocalPythonTransport() };
+		const { root, projectDir, outsideDir } = await createRemoteFixture();
+		const opts = { agentDir: root, openSshTransport: makeLocalPythonTransport(root) };
 		try {
-			expect(await mkdirRemote(HOST, join(remoteDir, "new-run/out"), opts)).toEqual({
+			expect(await mkdirRemote(HOST, "~/remote/new-run/out", opts)).toEqual({
 				created: true,
-				path: join(remoteDir, "new-run/out"),
+				path: "~/remote/new-run/out",
 			});
-			expect(await mkdirRemote(HOST, join(remoteDir, "new-run/out"), opts)).toEqual({
+			expect(await mkdirRemote(HOST, "~/remote/new-run/out", opts)).toEqual({
 				created: false,
-				path: join(remoteDir, "new-run/out"),
+				path: "~/remote/new-run/out",
 			});
 
 			const pulled = await pullRemoteFile(
 				HOST,
-				{ remotePath: join(remoteDir, "notes.txt"), projectDir, localRelPath: "pulled/notes.txt" },
+				{ remotePath: "~/remote/notes.txt", projectDir, localRelPath: "pulled/notes.txt" },
 				opts,
 			);
 			expect(pulled.bytes).toBe(18);
@@ -113,16 +128,20 @@ describe("remote-fs OpenSSH stdin-JSON transport", () => {
 			await expect(
 				pullRemoteFile(
 					HOST,
-					{ remotePath: join(remoteDir, "notes.txt"), projectDir, localRelPath: "../outside/escape.txt" },
+					{ remotePath: "~/remote/notes.txt", projectDir, localRelPath: "../outside/escape.txt" },
 					opts,
 				),
 			).rejects.toThrow();
 
-			await symlink(outsideDir, join(projectDir, "escape-link"));
+			await symlink(
+				outsideDir,
+				join(projectDir, "escape-link"),
+				process.platform === "win32" ? "junction" : "dir",
+			);
 			await expect(
 				pullRemoteFile(
 					HOST,
-					{ remotePath: join(remoteDir, "notes.txt"), projectDir, localRelPath: "escape-link/pwn.txt" },
+					{ remotePath: "~/remote/notes.txt", projectDir, localRelPath: "escape-link/pwn.txt" },
 					opts,
 				),
 			).rejects.toThrow();
@@ -204,7 +223,7 @@ describe("remote-fs SFTP transport path", () => {
 describe("remote-fs adversarial security regressions", () => {
 	it("rejects absolute localRelPath, Windows drive, .git/.pi, trailing slash, existing dir, and symlinked remote mkdir parent", async () => {
 		const { root, remoteDir, projectDir, outsideDir } = await createRemoteFixture();
-		const transport = makeLocalPythonTransport();
+		const transport = makeLocalPythonTransport(root);
 		const opts = { agentDir: root, openSshTransport: transport };
 		try {
 			await mkdir(join(projectDir, "existing-dir"), { recursive: true });
@@ -217,23 +236,21 @@ describe("remote-fs adversarial security regressions", () => {
 				"existing-dir",
 			]) {
 				await expect(
-					pullRemoteFile(
-						HOST,
-						{ remotePath: join(remoteDir, "notes.txt"), projectDir, localRelPath: badRel },
-						opts,
-					),
+					pullRemoteFile(HOST, { remotePath: "~/remote/notes.txt", projectDir, localRelPath: badRel }, opts),
 					`expected reject for localRelPath=${badRel}`,
 				).rejects.toThrow();
 			}
 
-			await symlink(outsideDir, join(remoteDir, "sym-parent"));
-			await expect(mkdirRemote(HOST, join(remoteDir, "sym-parent/created"), opts)).rejects.toThrow(
-				/symbolic link/iu,
+			await symlink(
+				outsideDir,
+				join(remoteDir, "sym-parent"),
+				process.platform === "win32" ? "junction" : "dir",
 			);
+			await expect(mkdirRemote(HOST, "~/remote/sym-parent/created", opts)).rejects.toThrow(/symbolic link/iu);
 
 			const pyRes = await transport.exec({
 				argv: ["python3", "-c", REMOTE_FS_PYTHON_SCRIPT],
-				stdin: JSON.stringify({ op: "read", path: `${remoteDir}/../outside/secret`, maxBytes: -1 }),
+				stdin: JSON.stringify({ op: "read", path: "~/remote/../outside/secret", maxBytes: -1 }),
 			});
 			expect(JSON.parse(Buffer.from(pyRes.stdout).toString("utf8"))).toMatchObject({ code: "bad_path" });
 
