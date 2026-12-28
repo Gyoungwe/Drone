@@ -1,10 +1,13 @@
 import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { hasControlChar } from "@gyoungwe/drone-contracts";
 import type { PluginScope } from "@gyoungwe/drone-contracts/nsh-protocol";
 import { isBlockedMcpHost, isLoopbackHttpUrl, isPrototypeKey } from "../nsh-host/handlers/settings-guards";
+import { safeJsonParse } from "../nsh-host/handlers/skills-fetch";
 import { ensureBuiltinMcpEnabled } from "../session-engine/mcp-config";
 import { type McpJsonTarget, updateMcpJson } from "../session-engine/mcp-json-store";
-import type { ComponentKey } from "./component-owners";
+import { type ComponentKey, type ComponentOwnersTable, makeComponentKey } from "./component-owners";
 import type { DronePluginManifest } from "./manifest";
 import { computeTreeDigest, type SafeSourceFile } from "./source-tree";
 
@@ -46,9 +49,44 @@ export function deriveInstallId(pluginKey: string, scope: PluginScope, projectCw
 	return `${safeSlug || "plugin"}-${hash}`;
 }
 
-const MANAGED_BY_PLUGIN_KEY = "_managedByPlugin";
 const VIRTUAL_VIEWER_MCP_IDS = new Set(["citations_viewer", "curated_dataset_viewer"]);
 const SAFE_MCP_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/u;
+
+function resolveMcpJsonFilePath(agentDir: string, scope: "global" | "project", projectCwd?: string): string {
+	return scope === "project" && projectCwd ? join(projectCwd, ".pi", "mcp.json") : join(agentDir, "mcp.json");
+}
+
+/**
+ * Detects MCP server IDs that already exist in `mcp.json` outside Drone plugin ownership
+ * so plugin install never overwrites user-authored entries and uninstall never deletes them.
+ */
+export function detectPreExistingUserMcpServers(
+	agentDir: string,
+	mcpIds: readonly string[],
+	existingOwners: ComponentOwnersTable,
+	scope: "global" | "project",
+	projectCwd?: string,
+): Set<ComponentKey> {
+	const userKeys = new Set<ComponentKey>();
+	const mcpPath = resolveMcpJsonFilePath(agentDir, scope, projectCwd);
+	if (!existsSync(mcpPath)) return userKeys;
+	let servers: Record<string, unknown> | null = null;
+	try {
+		const parsed = asRecord(safeJsonParse(readFileSync(mcpPath, "utf8")));
+		servers = parsed ? asRecord(parsed.mcpServers) : null;
+	} catch {
+		return userKeys;
+	}
+	if (!servers) return userKeys;
+	for (const id of mcpIds) {
+		if (VIRTUAL_VIEWER_MCP_IDS.has(id) || !SAFE_MCP_ID_RE.test(id) || isPrototypeKey(id)) continue;
+		const key = makeComponentKey("mcp", id);
+		const ownerRec = Object.hasOwn(existingOwners, key) ? existingOwners[key] : undefined;
+		if (ownerRec?.managedByDrone) continue;
+		if (Object.hasOwn(servers, id)) userKeys.add(key);
+	}
+	return userKeys;
+}
 
 function isSafeControlledMcpUrl(rawUrl: string): boolean {
 	const trimmed = rawUrl.trim();
@@ -74,10 +112,7 @@ function asRecord(raw: unknown): Record<string, unknown> | null {
 	return raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : null;
 }
 
-function buildControlledMcpEntry(
-	pluginKey: string,
-	server: PluginMcpServerDecl,
-): Record<string, unknown> | null {
+function buildControlledMcpEntry(server: PluginMcpServerDecl): Record<string, unknown> | null {
 	if (VIRTUAL_VIEWER_MCP_IDS.has(server.id)) return null;
 	if (!SAFE_MCP_ID_RE.test(server.id) || isPrototypeKey(server.id)) return null;
 	if (server.url) {
@@ -86,7 +121,6 @@ function buildControlledMcpEntry(
 			url: server.url.trim(),
 			exposure: server.exposure,
 			enabled: true,
-			[MANAGED_BY_PLUGIN_KEY]: pluginKey,
 		};
 	}
 	if (server.command) {
@@ -99,14 +133,14 @@ function buildControlledMcpEntry(
 			...(args.length ? { args } : {}),
 			exposure: server.exposure,
 			enabled: true,
-			[MANAGED_BY_PLUGIN_KEY]: pluginKey,
 		};
 	}
 	return null;
 }
 
 /**
- * Syncs secret-free controlled MCP server entries from a plugin manifest into `mcp.json`.
+ * Syncs secret-free controlled MCP server entries from a plugin manifest into `mcp.json`
+ * using pure Pi `mcp.json` schema (ownership lives in `plugins/registry.json` `componentOwners`).
  * Never writes plaintext secrets and never overwrites user-configured entries.
  */
 export async function syncPluginMcpServersOnInstall(
@@ -114,9 +148,10 @@ export async function syncPluginMcpServersOnInstall(
 	manifest: DronePluginManifest,
 	scope: "global" | "project",
 	projectCwd?: string,
+	componentOwners?: ComponentOwnersTable,
 ): Promise<readonly string[]> {
 	const entries = manifest.mcpServers
-		.map((s) => ({ id: s.id, config: buildControlledMcpEntry(manifest.pluginKey, s) }))
+		.map((s) => ({ id: s.id, config: buildControlledMcpEntry(s) }))
 		.filter((item): item is { id: string; config: Record<string, unknown> } => item.config !== null);
 	if (entries.length === 0) return [];
 
@@ -125,11 +160,11 @@ export async function syncPluginMcpServersOnInstall(
 	await updateMcpJson(target, (servers) => {
 		const next: Record<string, unknown> = { ...servers };
 		for (const { id, config } of entries) {
-			const existing = asRecord(servers[id]);
-			if (existing && existing[MANAGED_BY_PLUGIN_KEY] !== manifest.pluginKey) {
-				// Preserve user-authored entries and entries owned by another plugin.
-				continue;
-			}
+			const key = makeComponentKey("mcp", id);
+			const isManaged = componentOwners
+				? componentOwners[key]?.managedByDrone === true
+				: !Object.hasOwn(servers, id);
+			if (!isManaged) continue;
 			next[id] = config;
 			written.push(id);
 		}
@@ -142,8 +177,8 @@ export async function syncPluginMcpServersOnInstall(
 }
 
 /**
- * Removes controlled MCP entries from `mcp.json` on plugin removal/update drop.
- * Only removes entries tagged with `_managedByPlugin`; never touches user-authored entries.
+ * Removes Drone-managed MCP entries from `mcp.json` on plugin removal/update drop.
+ * Only removes keys verified as Drone-managed last-owner removals by `planComponentRemoval`.
  */
 export async function removePluginMcpServersOnRemove(
 	agentDir: string,
@@ -162,8 +197,7 @@ export async function removePluginMcpServersOnRemove(
 	await updateMcpJson(target, (servers) => {
 		const next: Record<string, unknown> = { ...servers };
 		for (const id of ids) {
-			const existing = asRecord(servers[id]);
-			if (!existing || typeof existing[MANAGED_BY_PLUGIN_KEY] !== "string") continue;
+			if (!Object.hasOwn(servers, id)) continue;
 			delete next[id];
 			removed.push(id);
 		}

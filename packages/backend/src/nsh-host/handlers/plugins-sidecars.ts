@@ -67,19 +67,6 @@ export function createPluginSidecarHandlers(
 		existingSupervisor ??
 		new SidecarSupervisor({
 			baseDataDir: join(ctx.agentDir, "drone", "sidecars"),
-			onReviewMessage: (instanceId, payload, scope) => {
-				ctx.emitEvent({
-					type: "sidecar.reviewSnippet",
-					instanceId,
-					...(scope?.pluginKey ? { pluginKey: scope.pluginKey } : {}),
-					...(payload.viewId || scope?.viewId ? { viewId: payload.viewId ?? scope?.viewId } : {}),
-					...(scope?.sessionId ? { sessionId: scope.sessionId } : {}),
-					text: payload.reviewSnippet,
-					locator: payload.locator,
-					...(payload.recordId ? { recordId: payload.recordId } : {}),
-					...(payload.sourceId ? { sourceId: payload.sourceId } : {}),
-				});
-			},
 			onStatusChanged: (status) => {
 				eventRevision += 1;
 				emitSidecarStatusChanged(ctx, status, "project", eventRevision);

@@ -223,6 +223,32 @@ async function runInstall(
 	};
 }
 
+export function parseUpdateSourceFromSourceKey(sourceKey: string): {
+	readonly source: string;
+	readonly subPackage?: string;
+} {
+	if (sourceKey.startsWith("local:")) return { source: sourceKey.slice("local:".length) };
+	if (sourceKey.startsWith("drone-builtin://")) {
+		return { source: sourceKey.slice("drone-builtin://".length) };
+	}
+	if (sourceKey.startsWith("remote:")) return { source: sourceKey.slice("remote:".length) };
+	if (sourceKey.startsWith("github:")) {
+		const rest = sourceKey.slice("github:".length).replace(/^\/+|\/+$/gu, "");
+		const parts = rest.split("/").filter(Boolean);
+		if (parts.length >= 3) {
+			return {
+				source: `https://github.com/${parts[0]}/${parts[1]}`,
+				subPackage: parts.slice(2).join("/"),
+			};
+		}
+		if (parts.length === 2) {
+			return { source: `https://github.com/${parts[0]}/${parts[1]}` };
+		}
+		return { source: rest };
+	}
+	return { source: sourceKey };
+}
+
 async function runUpdate(
 	ctx: NshHostContext,
 	tx: PluginInstallTransactionManager,
@@ -232,13 +258,8 @@ async function runUpdate(
 	const input = asObj<PluginsUpdateInput>(raw);
 	const existing = tx.store.read().plugins.find((p) => p.installId === input.installId);
 	if (!existing) throw new NshHostError("NOT_FOUND", `Installed plugin not found: ${input.installId}`);
-	const src =
-		input.source ??
-		existing.sourceKey
-			.replace(/^local:/u, "")
-			.replace(/^drone-builtin:\/\//u, "")
-			.replace(/^github:/u, "");
-	const { manifest, files } = await resolvePluginSource(ctx, src, undefined, deps, {
+	const parsed = input.source ? { source: input.source } : parseUpdateSourceFromSourceKey(existing.sourceKey);
+	const { manifest, files } = await resolvePluginSource(ctx, parsed.source, parsed.subPackage, deps, {
 		allowOfflineDegrade: false,
 	});
 	const res = await tx.install({

@@ -92,13 +92,14 @@ it("P0-1: restores same-session CSRF on GET / and /api/csrf and emits sidecar.re
 			body: JSON.stringify({ reviewSnippet: "Claim verified", locator: "p.14", viewId: "citations" }),
 		});
 		expect(reviewRes.status).toBe(200);
-		expect(events.find((e) => e.type === "sidecar.reviewSnippet")).toMatchObject({
-			instanceId: opened.instanceId,
-			pluginKey: "builtin:literature",
-			sessionId: "sess-p01",
-			text: "Claim verified",
-			locator: "p.14",
-		});
+		expect(sidecars.supervisor.getReviewMessages(opened.instanceId)).toContainEqual(
+			expect.objectContaining({
+				reviewSnippet: "Claim verified",
+				locator: "p.14",
+				viewId: "citations",
+				requiresUserReview: true,
+			}),
+		);
 	} finally {
 		await sidecars.supervisor.disposeAll();
 	}

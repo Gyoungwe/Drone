@@ -17,6 +17,7 @@ import type { DronePluginManifest } from "./manifest";
 import {
 	computePreviewDigest,
 	deriveInstallId,
+	detectPreExistingUserMcpServers,
 	removePluginMcpServersOnRemove,
 	syncPluginMcpServersOnInstall,
 } from "./plugin-mcp-sync";
@@ -201,14 +202,18 @@ export class PluginInstallTransactionManager {
 		input: InstallTransactionInput,
 	): Promise<{ readonly record: InstalledPluginRecord; readonly registryRevision: number }> {
 		const projectionRoot = resolveSkillsProjectionRoot(this.agentDir, input.scope, input.projectCwd);
-		const detectedUserSkills = detectPreExistingUserSkills(
-			projectionRoot,
-			input.manifest.skills.map((s) => s.id),
-			current.componentOwners,
-		);
+		const skillIds = input.manifest.skills.map((s) => s.id);
+		const mcpIds = input.manifest.mcpServers.map((m) => m.id);
 		const mergedUserComponents = new Set<ComponentKey>([
 			...(input.preExistingUserComponents ?? []),
-			...detectedUserSkills,
+			...detectPreExistingUserSkills(projectionRoot, skillIds, current.componentOwners),
+			...detectPreExistingUserMcpServers(
+				this.agentDir,
+				mcpIds,
+				current.componentOwners,
+				input.scope,
+				input.projectCwd,
+			),
 		]);
 		const result = this.commitRecord(current, existing, installId, revisionDigest, {
 			...input,
@@ -217,7 +222,13 @@ export class PluginInstallTransactionManager {
 		const nextOwners = this.store.read().componentOwners;
 		try {
 			await projectManagedSkills(projectionRoot, input.files, nextOwners);
-			await syncPluginMcpServersOnInstall(this.agentDir, input.manifest, input.scope, input.projectCwd);
+			await syncPluginMcpServersOnInstall(
+				this.agentDir,
+				input.manifest,
+				input.scope,
+				input.projectCwd,
+				nextOwners,
+			);
 		} catch (err) {
 			this.store.writeLocked({ plugins: current.plugins, componentOwners: current.componentOwners });
 			throw err;

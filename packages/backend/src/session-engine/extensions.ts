@@ -29,6 +29,7 @@ import { attachPiBotsHostListeners } from "../extensions/pi-bots-host";
 import { createLogger } from "../log";
 import type { PermissionGate } from "../permissions/gate";
 import { makePermissionGateExtensions } from "../permissions/host-gate";
+import { getHostPluginSecurityContext, resolveSessionSkillEnvSync } from "../plugins/session-skill-env";
 import type { ChildBatchMemberRegistration, ChildBatchWakeupMeta } from "../services/child-batch-barrier";
 import type { AskGate } from "../session/ask-gate";
 import type { SessionRegistry } from "../session/registry";
@@ -39,6 +40,7 @@ import {
 	childPermissionMode,
 } from "../tools/subagent/child-permission-context";
 import {
+	createBashToolDefinition,
 	createEventBus,
 	type EventBus,
 	getAgentDir,
@@ -140,7 +142,8 @@ export function buildSessionCustomTools(
 	scope?: { readonly cwd?: string; readonly getSessionId?: () => string | undefined },
 ): ToolDefinition[] {
 	const tools = [...(deps.customTools ?? [])];
-	const supervisor = getHostSidecarSupervisor(getAgentDir());
+	const agentDir = getAgentDir();
+	const supervisor = getHostSidecarSupervisor(agentDir);
 	if (supervisor && scope?.cwd) {
 		tools.push(
 			...createScienceViewerTools({
@@ -148,6 +151,18 @@ export function buildSessionCustomTools(
 				cwd: scope.cwd,
 				getSessionId: scope.getSessionId ?? (() => undefined),
 			}),
+		);
+	}
+	if (scope?.cwd && getHostPluginSecurityContext(agentDir) && !tools.some((t) => t.name === "bash")) {
+		const sessionCwd = scope.cwd;
+		tools.push(
+			createBashToolDefinition(sessionCwd, {
+				spawnHook: (ctx) => {
+					const resolved = resolveSessionSkillEnvSync(agentDir, sessionCwd);
+					if (resolved.injectedCount === 0) return ctx;
+					return { ...ctx, env: { ...ctx.env, ...resolved.env } };
+				},
+			}) as unknown as ToolDefinition,
 		);
 	}
 	return tools;
@@ -296,6 +311,35 @@ export function buildSessionExtensionFactories(
 			: undefined;
 	if (permission) factories.push(permission.gate);
 	if (permission) factories.push(permission.finalCheck);
+	const securityCtx = getHostPluginSecurityContext(getAgentDir());
+	if (securityCtx) {
+		const redactor = securityCtx.redactor;
+		factories.push((pi) => {
+			pi.on("tool_result", (event) => {
+				if (!Array.isArray(event.content) || event.content.length === 0) return;
+				let changed = false;
+				const nextContent = event.content.map((item) => {
+					if (
+						item &&
+						typeof item === "object" &&
+						"type" in item &&
+						item.type === "text" &&
+						"text" in item &&
+						typeof item.text === "string"
+					) {
+						const scrubbed = redactor.redactString(item.text);
+						if (scrubbed !== item.text) {
+							changed = true;
+							return { ...item, text: scrubbed };
+						}
+					}
+					return item;
+				});
+				if (changed) return { content: nextContent };
+				return undefined;
+			});
+		});
+	}
 	return factories;
 }
 

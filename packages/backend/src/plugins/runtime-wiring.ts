@@ -20,6 +20,7 @@ export interface PluginSecurityRuntimeOptions {
 export interface PluginSecurityRuntime {
 	readonly injector: SecretInjector;
 	readonly redactor: SecretRedactor;
+	readonly ready: Promise<void>;
 	warmAccount(accountId: string): Promise<void>;
 	warmAllActiveAccounts(): Promise<void>;
 	purgeAccount(accountId: string): void;
@@ -156,15 +157,38 @@ function applyGrantToEntry(
 	return { allowed: true, entry: nextEntry, injectedCount: injected.injectedCount };
 }
 
-/**
- * Wires `GrantService`, `SecretInjector`, and `SecretRedactor` live into `HostMcpTransportPool`.
- * - Denies transport creation with 0 injection whenever a matching grant is `paused_domain_drift`, `revoked`, or `expired`.
- * - Immediately disposes active transports and purges cached secrets on grant freeze, rotation, or revocation.
- */
-export function wirePluginSecurityRuntime(opts: PluginSecurityRuntimeOptions): PluginSecurityRuntime {
-	const redactor = opts.redactor ?? new SecretRedactor();
-	const injector = new SecretInjector(opts.accountStore, opts.grantService, redactor);
-	const registry = opts.registry ?? (opts.agentDir ? new PluginRegistryStore(opts.agentDir) : undefined);
+function createAuthorizeTransportHook(deps: {
+	readonly registry: PluginRegistryStore | undefined;
+	readonly grantService: GrantService;
+	readonly accountStore: AccountStore;
+	readonly injector: SecretInjector;
+	readonly secretCache: Map<string, ResolvedAccountSecret>;
+	readonly cacheResolvedAccount: (accountId: string, resolved: ResolvedAccountSecret) => void;
+}) {
+	return ({ serverName, entry, cwd }: { serverName: string; entry: McpServerEntry; cwd: string }) => {
+		const candidates = resolveCandidatesForServer(deps.registry, serverName);
+		const { grants } = deps.grantService.listGrants({ projectCwd: cwd });
+		const grant = selectRelevantGrant(grants, candidates, cwd);
+		if (!grant) return { allowed: true };
+		if (grant.status !== "active") {
+			return { allowed: false, reason: grant.status, injectedCount: 0 };
+		}
+		let secret = deps.secretCache.get(grant.accountId);
+		if (!secret) {
+			const loaded = deps.accountStore.resolveSecretSync(grant.accountId);
+			if (loaded) {
+				deps.cacheResolvedAccount(grant.accountId, loaded);
+				secret = loaded;
+			}
+		}
+		if (!secret) {
+			return { allowed: false, reason: "account_secret_not_warmed", injectedCount: 0 };
+		}
+		return applyGrantToEntry(entry, grant, secret, deps.injector);
+	};
+}
+
+function createAccountSecretCache(accountStore: AccountStore, redactor: SecretRedactor) {
 	const secretCache = new Map<string, ResolvedAccountSecret>();
 	const redactorUnregisters = new Map<string, Array<() => void>>();
 
@@ -181,16 +205,38 @@ export function wirePluginSecurityRuntime(opts: PluginSecurityRuntimeOptions): P
 		}
 	};
 
-	const warmAccount = async (accountId: string): Promise<void> => {
+	const cacheResolvedAccount = (accountId: string, resolved: ResolvedAccountSecret): void => {
 		purgeAccount(accountId);
-		const resolved = await opts.accountStore.resolveSecret(accountId);
-		if (!resolved) return;
 		secretCache.set(accountId, resolved);
 		const fns = collectRedactionSecrets(resolved.secret).map((raw, idx) =>
 			redactor.register(raw, `acct:${accountId}:${idx}`),
 		);
 		redactorUnregisters.set(accountId, fns);
 	};
+
+	const warmAccount = async (accountId: string): Promise<void> => {
+		purgeAccount(accountId);
+		const resolved = await accountStore.resolveSecret(accountId);
+		if (!resolved) return;
+		cacheResolvedAccount(accountId, resolved);
+	};
+
+	return { secretCache, purgeAccount, cacheResolvedAccount, warmAccount };
+}
+
+/**
+ * Wires `GrantService`, `SecretInjector`, and `SecretRedactor` live into `HostMcpTransportPool`.
+ * - Denies transport creation with 0 injection whenever a matching grant is `paused_domain_drift`, `revoked`, or `expired`.
+ * - Immediately disposes active transports and purges cached secrets on grant freeze, rotation, or revocation.
+ */
+export function wirePluginSecurityRuntime(opts: PluginSecurityRuntimeOptions): PluginSecurityRuntime {
+	const redactor = opts.redactor ?? new SecretRedactor();
+	const injector = new SecretInjector(opts.accountStore, opts.grantService, redactor);
+	const registry = opts.registry ?? (opts.agentDir ? new PluginRegistryStore(opts.agentDir) : undefined);
+	const { secretCache, purgeAccount, cacheResolvedAccount, warmAccount } = createAccountSecretCache(
+		opts.accountStore,
+		redactor,
+	);
 
 	const warmAllActiveAccounts = async (): Promise<void> => {
 		const { grants } = opts.grantService.listGrants();
@@ -199,24 +245,21 @@ export function wirePluginSecurityRuntime(opts: PluginSecurityRuntimeOptions): P
 	};
 
 	opts.pool.setRedactor(redactor);
-	opts.pool.setAuthorizeTransport(({ serverName, entry, cwd }) => {
-		const candidates = resolveCandidatesForServer(registry, serverName);
-		const { grants } = opts.grantService.listGrants({ projectCwd: cwd });
-		const grant = selectRelevantGrant(grants, candidates, cwd);
-		if (!grant) return { allowed: true };
-		if (grant.status !== "active") {
-			return { allowed: false, reason: grant.status, injectedCount: 0 };
-		}
-		const secret = secretCache.get(grant.accountId);
-		if (!secret) {
-			return { allowed: false, reason: "account_secret_not_warmed", injectedCount: 0 };
-		}
-		return applyGrantToEntry(entry, grant, secret, injector);
-	});
+	opts.pool.setAuthorizeTransport(
+		createAuthorizeTransportHook({
+			registry,
+			grantService: opts.grantService,
+			accountStore: opts.accountStore,
+			injector,
+			secretCache,
+			cacheResolvedAccount,
+		}),
+	);
 
 	const offFreeze = opts.grantService.onFreezeOrRotate((ev) => {
-		const serverIds = resolveServerIdsForConsumer(registry, ev.consumerId, ev.provider);
-		for (const sid of serverIds) void opts.pool.disposeServer(sid);
+		for (const sid of resolveServerIdsForConsumer(registry, ev.consumerId, ev.provider)) {
+			void opts.pool.disposeServer(sid);
+		}
 		if (ev.reason === "revoked" || ev.reason === "expired" || ev.reason === "domain_drift") {
 			const remaining = opts.grantService.listGrants().grants.filter((g) => g.status === "active");
 			const activeAccountIds = new Set(remaining.map((g) => g.accountId));
@@ -226,11 +269,12 @@ export function wirePluginSecurityRuntime(opts: PluginSecurityRuntimeOptions): P
 		}
 	});
 
-	void warmAllActiveAccounts();
+	const ready = warmAllActiveAccounts();
 
 	return {
 		injector,
 		redactor,
+		ready,
 		warmAccount,
 		warmAllActiveAccounts,
 		purgeAccount,

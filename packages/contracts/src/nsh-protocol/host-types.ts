@@ -27,7 +27,6 @@ import type { AccountsChangedEvent, NshPluginAccountsRpcMethods } from "./types-
 import type {
 	NshPluginsRpcMethods,
 	PluginsChangedEvent,
-	SidecarReviewSnippetEvent,
 	SidecarStatusChangedEvent,
 } from "./types-plugins.ts";
 import type { NshResearchLedgerRpcMethods, ResearchLedgerUpdatedEvent } from "./types-research-ledger.ts";
@@ -325,8 +324,7 @@ export type DroneEvent =
 	| RemoteBindingUpdatedEvent
 	| PluginsChangedEvent
 	| AccountsChangedEvent
-	| SidecarStatusChangedEvent
-	| SidecarReviewSnippetEvent;
+	| SidecarStatusChangedEvent;
 
 export interface NshRpcV0403Methods
 	extends NshAuthRpcMethods,

@@ -4,7 +4,9 @@ import type {
 } from "@gyoungwe/drone-contracts/nsh-protocol";
 import { CalendarStore, CalendarStoreError } from "../dispatch/calendar-store";
 import { loadPiBotsStoreSync } from "../extensions/pi-bots-bridge";
+import { PluginRegistryStore } from "../plugins/registry";
 import { wirePluginSecurityRuntime } from "../plugins/runtime-wiring";
+import { registerHostPluginSecurityContext } from "../plugins/session-skill-env";
 import { hostMcpTransportPool } from "../session-engine/mcp-transport-pool";
 import { createArtifactCommentHandlers } from "./handlers/artifact-comments";
 import { createComputeRemoteHandlers } from "./handlers/compute-remote";
@@ -156,6 +158,28 @@ function wireRoutineEvents(ctx: NshHostContext, opsHandlers: Record<string, RpcH
 	}
 }
 
+function wireHostPluginAccountDeps(ctx: NshHostContext) {
+	const baseAccountDeps = createDefaultPluginAccountsDeps(ctx.agentDir);
+	const pluginSecurityRuntime = wirePluginSecurityRuntime({
+		accountStore: baseAccountDeps.accountStore,
+		grantService: baseAccountDeps.grantService,
+		pool: hostMcpTransportPool,
+		agentDir: ctx.agentDir,
+	});
+	const unregisterSkillSecurity = registerHostPluginSecurityContext(ctx.agentDir, {
+		accountStore: baseAccountDeps.accountStore,
+		grantService: baseAccountDeps.grantService,
+		injector: pluginSecurityRuntime.injector,
+		redactor: pluginSecurityRuntime.redactor,
+		registry: new PluginRegistryStore(ctx.agentDir),
+	});
+	ctx.onClose?.(() => {
+		unregisterSkillSecurity();
+		pluginSecurityRuntime.dispose();
+	});
+	return { ...baseAccountDeps, securityRuntime: pluginSecurityRuntime };
+}
+
 /**
  * Builds the strict method-whitelist RPC router covering all `DroneClient` namespaces:
  * `sessions.*`, `workspace.*`, `knowledge.*`, `memory.*`, `literature.*`, `ops.*`,
@@ -164,15 +188,7 @@ function wireRoutineEvents(ctx: NshHostContext, opsHandlers: Record<string, RpcH
 export function createNshRouter(ctx: NshHostContext): NshRouter {
 	const opsHandlers = createOpsHandlers(ctx);
 	wireRoutineEvents(ctx, opsHandlers);
-	const baseAccountDeps = createDefaultPluginAccountsDeps(ctx.agentDir);
-	const pluginSecurityRuntime = wirePluginSecurityRuntime({
-		accountStore: baseAccountDeps.accountStore,
-		grantService: baseAccountDeps.grantService,
-		pool: hostMcpTransportPool,
-		agentDir: ctx.agentDir,
-	});
-	ctx.onClose?.(() => pluginSecurityRuntime.dispose());
-	const pluginAccountDeps = { ...baseAccountDeps, securityRuntime: pluginSecurityRuntime };
+	const pluginAccountDeps = wireHostPluginAccountDeps(ctx);
 	const pluginSidecars = createPluginSidecarHandlers(ctx);
 	const sessionHandlers = createSessionHandlers(ctx);
 	const createSlideSession = async (cwd: string, title?: string): Promise<string> => {

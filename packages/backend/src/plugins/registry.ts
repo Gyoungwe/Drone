@@ -22,6 +22,7 @@ import { toPackMcpDtos } from "./command-index";
 import { type ComponentOwnersTable, getComponentOwnerCount, makeComponentKey } from "./component-owners";
 import type { DronePluginManifest } from "./manifest";
 import type { SciencePackDefinition } from "./science-packs";
+import { getScienceSkillLabel, readSkillMetadataFromDir } from "./science-skill-labels";
 
 export interface InstalledPluginRecord {
 	readonly installId: string;
@@ -308,15 +309,24 @@ export function buildPluginDetailDto(input: {
 		providers: manifest.providers,
 		accounts: acc?.accounts ?? [],
 		grants: acc?.grants ?? [],
-		skills: manifest.skills.map((s) => ({
-			id: s.id,
-			name: s.name,
-			enabled: !disabledSkills.has(s.id),
-			hasScripts: s.hasScripts,
-			...(s.license ? { license: s.license } : {}),
-			readableDoc: Boolean(revDir && existsSync(join(revDir, s.relativePath, "SKILL.md"))),
-			ownerCount: getComponentOwnerCount(registry.componentOwners, makeComponentKey("skill", s.id)),
-		})),
+		skills: manifest.skills.map((s) => {
+			const label = getScienceSkillLabel(s.id);
+			const skillDir = revDir ? join(revDir, s.relativePath) : undefined;
+			const readableDoc = Boolean(skillDir && existsSync(join(skillDir, "SKILL.md")));
+			const dirMeta = skillDir ? readSkillMetadataFromDir(skillDir) : { hasScripts: false };
+			const name = label ? label.name[0] : (dirMeta.name ?? s.name);
+			const description = label ? label.summary[0] : dirMeta.description;
+			return {
+				id: s.id,
+				name,
+				enabled: !disabledSkills.has(s.id),
+				hasScripts: s.hasScripts || dirMeta.hasScripts,
+				...(description ? { description, summary: description } : {}),
+				...(s.license ? { license: s.license } : {}),
+				readableDoc,
+				ownerCount: getComponentOwnerCount(registry.componentOwners, makeComponentKey("skill", s.id)),
+			};
+		}),
 		mcpServers: pack
 			? toPackMcpDtos(pack)
 			: manifest.mcpServers.map((m) => ({

@@ -6,6 +6,7 @@ import type {
 } from "@gyoungwe/drone-contracts/nsh-protocol";
 import type { DronePluginManifest } from "./manifest";
 import { SCIENCE_PACKS, type SciencePackDefinition } from "./science-packs";
+import { getScienceSkillLabel } from "./science-skill-labels";
 
 export interface IndexedPluginCommand {
 	readonly command: string;
@@ -184,13 +185,16 @@ export function buildBuiltinPackManifest(pack: SciencePackDefinition): DronePlug
 		license: pack.license,
 		prompts: pack.prompts,
 		commands: pack.commands,
-		skills: pack.skills.map((id) => ({
-			id,
-			name: id,
-			relativePath: `skills/${id}`,
-			hasScripts: false,
-			license: pack.license,
-		})),
+		skills: pack.skills.map((id) => {
+			const label = getScienceSkillLabel(id);
+			return {
+				id,
+				name: label ? label.name[0] : id,
+				relativePath: `skills/${id}`,
+				hasScripts: false,
+				license: pack.license,
+			};
+		}),
 		providers: pack.providers,
 		mcpServers: pack.mcpServers.map((s) => ({
 			id: s.id,
