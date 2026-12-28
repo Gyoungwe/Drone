@@ -129,7 +129,7 @@ export interface SessionExtensionDependencies {
 	onWaitTriggered?: (payload: Record<string, unknown>) => void;
 	onItemAnswered?: (payload: Record<string, unknown>) => void;
 	onScheduleUpdated?: (event: ScheduleUpdatedEvent) => void;
-	onSshActivity?: (event: unknown) => void;
+	onSshActivity?: (event: unknown, hostCwd?: string) => void;
 	onEventBusCreated?: (cwd: string, bus: EventBus) => void;
 }
 
@@ -175,7 +175,7 @@ function attachLabToolsHostBridges(
 	if (gate) bus.on("pi-lab-tools:direct-job/v1", (event) => deps.onDirectJob?.(gate, event));
 	if (deps.onSshActivity) {
 		bus.on("pi-lab-tools:ssh-activity/v1", (ev) => {
-			deps.onSshActivity?.(ev);
+			deps.onSshActivity?.(ev, cwd);
 		});
 	}
 	answerLabToolsRemotePolicy(bus, {

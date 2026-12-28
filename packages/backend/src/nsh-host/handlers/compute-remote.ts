@@ -28,7 +28,7 @@ async function resolveRemoteHost(
 		ctx.backend.compute?.getHost(hostId),
 		ctx.backend.computeAdapter?.getHost(hostId),
 	]);
-	if (!profile || isLocalName(profile.host) || isLocalName(profile.alias))
+	if (!profile || sharedHost?.kind === "local" || isLocalName(profile.host) || isLocalName(profile.alias))
 		throw new NshHostError("NOT_FOUND", "Remote compute host not found");
 	const authMap = await privateState<Record<string, ComputeHostAuthType>>(
 		ctx,

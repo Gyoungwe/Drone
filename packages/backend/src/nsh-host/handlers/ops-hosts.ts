@@ -144,8 +144,22 @@ async function handleUpdateHost(
 			throw new NshHostError("CONFLICT", "Cannot change address of host with active jobs");
 	}
 	const kind = scheduler === "slurm" ? "scheduler" : "ssh";
-	const saved = await adapter().saveHost(buildSaveHostInput(address, displayName, kind, parsed.extras));
-	if (address !== existing.alias) {
+	const renaming = address !== existing.alias;
+	const prevProfile = renaming
+		? await ctx.backend.compute?.getHost(existing.id).catch(() => undefined)
+		: undefined;
+	const mergedExtras: ParsedHostExtras = renaming
+		? {
+				...parsed.extras,
+				hostname: parsed.extras.hostname ?? existing.endpoint,
+				port: parsed.extras.port ?? existing.port,
+				username: parsed.extras.username ?? existing.user,
+				identityFile: parsed.extras.identityFile ?? prevProfile?.identityFile,
+				defaultRemoteDir: parsed.extras.defaultRemoteDir ?? existing.workspaceRoot,
+			}
+		: parsed.extras;
+	const saved = await adapter().saveHost(buildSaveHostInput(address, displayName, kind, mergedExtras));
+	if (renaming) {
 		await ctx.backend.extensionCredentials?.renameSsh(existing.id, address);
 		await authTypes.update((m) => {
 			const { [existing.id]: prevAuth, ...rest } = m;
@@ -178,7 +192,15 @@ export function createHostCrudOps(
 					throw new NshHostError("CONFLICT", "Host address already exists");
 				const kind = scheduler === "slurm" ? "scheduler" : "ssh";
 				const saved = await adapter().saveHost(buildSaveHostInput(address, displayName, kind, extras));
-				await syncHostSecrets(ctx, address, extras);
+				try {
+					await ctx.backend.extensionCredentials?.clearSsh(address);
+					await syncHostSecrets(ctx, address, extras);
+				} catch (error) {
+					await adapter()
+						.removeHost(address)
+						.catch(() => undefined);
+					throw error;
+				}
 				if (extras.authType) {
 					const nextAuth = extras.authType;
 					await authTypes.update((m) => ({ ...m, [address]: nextAuth }));

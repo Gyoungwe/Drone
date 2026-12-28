@@ -1,4 +1,4 @@
-import type { ComputeHost, ProjectMeta } from "@drone/shared";
+import { type ComputeHost, type ProjectMeta, validateRemoteDirPath } from "@drone/shared";
 
 export const REMOTE_WORKSPACE_SECTION = "drone-remote-workspace";
 
@@ -45,13 +45,17 @@ export async function applyRemoteWorkspaceSection(
 	session: { readonly cwd: string; readonly projectTrusted: boolean },
 	resolve?: ResolveRemoteWorkspaceFn,
 ): Promise<void> {
-	if (!session.projectTrusted || !resolve) return;
 	const sections = promptSectionsOf(event);
 	if (!sections) return;
+	if (!session.projectTrusted || !resolve) {
+		delete sections[REMOTE_WORKSPACE_SECTION];
+		return;
+	}
 	let binding: RemoteWorkspaceBinding | null = null;
 	try {
 		binding = await resolve(session.cwd);
 	} catch {
+		delete sections[REMOTE_WORKSPACE_SECTION];
 		return;
 	}
 	if (binding?.hostId && binding.remoteDir) {
@@ -68,12 +72,18 @@ export function createRemoteWorkspaceResolver(deps: {
 	return async (cwd: string): Promise<RemoteWorkspaceBinding | null> => {
 		const meta = await deps.readProjectMeta(cwd).catch(() => ({}) as ProjectMeta);
 		if (!meta.defaultHost || !meta.remoteDir) return null;
+		let remoteDir: string;
+		try {
+			remoteDir = validateRemoteDirPath(meta.remoteDir);
+		} catch {
+			return null;
+		}
 		const hosts = await deps.listHosts().catch(() => [] as readonly ComputeHost[]);
 		const host = hosts.find((h) => h.id === meta.defaultHost && h.kind !== "local");
 		if (!host) return null;
 		return {
 			hostId: host.id,
-			remoteDir: meta.remoteDir,
+			remoteDir,
 			...(host.endpoint ? { hostname: host.endpoint } : {}),
 			...(host.user ? { username: host.user } : {}),
 		};

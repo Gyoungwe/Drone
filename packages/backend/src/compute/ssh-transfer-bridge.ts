@@ -274,7 +274,7 @@ export async function executeSshTransfer(
 		options.onTransferSucceeded?.({
 			host: host.alias,
 			remotePath,
-			cwd: req.cwd ?? options.defaultCwd,
+			cwd: options.defaultCwd,
 			sessionId: req.sessionId,
 		});
 		return result;

@@ -1,20 +1,35 @@
 const REMOTE_PATH_MAX_LEN = 1024;
 const REMOTE_SHELL_META_RE = /[`$|&;><(){}\\'"*?[\]!#]/u;
 
-function hasControlChar(value: string): boolean {
+function hasUnsafeControlOrFormatChar(value: string): boolean {
 	for (let i = 0; i < value.length; i += 1) {
 		const code = value.charCodeAt(i);
-		if (code < 0x20 || code === 0x7f) return true;
+		if (
+			code < 0x20 ||
+			(code >= 0x7f && code <= 0x9f) ||
+			code === 0x061c ||
+			code === 0x200e ||
+			code === 0x200f ||
+			code === 0x2028 ||
+			code === 0x2029 ||
+			(code >= 0x202a && code <= 0x202e) ||
+			(code >= 0x2066 && code <= 0x2069) ||
+			code === 0xfeff
+		) {
+			return true;
+		}
 	}
 	return false;
 }
 
 function validateRemotePathBase(raw: unknown, label: string): string {
 	if (typeof raw !== "string") throw new Error(`${label} must be a non-empty string`);
-	const trimmed = raw.trim();
-	if (!trimmed || trimmed.length > REMOTE_PATH_MAX_LEN)
+	if (raw.length > REMOTE_PATH_MAX_LEN)
 		throw new Error(`${label} is empty or exceeds ${REMOTE_PATH_MAX_LEN} characters`);
-	if (hasControlChar(trimmed)) throw new Error(`${label} must not contain control or NUL characters`);
+	if (hasUnsafeControlOrFormatChar(raw))
+		throw new Error(`${label} must not contain control, line-break, or NUL characters`);
+	const trimmed = raw.trim();
+	if (!trimmed) throw new Error(`${label} is empty or exceeds ${REMOTE_PATH_MAX_LEN} characters`);
 	if (REMOTE_SHELL_META_RE.test(trimmed))
 		throw new Error(`${label} contains disallowed shell metacharacters`);
 	if (trimmed.startsWith("~") && trimmed !== "~" && !trimmed.startsWith("~/"))

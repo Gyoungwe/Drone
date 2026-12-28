@@ -21,12 +21,6 @@ import base64, errno, json, os, stat, sys
 req = json.load(sys.stdin)
 op = req["op"]
 raw_path = req["path"]
-def expand_path(p):
-    if p == "~" or p == "~/":
-        return os.path.expanduser("~")
-    if p.startswith("~/"):
-        return os.path.join(os.path.expanduser("~"), p[2:])
-    return p
 def reply(**kw):
     sys.stdout.write(json.dumps(kw))
     sys.stdout.flush()
@@ -35,9 +29,22 @@ def fail(code, msg):
     sys.stdout.write(json.dumps({"error": msg, "code": code}))
     sys.stdout.flush()
     sys.exit(0)
+def expand_path(p):
+    if not isinstance(p, str) or not p or "\\0" in p or "\\n" in p or "\\r" in p:
+        fail("bad_path", "Invalid remote path")
+    if p == "~" or p == "~/":
+        return os.path.realpath(os.path.expanduser("~"))
+    if p.startswith("~/"):
+        body = p[2:]
+        if any(s in ("..", ".") for s in body.split("/") if s):
+            fail("bad_path", "Path traversal is not allowed")
+        return os.path.join(os.path.realpath(os.path.expanduser("~")), body)
+    if not p.startswith("/") or any(s in ("..", ".") for s in p.split("/") if s):
+        fail("bad_path", "Invalid remote path")
+    return p
 target = expand_path(raw_path)
 if op == "list":
-    limit = min(int(req.get("limit", 500)), 500)
+    limit = max(1, min(int(req.get("limit", 500)), 500))
     try:
         st = os.lstat(target)
     except FileNotFoundError:
@@ -57,14 +64,7 @@ if op == "list":
                 try:
                     info = de.stat(follow_symlinks=False)
                     mode = info.st_mode
-                    if stat.S_ISLNK(mode):
-                        kind = "symlink"
-                    elif stat.S_ISDIR(mode):
-                        kind = "dir"
-                    elif stat.S_ISREG(mode):
-                        kind = "file"
-                    else:
-                        kind = "other"
+                    kind = "symlink" if stat.S_ISLNK(mode) else "dir" if stat.S_ISDIR(mode) else "file" if stat.S_ISREG(mode) else "other"
                     entries.append({
                         "name": de.name,
                         "kind": kind,
@@ -77,7 +77,7 @@ if op == "list":
         fail("io_error", str(e))
     reply(exists=True, entries=entries, truncated=truncated)
 elif op == "read":
-    max_bytes = int(req.get("maxBytes", 524288))
+    max_bytes = max(1, min(int(req.get("maxBytes", 524288)), 20971520))
     strict_max = bool(req.get("strictMax", False))
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     try:
@@ -85,7 +85,7 @@ elif op == "read":
     except FileNotFoundError:
         fail("not_found", "Remote file not found")
     except OSError as e:
-        if e.errno == errno.ELOOP:
+        if e.errno in (errno.ELOOP, getattr(errno, "EMLINK", -1)):
             fail("symlink", "Refusing to read symbolic link")
         fail("io_error", str(e))
     try:
@@ -97,10 +97,14 @@ elif op == "read":
             fail("too_large", "Remote file exceeds maximum size")
         with os.fdopen(fd, "rb") as stream:
             fd = -1
-            data = stream.read(max_bytes + 1 if strict_max else max_bytes)
-        if strict_max and len(data) > max_bytes:
+            data = stream.read(max_bytes + 1)
+        exceeded = len(data) > max_bytes
+        if strict_max and exceeded:
             fail("too_large", "Remote file exceeds maximum size")
-        truncated = (not strict_max) and (total > len(data))
+        if exceeded:
+            data = data[:max_bytes]
+        total = max(total, len(data) + (1 if exceeded else 0))
+        truncated = (not strict_max) and (exceeded or total > len(data))
         reply(dataBase64=base64.b64encode(data).decode("ascii"), totalBytes=total, truncated=truncated)
     finally:
         if fd >= 0:
@@ -118,6 +122,20 @@ elif op == "mkdir":
         pass
     except OSError as e:
         fail("io_error", str(e))
+    anc = os.path.dirname(target)
+    while anc and anc != "/":
+        try:
+            ast = os.lstat(anc)
+            if stat.S_ISLNK(ast.st_mode) or not stat.S_ISDIR(ast.st_mode):
+                fail("not_dir", "Refusing to create directory through symbolic link or non-directory")
+            break
+        except FileNotFoundError:
+            nxt = os.path.dirname(anc)
+            if nxt == anc:
+                break
+            anc = nxt
+        except OSError as e:
+            fail("io_error", str(e))
     try:
         os.makedirs(target, exist_ok=True)
         reply(created=True)
@@ -135,6 +153,10 @@ export interface RemoteFsExecTransport {
 export function sanitizeRemoteError(error: unknown, fallback = "Remote operation failed"): string {
 	const raw = error instanceof Error ? error.message : String(error ?? fallback);
 	const cleaned = raw
+		.replaceAll(
+			/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/gu,
+			"[redacted-key]",
+		)
 		.replaceAll(/(?:password|passphrase|token|secret)\s*[=:]\s*\S+/giu, "[redacted]")
 		.replaceAll(/(?:\/[^\s'"]+\/\.ssh\/[^\s'"]+|~\/\.ssh\/[^\s'"]+)/gu, "[key-path]")
 		.replaceAll(/[\r\n\t]+/gu, " ")

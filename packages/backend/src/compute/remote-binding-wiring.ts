@@ -162,9 +162,13 @@ export function createBackendRemoteBindingWiring(deps: {
 			if (remoteDir)
 				void tryAutoBindRemoteWorkspace(wiringDeps, { ...info, remoteDir }).catch(() => undefined);
 		},
-		onSshActivity: (raw: unknown) => {
+		onSshActivity: (raw: unknown, hostCwd?: string) => {
 			const extracted = extractAutoBindFromSshActivity(raw);
-			if (extracted) void tryAutoBindRemoteWorkspace(wiringDeps, extracted).catch(() => undefined);
+			if (!extracted) return;
+			const target = hostCwd
+				? { host: extracted.host, remoteDir: extracted.remoteDir, cwd: hostCwd }
+				: extracted;
+			void tryAutoBindRemoteWorkspace(wiringDeps, target).catch(() => undefined);
 		},
 		onRemoteBindingUpdated: (listener: (event: RemoteBindingUpdatedEvent) => void) => {
 			listeners.add(listener);

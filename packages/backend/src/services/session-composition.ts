@@ -296,7 +296,7 @@ export function buildSessionExtensionDeps(
 		onPiBotsWaitChanged?: (payload: Record<string, unknown>) => void;
 		onPiBotsWaitTriggered?: (payload: Record<string, unknown>) => void;
 		onPiBotsItemAnswered?: (payload: Record<string, unknown>) => void;
-		onSshActivity?: (event: unknown) => void;
+		onSshActivity?: (event: unknown, hostCwd?: string) => void;
 	},
 	parentMode: (id: string) => PermissionMode,
 	parentModel: (id: string) => Model<Api> | undefined,
@@ -354,7 +354,7 @@ export function buildSessionExtensionDeps(
 		onWaitTriggered: (payload) => host.onPiBotsWaitTriggered?.(payload),
 		onItemAnswered: (payload) => host.onPiBotsItemAnswered?.(payload),
 		onScheduleUpdated: (event) => host.dispatchScheduleUpdated?.(event),
-		onSshActivity: (event) => host.onSshActivity?.(event),
+		onSshActivity: (event, hostCwd) => host.onSshActivity?.(event, hostCwd),
 		onEventBusCreated: (_cwd, bus) => void host.activeEventBuses.add(bus),
 	};
 }

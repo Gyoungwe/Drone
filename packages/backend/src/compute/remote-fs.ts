@@ -1,5 +1,5 @@
-import { mkdir, writeFile } from "node:fs/promises";
-import { dirname, posix } from "node:path";
+import { mkdir } from "node:fs/promises";
+import { dirname, isAbsolute, posix } from "node:path";
 import type { HostProfile } from "@drone/compute";
 import { validateRemoteDirPath, validateRemoteFilePath } from "@drone/shared";
 import type {
@@ -10,6 +10,7 @@ import type {
 	RemoteMkdirResult,
 } from "@gyoungwe/drone-contracts/nsh-protocol";
 import type { SFTPWrapper, Stats } from "ssh2";
+import { atomicWriteFile } from "../atomic-write";
 import {
 	buildRemoteFilePreview,
 	joinRemotePath,
@@ -146,24 +147,49 @@ async function readSftpBytes(
 	if (type !== S_IFREG) throw new Error("Remote path is not a regular file");
 	const totalBytes = stats.size;
 	if (strictMax && totalBytes > maxBytes) throw new Error("Remote file exceeds maximum size");
-	if (totalBytes === 0) return { data: Buffer.alloc(0), totalBytes: 0, truncated: false };
-	const readCap = Math.min(totalBytes, maxBytes);
+	if (totalBytes === 0 && !strictMax) return { data: Buffer.alloc(0), totalBytes: 0, truncated: false };
+	const readEnd = strictMax ? maxBytes : Math.max(0, Math.min(totalBytes, maxBytes) - 1);
+	let hitCap = false;
 	const data = await new Promise<Buffer>((resolve, reject) => {
 		const chunks: Buffer[] = [];
 		let received = 0;
-		const stream = sftp.createReadStream(target, { start: 0, end: Math.max(0, readCap - 1) });
+		let settled = false;
+		const finish = (buf?: Buffer, err?: Error) => {
+			if (settled) return;
+			settled = true;
+			if (err) reject(err);
+			else resolve(buf ?? Buffer.alloc(0));
+		};
+		const stream = sftp.createReadStream(target, { start: 0, end: readEnd });
 		stream.on("data", (chunk: Buffer) => {
-			received += chunk.byteLength;
-			if (received > maxBytes) {
-				stream.destroy(new Error("Remote file exceeds maximum size"));
-				return;
+			if (settled) return;
+			const buf = Buffer.from(chunk);
+			if (received + buf.byteLength > maxBytes) {
+				if (strictMax) {
+					const err = new Error("Remote file exceeds maximum size");
+					stream.destroy(err);
+					return finish(undefined, err);
+				}
+				if (maxBytes > received) chunks.push(buf.subarray(0, maxBytes - received));
+				hitCap = true;
+				stream.destroy();
+				return finish(Buffer.concat(chunks));
 			}
-			chunks.push(Buffer.from(chunk));
+			received += buf.byteLength;
+			chunks.push(buf);
 		});
-		stream.once("error", reject);
-		stream.once("end", () => resolve(Buffer.concat(chunks)));
+		stream.once("error", (err: unknown) =>
+			finish(undefined, err instanceof Error ? err : new Error(String(err))),
+		);
+		stream.once("end", () => finish(Buffer.concat(chunks)));
+		stream.once("close", () => finish(undefined, new Error("SFTP stream closed unexpectedly")));
 	});
-	return { data, totalBytes, truncated: !strictMax && totalBytes > data.byteLength };
+	const effectiveTotal = Math.max(totalBytes, data.byteLength + (hitCap ? 1 : 0));
+	return {
+		data,
+		totalBytes: effectiveTotal,
+		truncated: !strictMax && (hitCap || effectiveTotal > data.byteLength),
+	};
 }
 
 async function mkdirSftp(dirPath: string, sftp: SFTPWrapper): Promise<RemoteMkdirResult> {
@@ -256,7 +282,18 @@ export async function pullRemoteFile(
 ): Promise<RemoteFilePullResult> {
 	const remotePath = validateRemoteFilePath(input.remotePath);
 	const relTarget = input.localRelPath?.trim() || posix.basename(remotePath);
-	if (!relTarget || relTarget === "." || relTarget === "..") throw new Error("Invalid local relative path");
+	if (
+		!relTarget ||
+		relTarget === "." ||
+		relTarget === ".." ||
+		isAbsolute(relTarget) ||
+		relTarget.startsWith("/") ||
+		relTarget.startsWith("\\") ||
+		/^[A-Za-z]:/u.test(relTarget) ||
+		relTarget.endsWith("/") ||
+		relTarget.endsWith("\\")
+	)
+		throw new Error("Invalid local relative path");
 	const safeDest = await resolveSafeLocalPath(relTarget, [input.projectDir], "write", REMOTE_PULL_MAX_BYTES, {
 		baseCwd: input.projectDir,
 	});
@@ -281,7 +318,12 @@ export async function pullRemoteFile(
 				"write",
 				REMOTE_PULL_MAX_BYTES,
 			);
-			await writeFile(verified, res.data);
+			await atomicWriteFile(verified, res.data, {
+				mkdir: false,
+				beforeCommit: async () => {
+					await resolveSafeLocalPath(verified, [input.projectDir], "write", REMOTE_PULL_MAX_BYTES);
+				},
+			});
 			return { localPath: verified, bytes: res.data.byteLength };
 		} catch (error) {
 			throw new Error(sanitizeRemoteError(error, "Failed to pull remote file"));

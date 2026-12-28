@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { EventEmitter } from "node:events";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,7 +8,12 @@ import type { HostProfile, TransportExecRequest, TransportExecResult } from "@dr
 import type { SFTPWrapper, Stats } from "ssh2";
 import { describe, expect, it } from "vitest";
 import { listRemoteDir, mkdirRemote, pullRemoteFile, readRemoteFile } from "./remote-fs";
-import type { RemoteFsExecTransport } from "./remote-fs-openssh";
+import {
+	REMOTE_FS_PYTHON_SCRIPT,
+	type RemoteFsExecTransport,
+	sanitizeRemoteError,
+} from "./remote-fs-openssh";
+import { Ssh2RunnerTransport } from "./ssh2-runner-transport";
 
 const HOST: HostProfile = { alias: "hpc-test", host: "hpc.example.edu", transport: "openssh" };
 
@@ -158,5 +164,113 @@ describe("remote-fs SFTP transport path", () => {
 			sftpOverride: mockSftp,
 		});
 		expect(prev).toMatchObject({ content: "hello sftp!", binary: false, truncated: false, bytes: 11 });
+	});
+
+	it("truncates oversized SFTP preview streams, rejects growing strict pull, and fails on unexpected close", async () => {
+		const fileStats = { mode: 0o100644, size: 100, mtime: 1_700_000_000 } as Stats;
+		const oversizedStreamSftp = {
+			lstat: (_p: string, cb: (err: Error | null, stats?: Stats) => void) => cb(null, fileStats),
+			createReadStream: () => Readable.from([Buffer.from("a".repeat(20)), Buffer.from("b".repeat(20))]),
+		} as unknown as SFTPWrapper;
+		const prev = await readRemoteFile({ ...HOST, transport: "builtin-ssh" }, "/work/a.txt", 16, {
+			agentDir: tmpdir(),
+			sftpOverride: oversizedStreamSftp,
+		});
+		expect(prev).toMatchObject({ bytes: 16, truncated: true, content: "a".repeat(16) });
+
+		const root = await mkdtemp(join(tmpdir(), "drone-sftp-close-"));
+		try {
+			const closedEarlySftp = {
+				lstat: (_p: string, cb: (err: Error | null, stats?: Stats) => void) => cb(null, fileStats),
+				createReadStream: () => {
+					const em = new EventEmitter() as EventEmitter & { destroy: () => void };
+					em.destroy = () => undefined;
+					queueMicrotask(() => em.emit("close"));
+					return em;
+				},
+			} as unknown as SFTPWrapper;
+			await expect(
+				readRemoteFile({ ...HOST, transport: "builtin-ssh" }, "/work/a.txt", 16, {
+					agentDir: root,
+					sftpOverride: closedEarlySftp,
+				}),
+			).rejects.toThrow(/closed unexpectedly/iu);
+		} finally {
+			await rm(root, { recursive: true, force: true });
+		}
+	});
+});
+
+describe("remote-fs adversarial security regressions", () => {
+	it("rejects absolute localRelPath, Windows drive, .git/.pi, trailing slash, existing dir, and symlinked remote mkdir parent", async () => {
+		const { root, remoteDir, projectDir, outsideDir } = await createRemoteFixture();
+		const transport = makeLocalPythonTransport();
+		const opts = { agentDir: root, openSshTransport: transport };
+		try {
+			await mkdir(join(projectDir, "existing-dir"), { recursive: true });
+			for (const badRel of [
+				join(projectDir, "abs.txt"),
+				"C:\\evil.txt",
+				"sub/",
+				".git/config",
+				".pi/project-space.json",
+				"existing-dir",
+			]) {
+				await expect(
+					pullRemoteFile(
+						HOST,
+						{ remotePath: join(remoteDir, "notes.txt"), projectDir, localRelPath: badRel },
+						opts,
+					),
+					`expected reject for localRelPath=${badRel}`,
+				).rejects.toThrow();
+			}
+
+			await symlink(outsideDir, join(remoteDir, "sym-parent"));
+			await expect(mkdirRemote(HOST, join(remoteDir, "sym-parent/created"), opts)).rejects.toThrow(
+				/symbolic link/iu,
+			);
+
+			const pyRes = await transport.exec({
+				argv: ["python3", "-c", REMOTE_FS_PYTHON_SCRIPT],
+				stdin: JSON.stringify({ op: "read", path: `${remoteDir}/../outside/secret`, maxBytes: -1 }),
+			});
+			expect(JSON.parse(Buffer.from(pyRes.stdout).toString("utf8"))).toMatchObject({ code: "bad_path" });
+
+			const sanitized = sanitizeRemoteError(
+				new Error(
+					"fail password=secret123 -----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY----- ~/.ssh/id_ed25519",
+				),
+			);
+			expect(sanitized).not.toContain("secret123");
+			expect(sanitized).not.toContain("PRIVATE KEY");
+			expect(sanitized).not.toContain("id_ed25519");
+		} finally {
+			await rm(root, { recursive: true, force: true });
+		}
+	});
+
+	it("preserves host profile fields (host, port, username, hostKeyFingerprint) in Ssh2RunnerTransport final hop", async () => {
+		const captured: HostProfile[] = [];
+		const host: HostProfile = {
+			alias: "gpu-01",
+			host: "10.0.0.9",
+			port: 2222,
+			username: "bio",
+			hostKeyFingerprint: "SHA256:expected",
+			transport: "builtin-ssh",
+		};
+		const transport = new Ssh2RunnerTransport(host, {}, tmpdir(), "", "");
+		(
+			transport as unknown as {
+				connectClient: (profile: HostProfile) => Promise<never>;
+			}
+		).connectClient = async (profile: HostProfile) => {
+			captured.push(profile);
+			throw new Error("stop-after-capture");
+		};
+		await expect(transport.withSftp(async () => undefined)).rejects.toThrow("stop-after-capture");
+		expect(captured[0]).toEqual(host);
+		await transport.close();
 	});
 });

@@ -143,6 +143,8 @@ export class HostCredentialVault {
 	): Promise<void> {
 		const id = hostId.trim();
 		if (!id) throw new Error("SSH credential hostId is required");
+		const settingSecret = Boolean(patch.password || patch.passphrase);
+		if (!settingSecret && (!this.usable() || !existsSync(this.file))) return;
 		const data = await this.read();
 		const existing = data.ssh?.find((entry) => entry.hostId === id);
 		const nextPassword = patch.clearPassword
@@ -189,12 +191,12 @@ export class HostCredentialVault {
 		const data = await this.read();
 		const current = data.ssh ?? [];
 		const existing = current.find((entry) => entry.hostId === fromId);
-		if (!existing) return;
-		const nextSsh = [
-			...current.filter((entry) => entry.hostId !== fromId && entry.hostId !== toId),
-			{ ...existing, hostId: toId },
-		];
-		await this.write({ ...data, ssh: nextSsh });
+		const hadStaleTarget = current.some((entry) => entry.hostId === toId);
+		if (!existing && !hadStaleTarget) return;
+		const others = current.filter((entry) => entry.hostId !== fromId && entry.hostId !== toId);
+		const nextSsh = existing ? [...others, { ...existing, hostId: toId }] : others;
+		const { ssh: _old, ...rest } = data;
+		await this.write(nextSsh.length > 0 ? { ...rest, ssh: nextSsh } : rest);
 	}
 
 	/** Safe boolean flags per hostId; never exposes password or passphrase values. */

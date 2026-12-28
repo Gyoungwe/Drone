@@ -86,7 +86,7 @@ function validateOptionalRemoteDir(raw: unknown): string | undefined {
 
 function validateOptionalSecret(raw: unknown, field: string): string | undefined {
 	if (raw === undefined) return undefined;
-	if (typeof raw !== "string" || raw.length === 0 || raw.length > 4096)
+	if (typeof raw !== "string" || raw.length === 0 || raw.length > 4096 || raw.includes("\0"))
 		throw new NshHostError("INVALID_ARGS", `Invalid host ${field}`);
 	return raw;
 }

@@ -156,8 +156,16 @@ export function parseProjectSpaceFile(path: string, raw: string): SpaceFile {
 		throw new JsonStoreCorruptedError(path, new Error("project-space.json is not an object"));
 	const file = value as SpaceFile;
 	if (file.v !== VERSION) throw new Error(`课题元数据版本不受支持（v=${String(file.v)}）：${path}`);
-	if (!Check(ProjectMetaSchema, pickMeta(file)))
+	const meta = pickMeta(file);
+	if (!Check(ProjectMetaSchema, meta))
 		throw new JsonStoreCorruptedError(path, new Error("project-space.json has invalid fields"));
+	if (meta.remoteDir !== undefined) {
+		try {
+			validateRemoteDirPath(meta.remoteDir);
+		} catch (error) {
+			throw new JsonStoreCorruptedError(path, error);
+		}
+	}
 	return file;
 }
 

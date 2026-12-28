@@ -340,12 +340,10 @@ export function makeHarnessExtension(deps: HarnessDeps, kind: "main" | "bot"): I
 				for (const tool of deps.tools ?? []) pi.registerTool(tool);
 			}
 			let detach: (() => void)[] = [];
-			let currentSession: Session | undefined;
 			let auditedEntries = 0;
 			const stop = () => {
 				for (const off of detach) off();
 				detach = [];
-				currentSession = undefined;
 			};
 			pi.on("session_start", (_event, ctx: ExtensionContext) => {
 				stop();
@@ -355,14 +353,16 @@ export function makeHarnessExtension(deps: HarnessDeps, kind: "main" | "bot"): I
 					kind,
 					projectTrusted: ctx.isProjectTrusted?.() === true,
 				};
-				currentSession = session;
 				auditedEntries = ctx.sessionManager.getBranch().length;
 				detach = attachSessionBridges(pi.events as EventBus, ctx, pi, deps, session);
 			});
-			pi.on("before_agent_start", async (event) => {
+			pi.on("before_agent_start", async (event, ctx: ExtensionContext) => {
 				deps.memorySyncBus?.pollExternalChanges();
-				if (currentSession)
-					await applyRemoteWorkspaceSection(event, currentSession, deps.resolveRemoteWorkspace);
+				await applyRemoteWorkspaceSection(
+					event,
+					{ cwd: ctx.cwd, projectTrusted: ctx.isProjectTrusted?.() === true },
+					deps.resolveRemoteWorkspace,
+				);
 			});
 			pi.on("agent_end", (_event, ctx: ExtensionContext) => {
 				const branch = ctx.sessionManager.getBranch();

@@ -107,7 +107,7 @@ export class SessionService {
 	onPiBotsWaitChanged?: (payload: Record<string, unknown>) => void;
 	onPiBotsWaitTriggered?: (payload: Record<string, unknown>) => void;
 	onPiBotsItemAnswered?: (payload: Record<string, unknown>) => void;
-	onSshActivity?: (event: unknown) => void;
+	onSshActivity?: (event: unknown, hostCwd?: string) => void;
 	readonly liveSubagents = new Map<string, LiveSubagentControl>();
 	readonly fastbrain: ReturnType<typeof loadFastbrain>;
 	readonly harness: HarnessHost;

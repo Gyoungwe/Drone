@@ -42,6 +42,8 @@ async function discoverLocalSshKeys(home: string): Promise<LocalSshKeyInfo[]> {
 	const sshDir = join(home, ".ssh");
 	let names: string[];
 	try {
+		const dirInfo = await lstat(sshDir);
+		if (dirInfo.isSymbolicLink() || !dirInfo.isDirectory()) return [];
 		names = await readdir(sshDir);
 	} catch {
 		return [];

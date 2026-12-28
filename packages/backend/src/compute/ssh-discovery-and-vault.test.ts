@@ -1,5 +1,5 @@
 import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { HostCredentialVault } from "../extensions/credential-vault";
@@ -7,6 +7,7 @@ import { createOpsHandlers } from "../nsh-host/handlers/ops";
 import type { ComputeHostAdapter } from "../services/compute-adapter";
 import type { KeyProtector } from "../storage/host-signing-key";
 import { discoverLocalSsh } from "./ssh-discovery";
+import { resolveIdentityFile } from "./ssh-host-config";
 
 function makeMemoryProtector(): KeyProtector {
 	return {
@@ -119,7 +120,9 @@ describe("HostCredentialVault SSH slots and ops host CRUD redaction", () => {
 			await rm(dir, { recursive: true, force: true });
 		}
 	});
+});
 
+describe("ops host CRUD redaction and rename migration", () => {
 	it("never leaks plaintext passwords in ops host CRUD and migrates/clears secrets on rename/delete", async () => {
 		const dir = await mkdtemp(join(tmpdir(), "drone-ssh-ops-"));
 		try {
@@ -161,6 +164,10 @@ describe("HostCredentialVault SSH slots and ops host CRUD redaction", () => {
 			>;
 			expect(renamed.id).toBe("gpu-02");
 			expect(renamed.passwordSet).toBe(true);
+			expect(renamed.hostname).toBe("10.0.0.9");
+			expect(renamed.port).toBe(2222);
+			expect(renamed.username).toBe("bio");
+			expect(renamed.defaultRemoteDir).toBe("/scratch/bio");
 			expect(await vault.ssh("gpu-01")).toBeNull();
 			expect((await vault.ssh("gpu-02"))?.password).toBe("ultra-secret-password");
 
@@ -168,6 +175,71 @@ describe("HostCredentialVault SSH slots and ops host CRUD redaction", () => {
 			expect(await vault.ssh("gpu-02")).toBeNull();
 		} finally {
 			await rm(dir, { recursive: true, force: true });
+		}
+	});
+});
+
+describe("SSH credential and identityFile security regressions", () => {
+	it("clears stale target credentials on rename/add and rejects NUL in secrets", async () => {
+		const dir = await mkdtemp(join(tmpdir(), "drone-ssh-stale-"));
+		try {
+			const vault = new HostCredentialVault(join(dir, "creds.json"), () => makeMemoryProtector());
+			const hosts = new Map<string, Record<string, unknown>>();
+			const handlers = createOpsHandlers({
+				agentDir: dir,
+				defaultCwd: dir,
+				workspaceRoots: new Set([dir]),
+				backend: {
+					computeAdapter: makeFakeHostAdapter(hosts),
+					extensionCredentials: vault,
+					directJobs: { list: vi.fn(async () => []), close: vi.fn() } as unknown as NonNullable<
+						Parameters<typeof createOpsHandlers>[0]["backend"]["directJobs"]
+					>,
+				},
+				emitEvent: vi.fn(),
+			});
+			await vault.saveSsh("stale-target", { password: "old-leaked-password" });
+			await vault.renameSsh("no-secret-src", "stale-target");
+			expect(await vault.ssh("stale-target")).toBeNull();
+
+			await vault.saveSsh("reused-alias", { password: "stale-password" });
+			const fresh = (await handlers["ops.addHost"]?.({
+				label: "Fresh Node",
+				alias: "reused-alias",
+				hostname: "10.0.0.10",
+			})) as Record<string, unknown>;
+			expect(fresh.passwordSet).toBeUndefined();
+			expect(await vault.ssh("reused-alias")).toBeNull();
+
+			await expect(
+				handlers["ops.addHost"]?.({ label: "Bad Secret", alias: "bad-secret", password: "abc\0def" }),
+			).rejects.toThrow();
+		} finally {
+			await rm(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("rejects symlinked ~/.ssh dir in discoverLocalSsh and symlink/relative escapes in resolveIdentityFile", async () => {
+		const fakeHome = await mkdtemp(join(tmpdir(), "drone-ssh-sym-"));
+		const realOutside = await mkdtemp(join(tmpdir(), "drone-ssh-outside-"));
+		const linkName = `.drone-test-sym-${process.pid}-${Date.now()}`;
+		const userSshDir = join(homedir(), ".ssh");
+		const createdLink = join(userSshDir, linkName);
+		try {
+			await writeFile(join(realOutside, "secret.key"), "SECRET");
+			await symlink(realOutside, join(fakeHome, ".ssh"));
+			expect((await discoverLocalSsh(fakeHome)).keys).toEqual([]);
+
+			expect(() => resolveIdentityFile("id_ed25519")).toThrow(/inside ~\/\.ssh/iu);
+			expect(() => resolveIdentityFile("~other/.ssh/id_ed25519")).toThrow(/inside ~\/\.ssh/iu);
+
+			await mkdir(userSshDir, { recursive: true });
+			await symlink(join(realOutside, "secret.key"), createdLink);
+			expect(() => resolveIdentityFile(`~/.ssh/${linkName}`)).toThrow(/inside ~\/\.ssh/iu);
+		} finally {
+			await rm(createdLink, { force: true }).catch(() => undefined);
+			await rm(fakeHome, { recursive: true, force: true });
+			await rm(realOutside, { recursive: true, force: true });
 		}
 	});
 });

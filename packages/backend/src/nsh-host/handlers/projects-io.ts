@@ -234,7 +234,11 @@ export async function applyProjectRemoteBinding(
 		throw new NshHostError("NOT_FOUND", "Compute host not found");
 	if (input.createDir === true) {
 		const profile = await ctx.backend.compute?.getHost(hostId);
-		if (!profile || profile.host === "local" || profile.alias === "local")
+		if (
+			!profile ||
+			profile.host.trim().toLowerCase() === "local" ||
+			profile.alias.trim().toLowerCase() === "local"
+		)
 			throw new NshHostError("NOT_FOUND", "Compute host profile not found");
 		const authMap = await privateState<Record<string, ComputeHostAuthType>>(
 			ctx,

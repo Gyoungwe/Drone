@@ -1,7 +1,8 @@
 import { createHash, createHmac } from "node:crypto";
+import { lstatSync, realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { HostProfile } from "@drone/compute";
 import type { ComputeSshConfigHost } from "@drone/shared";
 import { JsonStore } from "../json-store";
@@ -93,11 +94,50 @@ export async function readSshConfig(path: string | undefined, alias: string): Pr
 	return result;
 }
 
+function isInsideDir(baseDir: string, candidate: string): boolean {
+	const rel = relative(baseDir, candidate);
+	return (
+		Boolean(rel) && rel !== ".." && !rel.startsWith("../") && !rel.startsWith("..\\") && !isAbsolute(rel)
+	);
+}
+
 export function resolveIdentityFile(path: string): string {
-	const expanded = resolve(expandHome(path));
-	const rel = relative(resolve(join(homedir(), ".ssh")), expanded);
-	if (!rel || rel === ".." || rel.startsWith("../") || rel.startsWith("..\\") || isAbsolute(rel))
+	if (!path || (!path.startsWith("~/") && !isAbsolute(path)))
 		throw new ComputeTransportError("unsafe-key-path", "IdentityFile must be inside ~/.ssh");
+	const sshDir = resolve(join(homedir(), ".ssh"));
+	const expanded = resolve(expandHome(path));
+	if (!isInsideDir(sshDir, expanded))
+		throw new ComputeTransportError("unsafe-key-path", "IdentityFile must be inside ~/.ssh");
+	let realSshDir = sshDir;
+	try {
+		realSshDir = realpathSync(sshDir);
+	} catch {
+		return expanded;
+	}
+	try {
+		const info = lstatSync(expanded);
+		if (info.isSymbolicLink() || !info.isFile())
+			throw new ComputeTransportError("unsafe-key-path", "IdentityFile must be a regular file inside ~/.ssh");
+		if (!isInsideDir(realSshDir, realpathSync(expanded)))
+			throw new ComputeTransportError("unsafe-key-path", "IdentityFile must be inside ~/.ssh");
+	} catch (error) {
+		if (error instanceof ComputeTransportError) throw error;
+		if ((error as NodeJS.ErrnoException).code !== "ENOENT")
+			throw new ComputeTransportError("unsafe-key-path", "IdentityFile cannot be validated");
+		let anc = dirname(expanded);
+		while (anc && anc !== dirname(anc) && isInsideDir(sshDir, anc)) {
+			try {
+				if (lstatSync(anc).isSymbolicLink() || !isInsideDir(realSshDir, realpathSync(anc)))
+					throw new ComputeTransportError("unsafe-key-path", "IdentityFile must be inside ~/.ssh");
+				break;
+			} catch (ancErr) {
+				if (ancErr instanceof ComputeTransportError) throw ancErr;
+				if ((ancErr as NodeJS.ErrnoException).code !== "ENOENT")
+					throw new ComputeTransportError("unsafe-key-path", "IdentityFile cannot be validated");
+				anc = dirname(anc);
+			}
+		}
+	}
 	return expanded;
 }
 

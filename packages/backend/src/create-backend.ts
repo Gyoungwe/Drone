@@ -266,9 +266,9 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 			listHosts: () => listComputeHosts?.() ?? Promise.resolve([]),
 		}),
 	);
-	sessions.onSshActivity = (event) => {
+	sessions.onSshActivity = (event, hostCwd) => {
 		void computeAdapter.recordSshActivity?.(event).catch(() => undefined);
-		remoteBinding.onSshActivity(event);
+		remoteBinding.onSshActivity(event, hostCwd);
 	};
 	const detachInquiryComputeEvents = attachInquiryHostComposition(
 		sessions,
