@@ -126,7 +126,7 @@ function buildControlledMcpEntry(server: PluginMcpServerDecl): Record<string, un
 	if (server.command) {
 		const cmd = server.command.trim();
 		if (!cmd || hasControlChar(cmd, { includeLineSeparators: true })) return null;
-		const args = server.args?.map((a) => String(a)) ?? [];
+		const args = server.args?.map(String) ?? [];
 		if (args.some((a) => hasControlChar(a, { includeLineSeparators: true }))) return null;
 		return {
 			command: cmd,

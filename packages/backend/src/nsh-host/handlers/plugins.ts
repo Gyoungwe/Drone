@@ -233,7 +233,7 @@ export function parseUpdateSourceFromSourceKey(sourceKey: string): {
 	}
 	if (sourceKey.startsWith("remote:")) return { source: sourceKey.slice("remote:".length) };
 	if (sourceKey.startsWith("github:")) {
-		const rest = sourceKey.slice("github:".length).replace(/^\/+|\/+$/gu, "");
+		const rest = sourceKey.slice("github:".length).replaceAll(/^\/+|\/+$/gu, "");
 		const parts = rest.split("/").filter(Boolean);
 		if (parts.length >= 3) {
 			return {

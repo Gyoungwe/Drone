@@ -259,7 +259,7 @@ function parseSkillFrontmatter(text: string): { name?: string; description?: str
 		if (!m?.[1] || !m[2]) continue;
 		const val = m[2]
 			.trim()
-			.replace(/^["']|["']$/gu, "")
+			.replaceAll(/^["']|["']$/gu, "")
 			.trim();
 		if (!val) continue;
 		if (m[1].toLowerCase() === "name" && !name) name = val.slice(0, 120);

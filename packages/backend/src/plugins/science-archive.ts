@@ -30,7 +30,7 @@ function readTarString(buf: Buffer, offset: number, length: number): string {
 }
 
 function parseTarOctal(buf: Buffer, offset: number, length: number): number {
-	const raw = readTarString(buf, offset, length).trim().replaceAll(/\0/gu, "");
+	const raw = readTarString(buf, offset, length).trim().replaceAll("\0", "");
 	if (!raw) return 0;
 	if (!/^[0-7]+$/u.test(raw)) {
 		throw new NshHostError("INVALID_ARCHIVE", "Malformed tar octal field");

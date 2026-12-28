@@ -51,7 +51,7 @@ function sanitizeSubPackagePath(raw: string | undefined): string | undefined {
 	const cleaned = (raw ?? "")
 		.trim()
 		.replaceAll("\\", "/")
-		.replace(/^\/+|\/+$/gu, "");
+		.replaceAll(/^\/+|\/+$/gu, "");
 	if (!cleaned || cleaned === ".") return undefined;
 	if (
 		ENCODED_PATH_ESCAPE_RE.test(cleaned) ||
