@@ -11,6 +11,7 @@ import { createKnowledgeHandlers } from "./handlers/knowledge";
 import { createLiteratureHandlers } from "./handlers/literature";
 import { createMemoryHandlers } from "./handlers/memory";
 import { createOpsHandlers } from "./handlers/ops";
+import { createPluginHandlers } from "./handlers/plugins";
 import { createResearchLedgerHandlers } from "./handlers/research-ledger";
 import { createResearchPlanHandlers } from "./handlers/research-plans";
 import { asRec } from "./handlers/research-plans-board-project";
@@ -171,6 +172,7 @@ export function createNshRouter(ctx: NshHostContext): NshRouter {
 			...createMemoryHandlers(ctx),
 			...createLiteratureHandlers(ctx),
 			...opsHandlers,
+			...createPluginHandlers(ctx),
 			...createComputeRemoteHandlers(ctx),
 			...createCalendarOps(ctx),
 			...createResearchLedgerHandlers(ctx),

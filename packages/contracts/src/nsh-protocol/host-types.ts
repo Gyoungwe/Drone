@@ -23,6 +23,12 @@ import type { ChatInlineImage } from "./types-inline-media.ts";
 import type { KnowledgeActivityEvent, NshKnowledgeRpcMethods } from "./types-knowledge.ts";
 import type { LocalEmbedProgressEvent, NshLocalEmbedRpcMethods } from "./types-local-embed.ts";
 import type { MemoryLedgerChangedEvent, NshMemoryLifecycleRpcMethods } from "./types-memory.ts";
+import type { AccountsChangedEvent, NshPluginAccountsRpcMethods } from "./types-plugin-accounts.ts";
+import type {
+	NshPluginsRpcMethods,
+	PluginsChangedEvent,
+	SidecarStatusChangedEvent,
+} from "./types-plugins.ts";
 import type { NshResearchLedgerRpcMethods, ResearchLedgerUpdatedEvent } from "./types-research-ledger.ts";
 import type {
 	SkillRepoUpdateCheckResult,
@@ -315,7 +321,10 @@ export type DroneEvent =
 	| SlideRuntimeProgressEvent
 	| MemoryLedgerChangedEvent
 	| KnowledgeActivityEvent
-	| RemoteBindingUpdatedEvent;
+	| RemoteBindingUpdatedEvent
+	| PluginsChangedEvent
+	| AccountsChangedEvent
+	| SidecarStatusChangedEvent;
 
 export interface NshRpcV0403Methods
 	extends NshAuthRpcMethods,
@@ -323,6 +332,8 @@ export interface NshRpcV0403Methods
 		NshKnowledgeRpcMethods,
 		NshLocalEmbedRpcMethods,
 		NshMemoryLifecycleRpcMethods,
+		NshPluginAccountsRpcMethods,
+		NshPluginsRpcMethods,
 		NshRemoteRpcMethods,
 		NshResearchLedgerRpcMethods,
 		NshSlidesRpcMethods,

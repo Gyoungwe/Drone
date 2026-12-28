@@ -37,6 +37,7 @@ const methods = {
 	literature:
 		"search list inspect previewUrl pageMetrics outline searchInPaper importPaths importRecord update remove reverify generateSummary saveExcerptToVault translateSelection askAboutPaper institutionStatus toggleInstitutionLogin listAnnotations saveAnnotation deleteAnnotation annotations.list annotations.create annotations.update annotations.delete annotations.exportToVault",
 	ops: "listBots setBotModel setBotAvatar updateBotDoc listProjects createProject updateProject archiveProject setProjectRemoteBinding listHosts addHost updateHost deleteHost testHost prepareDirect reviewDirect getJobResult listJobs cancelJob deleteJob clearFinishedJobs getJobPage getJobLog listSchedules listScheduleTemplates enableScheduleTemplate createSchedule updateSchedule triggerScheduleNow deleteSchedule listCalendarItems createCalendarItem updateCalendarItem deleteCalendarItem approveAction",
+	plugins: "catalog getDetail install list preview readSkillDoc remove toggle update",
 	researchLedger: "get exportBundle",
 	researchPlans: "list get listGrouped",
 	rsi: "listReports getReport runAuditNow applyProposal dismissProposal",
@@ -245,7 +246,6 @@ async function memoryVerificationFixture() {
 }
 it("normalizes memory verification, rolls back failed creates before retry, and checks global scope", async () => {
 	const { router, stored, deleteSpy, resolveDecisionOutcome } = await memoryVerificationFixture();
-
 	// Invalid action never defaults to global
 	await expect(router.invoke("memory.resolveProposal", ["p1", "accept"])).rejects.toMatchObject({
 		code: "INVALID_ARGS",

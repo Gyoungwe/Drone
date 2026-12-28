@@ -18,6 +18,10 @@ const metadata = [
 	".claude-plugin/plugin.json",
 	".claude-plugin/marketplace.json",
 	"marketplace.json",
+	"plugin.json",
+	"plugins.json",
+	"auth.json",
+	"mcp_config.json",
 ];
 
 export async function resolveInstallRoots(
@@ -63,6 +67,9 @@ export function pluginMarker(path: string, subdir: string) {
 export function pluginPath(path: string) {
 	if (metadata.includes(path)) return true;
 	const [folder, slug, ...rest] = path.split("/");
+	if (folder === "sidecars" && slug && isValidSkillSlug(slug) && rest.length > 0) {
+		return isAllowedSkillBundlePath(rest.join("/")) || rest.join("/") === "sidecar.json";
+	}
 	return folder === "skills" && !!slug && isValidSkillSlug(slug) && isAllowedSkillBundlePath(rest.join("/"));
 }
 
@@ -89,7 +96,7 @@ export async function localPlugin(ctx: NshHostContext, source: string): Promise<
 			const path = assertSafeBundleRelativePath(`${prefix}${entry.name}`);
 			if (tree.length >= 4096) throw new NshHostError("BUNDLE_TOO_LARGE", "Too many plugin entries");
 			tree.push({ path, type: entry.isDirectory() ? "tree" : "blob" });
-			if (entry.isDirectory() && ["skills", ".claude-plugin"].includes(path.split("/")[0] ?? ""))
+			if (entry.isDirectory() && ["skills", ".claude-plugin", "sidecars"].includes(path.split("/")[0] ?? ""))
 				await walk(`${path}/`);
 		}
 	}
