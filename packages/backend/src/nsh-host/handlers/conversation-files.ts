@@ -269,7 +269,7 @@ export async function requireDirectory(ctx: NshHostContext, cwd: string) {
 	}
 }
 
-function normalizePreselectedPath(rawPath: unknown): string {
+export function normalizePreselectedPath(rawPath: unknown): string {
 	if (typeof rawPath !== "string" || !rawPath.trim() || /[\0\r\n]/.test(rawPath)) {
 		throw new NshHostError("ATTACHMENT_UNREADABLE", "Cannot read attachment");
 	}
@@ -294,17 +294,33 @@ function normalizePreselectedPath(rawPath: unknown): string {
 	return normalized;
 }
 
+const selectedAttachmentsByCtx = new WeakMap<NshHostContext, Set<string>>();
+
+function getSelectedAttachmentSet(ctx: NshHostContext): Set<string> {
+	let set = selectedAttachmentsByCtx.get(ctx);
+	if (!set) {
+		set = new Set<string>();
+		selectedAttachmentsByCtx.set(ctx, set);
+	}
+	return set;
+}
+
+export function isSelectedAttachmentPath(ctx: NshHostContext, canonicalPath: string): boolean {
+	return selectedAttachmentsByCtx.get(ctx)?.has(canonicalPath) ?? false;
+}
+
 export function conversationFiles(ctx: NshHostContext, choose = pick) {
-	const selected = new Set<string>();
-	async function readable(path: string) {
+	const selected = getSelectedAttachmentSet(ctx);
+	async function readable(path: string): Promise<Stats> {
 		try {
 			const linfo = lstatSync(path);
 			if (linfo.isSymbolicLink() || !linfo.isFile()) throw Error();
 			const safe = await publicPath(ctx, await realpath(path));
 			if (safe !== path || /[\r\n]/.test(safe)) throw Error();
 			assertAllowedAttachmentLocation(safe);
-			const { fd } = openVerifiedRegularFile(safe, linfo, ATTACHMENT_OPEN_FLAGS);
+			const { fd, finfo } = openVerifiedRegularFile(safe, linfo, ATTACHMENT_OPEN_FLAGS);
 			closeSync(fd);
+			return finfo;
 		} catch {
 			throw new NshHostError("ATTACHMENT_UNREADABLE", "Cannot read attachment");
 		}
@@ -333,13 +349,15 @@ export function conversationFiles(ctx: NshHostContext, choose = pick) {
 			if (!canonical) {
 				throw new NshHostError("ATTACHMENT_UNREADABLE", "Cannot read attachment");
 			}
-			await readable(canonical);
+			const finfo = await readable(canonical);
+			const sizeBytes = Number.isFinite(finfo.size) && finfo.size >= 0 ? finfo.size : undefined;
 			selected.add(canonical);
 			return {
 				path: canonical,
 				name: basename(canonical),
 				id: canonical,
 				kind: isImageExtension(canonical) ? ("image" as const) : ("file" as const),
+				...(sizeBytes !== undefined ? { sizeBytes } : {}),
 			};
 		},
 		async validate(raw: unknown) {

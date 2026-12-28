@@ -16,7 +16,7 @@ import {
 	type WorkspaceEntry,
 } from "../types";
 import { buildUnifiedDiff } from "./unified-diff";
-import { readWorkspaceImageThumbnail } from "./workspace-image-thumbnail";
+import { readAttachmentImageThumbnail, readWorkspaceImageThumbnail } from "./workspace-image-thumbnail";
 import { createWorkspaceOsHandlers } from "./workspace-os-actions";
 import {
 	matchesCanonicalOrDarwinAlias,
@@ -334,6 +334,7 @@ export function createWorkspaceHandlers(ctx: NshHostContext): Record<string, Rpc
 
 		"workspace.readImageThumbnail": async (rawInput, rawCwd) =>
 			readWorkspaceImageThumbnail(ctx, rawInput, rawCwd),
+		"workspace.readAttachmentThumbnail": async (rawInput) => readAttachmentImageThumbnail(ctx, rawInput),
 		...createWorkspaceOsHandlers(ctx, resolveReadFilePath),
 
 		"workspace.writeFile": async (rawPath, rawContent) => {

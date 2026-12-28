@@ -371,8 +371,8 @@ it("supports preselected local and file:// paths without choose, allows WeChat t
 	const h = createSessionHandlers(ctx, choose);
 	const pick = h["workspace.pickAttachment"];
 	const docxUrl = pathToFileURL(docx).href;
-	expect(await pick?.(png)).toEqual({ path: png, name: "实验 图.png", id: png, kind: "image" });
-	expect(await pick?.(docxUrl)).toEqual({ path: docx, name: "报告.docx", id: docx, kind: "file" });
+	expect(await pick?.(png)).toMatchObject({ path: png, name: "实验 图.png", id: png, kind: "image" });
+	expect(await pick?.(docxUrl)).toMatchObject({ path: docx, name: "报告.docx", id: docx, kind: "file" });
 	await h["sessions.send"]?.("s1", "分析", [png, docx]);
 	const [, text, images] = promptSpy.mock.calls[0] ?? [];
 	expect(text).toContain(docx);

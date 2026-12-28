@@ -11,6 +11,7 @@ import {
 	readSupportedRasterDimensions,
 	transformRasterBuffer,
 } from "./artifact-comment-image-meta";
+import { authorizeAttachmentThumbnailPath, parseAttachmentThumbnailInput } from "./attachment-thumbnail-auth";
 import { detectRasterMagic, exceedsImagePixelLimit, type RasterMime } from "./image-exif";
 import { looksLikeSvg, sanitizeSvg } from "./svg-sanitize";
 import { resolveReadFilePath } from "./workspace";
@@ -156,15 +157,11 @@ function buildSvgThumbnail(safePath: string, buf: Buffer, size: number): Workspa
 	};
 }
 
-/** Reads a workspace/Vault image safely and returns a bounded (optionally resized & EXIF-oriented) data URL thumbnail. */
-export async function readWorkspaceImageThumbnail(
-	ctx: NshHostContext,
-	rawInput: unknown,
-	rawCwd?: unknown,
+async function renderVerifiedImageThumbnail(
+	safePath: string,
+	maxWidth: number,
 	options?: ThumbnailTransformOptions,
 ): Promise<WorkspaceImageThumbnail> {
-	const { path: rawPath, cwd, maxWidth } = parseThumbnailInput(rawInput, rawCwd);
-	const safePath = await resolveReadFilePath(ctx, rawPath, cwd);
 	const { buf, mtimeMs, size } = await openVerifiedRegularImage(safePath);
 	const cacheKey = `${safePath}\0${mtimeMs}\0${size}\0${maxWidth}`;
 	const cached = options ? undefined : getCached(cacheKey);
@@ -226,4 +223,30 @@ export async function readWorkspaceImageThumbnail(
 	};
 	if (!options) putCached(cacheKey, result);
 	return result;
+}
+
+/** Reads a workspace/Vault image safely and returns a bounded (optionally resized & EXIF-oriented) data URL thumbnail. */
+export async function readWorkspaceImageThumbnail(
+	ctx: NshHostContext,
+	rawInput: unknown,
+	rawCwd?: unknown,
+	options?: ThumbnailTransformOptions,
+): Promise<WorkspaceImageThumbnail> {
+	const { path: rawPath, cwd, maxWidth } = parseThumbnailInput(rawInput, rawCwd);
+	const safePath = await resolveReadFilePath(ctx, rawPath, cwd);
+	return renderVerifiedImageThumbnail(safePath, maxWidth, options);
+}
+
+/**
+ * Reads an authorized attachment image (selected in session, inside workspace/Vault, or
+ * referenced by a historical user message) and returns a bounded EXIF-oriented thumbnail.
+ */
+export async function readAttachmentImageThumbnail(
+	ctx: NshHostContext,
+	rawInput: unknown,
+	options?: ThumbnailTransformOptions,
+): Promise<WorkspaceImageThumbnail> {
+	const parsed = parseAttachmentThumbnailInput(rawInput);
+	const safePath = await authorizeAttachmentThumbnailPath(ctx, parsed);
+	return renderVerifiedImageThumbnail(safePath, parsed.maxWidth, options);
 }
