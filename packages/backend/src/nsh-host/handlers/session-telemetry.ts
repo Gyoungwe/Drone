@@ -66,6 +66,7 @@ interface CollectorStore {
 	readonly sessions: Map<string, MutableTelemetryState>;
 	readonly pendingTools: Map<string, { startedAt: number; skillRecorded: boolean }>;
 	readonly pendingPrompts: Map<string, string>;
+	readonly resolvedPrompts: Map<string, true>;
 	readonly pendingDecisions: Map<string, boolean>;
 	readonly flushTimers: Map<string, ReturnType<typeof setTimeout>>;
 	readonly unsubs: Array<() => void>;
@@ -230,7 +231,11 @@ function attachBackendListeners(
 		backend.approvals?.onResolved?.((r) => {
 			const decided = store.pendingDecisions.get(r.requestId);
 			store.pendingDecisions.delete(r.requestId);
-			collector.recordPermissionResolved(r.sessionId, r.requestId, decided ?? r.answered);
+			collector.recordPermissionResolved(
+				r.sessionId,
+				r.requestId,
+				decided ?? (r.answered && r.answer !== "deny"),
+			);
 		}),
 	);
 	store.unsubs.push(...local);
@@ -249,14 +254,17 @@ function updatePrompt(
 		if ("kind" in action) {
 			const s = getOrLoadState(store, sid);
 			if (!s) return;
+			store.resolvedPrompts.delete(reqId);
 			setBounded(store.pendingPrompts, reqId, s.sessionId);
 			s.confirmations.totalPrompts += 1;
 			s.confirmations.byKind[action.kind] += 1;
 			markSessionDirty(store, s.sessionId);
 			return;
 		}
+		if (store.resolvedPrompts.has(reqId)) return;
 		const targetId = store.pendingPrompts.get(reqId) ?? sanitizeSessionId(sid);
 		store.pendingPrompts.delete(reqId);
+		setBounded(store.resolvedPrompts, reqId, true);
 		const s = targetId ? getOrLoadState(store, targetId) : undefined;
 		if (!s) return;
 		if (action.approved) s.confirmations.approvedCount += 1;
@@ -265,12 +273,30 @@ function updatePrompt(
 	});
 }
 
+function disposeCollector(store: CollectorStore, collector: SessionTelemetryCollector): void {
+	for (const fn of store.unsubs.splice(0)) safeRun(fn);
+	for (const s of store.sessions.values()) {
+		if (s.activeTurn) {
+			finalizeActiveTurn(s);
+			s.dirty = true;
+		}
+	}
+	collector.flush();
+	for (const timer of store.flushTimers.values()) clearTimeout(timer);
+	store.flushTimers.clear();
+	store.pendingTools.clear();
+	store.pendingPrompts.clear();
+	store.resolvedPrompts.clear();
+	store.pendingDecisions.clear();
+}
+
 export function createSessionTelemetryCollector(agentDir: string): SessionTelemetryCollector {
 	const store: CollectorStore = {
 		agentDir,
 		sessions: new Map(),
 		pendingTools: new Map(),
 		pendingPrompts: new Map(),
+		resolvedPrompts: new Map(),
 		pendingDecisions: new Map(),
 		flushTimers: new Map(),
 		unsubs: [],
@@ -318,21 +344,7 @@ export function createSessionTelemetryCollector(agentDir: string): SessionTeleme
 			for (const id of store.sessions.keys()) flushSession(store, id);
 		},
 		attach: (backend) => attachBackendListeners(store, collector, backend),
-		dispose: () => {
-			for (const fn of store.unsubs.splice(0)) safeRun(fn);
-			for (const s of store.sessions.values()) {
-				if (s.activeTurn) {
-					finalizeActiveTurn(s);
-					s.dirty = true;
-				}
-			}
-			collector.flush();
-			for (const timer of store.flushTimers.values()) clearTimeout(timer);
-			store.flushTimers.clear();
-			store.pendingTools.clear();
-			store.pendingPrompts.clear();
-			store.pendingDecisions.clear();
-		},
+		dispose: () => disposeCollector(store, collector),
 	};
 	return collector;
 }

@@ -352,7 +352,9 @@ function createApprovalOps(ctx: NshHostContext): Record<string, RpcHandler> {
 				ctx.telemetry?.clearPermissionDecision?.(requestId);
 			}
 			if (!resolved) throw new NshHostError("NOT_FOUND", "Approval expired");
-			ctx.emitEvent({ type: "permission_resolved", requestId, decision });
+			if (!ctx.backend.approvals?.onResolved) {
+				ctx.emitEvent({ type: "permission_resolved", requestId, decision });
+			}
 		},
 	};
 }

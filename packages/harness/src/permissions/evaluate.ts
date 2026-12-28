@@ -50,6 +50,26 @@ export interface PermissionEvalDeps {
 	readonly getMcpToolMeta?: (toolName: string) => McpToolPolicyMeta | undefined;
 }
 
+const COMMAND_EXEC_TOOL_RE =
+	/^(?:bash|sh|zsh|shell|exec|powershell|pwsh|python3?|run_command|direct_job|submit_job|compute_run|run_script|run_code|codemode|pi_codemode|terminal|pty)$|(?:^|[_:-])(?:bash|shell|exec|powershell|pwsh|python3?|command|direct_job|submit_job|run_code|codemode|terminal|pty|spawn)(?:$|[_:-])/iu;
+
+function isCommandExecTool(toolName: string): boolean {
+	const trimmed = toolName.trim();
+	if (!trimmed) return false;
+	const lower = trimmed.toLowerCase();
+	if (lower.startsWith("mcp__")) {
+		const lastDelim = lower.lastIndexOf("__");
+		const segment = lastDelim >= 5 ? trimmed.slice(lastDelim + 2).trim() : trimmed.slice(5).trim();
+		return segment.length > 0 && COMMAND_EXEC_TOOL_RE.test(segment);
+	}
+	return COMMAND_EXEC_TOOL_RE.test(trimmed);
+}
+
+function permissionKindForTool(toolName: string, isPath: boolean, isCommand: boolean) {
+	if (isPath) return "path" as const;
+	return isCommand || isCommandExecTool(toolName) ? ("command" as const) : ("other" as const);
+}
+
 interface PromptPermissionOpts {
 	projectRoot: string | null;
 	input: Record<string, unknown>;
@@ -90,7 +110,7 @@ async function promptForPermission(
 		.filter(Boolean)
 		.join("\n\n");
 	const meta: PermissionRequestMeta = {
-		kind: isPath ? "path" : "command",
+		kind: permissionKindForTool(event.toolName, isPath, Boolean(bashResult)),
 		...(irreversible || bashAsk?.sessionOnly || opts.sessionOnly ? { sessionOnly: true } : {}),
 	};
 	let allowed = false;
@@ -246,7 +266,15 @@ async function applyTaintGuard(
 	);
 	if (decision.action === "deny") return { block: true, reason: decision.reason };
 	const title = `[Tainted] ${suggestPattern(event.toolName, input)}`;
-	const meta: PermissionRequestMeta = { kind: "command", explicit: true, sessionOnly: true };
+	const isTaintedPath =
+		PATH_TOOLS.has(event.toolName.trim().toLowerCase()) ||
+		decision.category === "outside-write" ||
+		decision.category === "sensitive-write";
+	const meta: PermissionRequestMeta = {
+		kind: permissionKindForTool(event.toolName, isTaintedPath, decision.category === "exec"),
+		explicit: true,
+		sessionOnly: true,
+	};
 	let allowed = false;
 	try {
 		allowed = deps.confirm
