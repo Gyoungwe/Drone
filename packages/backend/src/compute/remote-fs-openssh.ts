@@ -29,6 +29,8 @@ def fail(code, msg):
     sys.stdout.write(json.dumps({"error": msg, "code": code}))
     sys.stdout.flush()
     sys.exit(0)
+def is_link(p, st):
+    return stat.S_ISLNK(st.st_mode) or getattr(os.path, "isjunction", lambda _x: False)(p) or getattr(st, "st_reparse_tag", 0) in (0xA0000003, 0xA000000C)
 def expand_path(p):
     if not isinstance(p, str) or not p or "\\0" in p or "\\n" in p or "\\r" in p:
         fail("bad_path", "Invalid remote path")
@@ -64,7 +66,7 @@ if op == "list":
                 try:
                     info = de.stat(follow_symlinks=False)
                     mode = info.st_mode
-                    kind = "symlink" if stat.S_ISLNK(mode) else "dir" if stat.S_ISDIR(mode) else "file" if stat.S_ISREG(mode) else "other"
+                    kind = "symlink" if is_link(de.path, info) else "dir" if stat.S_ISDIR(mode) else "file" if stat.S_ISREG(mode) else "other"
                     entries.append({
                         "name": de.name,
                         "kind": kind,
@@ -81,7 +83,7 @@ elif op == "read":
     strict_max = bool(req.get("strictMax", False))
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     try:
-        if stat.S_ISLNK(os.lstat(target).st_mode):
+        if is_link(target, os.lstat(target)):
             fail("symlink", "Refusing to read symbolic link")
         fd = os.open(target, flags)
     except FileNotFoundError:
@@ -117,6 +119,8 @@ elif op == "read":
 elif op == "mkdir":
     try:
         st = os.lstat(target)
+        if is_link(target, st):
+            fail("not_dir", "Refusing to create directory through symbolic link or non-directory")
         if stat.S_ISDIR(st.st_mode):
             reply(created=False)
         fail("not_dir", "Remote path exists and is not a directory")
@@ -128,7 +132,7 @@ elif op == "mkdir":
     while anc and anc != "/":
         try:
             ast = os.lstat(anc)
-            if stat.S_ISLNK(ast.st_mode) or not stat.S_ISDIR(ast.st_mode):
+            if is_link(anc, ast) or not stat.S_ISDIR(ast.st_mode):
                 fail("not_dir", "Refusing to create directory through symbolic link or non-directory")
             break
         except FileNotFoundError:
