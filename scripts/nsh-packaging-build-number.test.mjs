@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import "./fetch-agent-desktop-binary.test.mjs";
 import { verifyMacAppStructure } from "./check-nsh-release-artifacts.mjs";
 import { packageNshMacos, parseMacPackageArgs } from "./package-nsh-macos.mjs";
 import { packageNshWindows } from "./package-nsh-windows.mjs";

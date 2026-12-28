@@ -312,6 +312,12 @@ jobs:
           path: ${{ runner.temp }}/nsh-cache
           key: nsh-archive-${{ runner.os }}-${{ env.NSH_TOOLCHAIN_TAG }}-${{ env.NSH_MACOS_SHA256 }}
 
+      - name: Cache agent-desktop archive (darwin/arm64)
+        uses: actions/cache@v5
+        with:
+          path: ${{ runner.temp }}/agent-desktop-cache
+          key: agent-desktop-v1.4.1-darwin-arm64-2954c39e95c9091092f3a7422be3c996cb272022dcc4e1bbe4ebb2263f61c038
+
       - name: Verify NSH protocol sync and seed Cargo.lock
         shell: bash
         run: |
@@ -358,6 +364,16 @@ jobs:
         shell: bash
         run: node scripts/build-nsh-host-bundle.mjs --out .local/nsh-stage/host --platform darwin --arch arm64
 
+      - name: Fetch agent-desktop binary (darwin/arm64, SHA-256 verified)
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/fetch-agent-desktop-binary.mjs \
+            --platform darwin \
+            --arch arm64 \
+            --cache-dir "${RUNNER_TEMP}/agent-desktop-cache" \
+            --out "${RUNNER_TEMP}/agent-desktop-bin/agent-desktop"
+
       - name: Package Drone NSH macOS arm64 (.app + .dmg)
         shell: bash
         env:
@@ -370,7 +386,8 @@ jobs:
             --version "$VERSION" \
             --build-number "$BUILD_NUM" \
             --out dist-nsh \
-            --node-bin "$(command -v node)"
+            --node-bin "$(command -v node)" \
+            --agent-desktop-bin "${RUNNER_TEMP}/agent-desktop-bin/agent-desktop"
 
       - name: Verify macOS NSH release artifacts
         shell: bash
@@ -378,7 +395,7 @@ jobs:
           BUILD_NUM: ${{ needs.resolve.outputs.build_number }}
         run: |
           set -euo pipefail
-          node scripts/check-nsh-release-artifacts.mjs --dist dist-nsh --platform macos --require-updater-config --expected-build-number "$BUILD_NUM"
+          node scripts/check-nsh-release-artifacts.mjs --dist dist-nsh --platform macos --require-updater-config --expected-build-number "$BUILD_NUM" --require-agent-desktop
           cp dist-nsh/SHA256SUMS dist-nsh/SHA256SUMS.macos
 
       - name: Build Ed25519-signed NSH hot-update bundle
@@ -526,6 +543,12 @@ jobs:
           path: ${{ runner.temp }}/nsh-cache
           key: nsh-archive-${{ runner.os }}-${{ env.NSH_TOOLCHAIN_TAG }}-${{ env.NSH_WINDOWS_SHA256 }}
 
+      - name: Cache agent-desktop archive (win32/x64)
+        uses: actions/cache@v5
+        with:
+          path: ${{ runner.temp }}/agent-desktop-cache
+          key: agent-desktop-v1.4.1-win32-x64-6eedf935ad62b73bd8fe2ce029d870694455f9a0b26bc5a548d4e0eebf8a0f7d
+
       - name: Verify NSH protocol sync and seed Cargo.lock
         shell: pwsh
         run: |
@@ -578,6 +601,15 @@ jobs:
           node scripts/build-nsh-host-bundle.mjs --out .local/nsh-stage/host --platform win32 --arch x64
           if ($LASTEXITCODE -ne 0) { throw "build-nsh-host-bundle failed ($LASTEXITCODE)" }
 
+      - name: Fetch agent-desktop binary (win32/x64, SHA-256 verified)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $cacheDir = Join-Path $env:RUNNER_TEMP 'agent-desktop-cache'
+          $binOut = Join-Path (Join-Path $env:RUNNER_TEMP 'agent-desktop-bin') 'agent-desktop.exe'
+          node scripts/fetch-agent-desktop-binary.mjs --platform win32 --arch x64 --cache-dir "$cacheDir" --out "$binOut"
+          if ($LASTEXITCODE -ne 0) { throw "fetch-agent-desktop-binary failed ($LASTEXITCODE)" }
+
       - name: Package Drone NSH Windows x64 (.zip)
         shell: pwsh
         env:
@@ -585,13 +617,15 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $NODE_BIN = (node -p "process.execPath").Trim()
+          $AD_BIN = Join-Path (Join-Path $env:RUNNER_TEMP 'agent-desktop-bin') 'agent-desktop.exe'
           node scripts/package-nsh-windows.mjs `
             --nsh-repo .local/drone-nsh `
             --host-dir .local/nsh-stage/host `
             --version "$env:VERSION" `
             --build-number "$env:BUILD_NUM" `
             --out dist-nsh `
-            --node-bin "$NODE_BIN"
+            --node-bin "$NODE_BIN" `
+            --agent-desktop-bin "$AD_BIN"
           if ($LASTEXITCODE -ne 0) { throw "package-nsh-windows failed ($LASTEXITCODE)" }
 
       - name: Verify Windows NSH release artifacts
@@ -600,7 +634,7 @@ jobs:
           BUILD_NUM: ${{ needs.resolve.outputs.build_number }}
         run: |
           $ErrorActionPreference = 'Stop'
-          node scripts/check-nsh-release-artifacts.mjs --dist dist-nsh --platform windows --require-updater-config --expected-build-number "$env:BUILD_NUM"
+          node scripts/check-nsh-release-artifacts.mjs --dist dist-nsh --platform windows --require-updater-config --expected-build-number "$env:BUILD_NUM" --require-agent-desktop
           if ($LASTEXITCODE -ne 0) { throw "check-nsh-release-artifacts failed ($LASTEXITCODE)" }
           Copy-Item -LiteralPath dist-nsh/SHA256SUMS -Destination dist-nsh/SHA256SUMS.windows -Force
 

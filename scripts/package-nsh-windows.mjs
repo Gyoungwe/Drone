@@ -46,7 +46,7 @@ function createZipArchive(sourceDir, zipPath, runExec, platform) {
 export function packageNshWindows(options, deps = {}) {
 	const runExec = deps.execFileSync ?? execFileSync;
 	const platform = deps.platform ?? process.platform;
-	const { nshRepo, hostDir, outDir, nodeBin, icon, version, buildNumber, nshBin } =
+	const { nshRepo, hostDir, outDir, nodeBin, icon, version, buildNumber, nshBin, agentDesktopBin } =
 		validateCommonNshPackageOptions(options);
 	const entrySha256 = readHostEntrySha256(hostDir);
 	const requiresUpdaterConfig = nshRepoDeclaresUpdater(nshRepo);
@@ -93,6 +93,11 @@ export function packageNshWindows(options, deps = {}) {
 		const hostOutDir = join(stageDir, "resources", "host");
 		mkdirSync(runtimeDir, { recursive: true });
 		copyFileSync(nodeBin, join(runtimeDir, "node.exe"));
+		if (agentDesktopBin) {
+			const binDir = join(stageDir, "resources", "bin");
+			mkdirSync(binDir, { recursive: true });
+			copyFileSync(agentDesktopBin, join(binDir, "agent-desktop.exe"));
+		}
 		rmSync(hostOutDir, { recursive: true, force: true });
 		cpSync(hostDir, hostOutDir, { recursive: true });
 

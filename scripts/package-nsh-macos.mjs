@@ -32,6 +32,29 @@ export { assertPackagedUpdaterConfig, nshRepoDeclaresUpdater, stageNshRepoWithBu
 const VERSION_RE = /^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$/;
 const SHA256_RE = /^[0-9a-f]{64}$/i;
 
+export const MAC_USAGE_DESCRIPTIONS = Object.freeze({
+	NSAccessibilityUsageDescription:
+		"Drone 需要辅助功能权限，以便在后台读取桌面应用界面结构并按你的授权执行自动化操作。",
+	NSScreenCaptureUsageDescription: "Drone 需要屏幕录制权限，以便在你授权操控桌面应用时捕获窗口画面。",
+});
+
+export function ensureMacUsageDescriptions(appOutPath, runExec = execFileSync) {
+	const plistPath = join(appOutPath, "Contents", "Info.plist");
+	if (!existsSync(plistPath)) return false;
+	const st = lstatSync(plistPath);
+	if (st.isSymbolicLink() || !st.isFile()) {
+		throw new Error(`Info.plist must be a regular file: ${plistPath}`);
+	}
+	for (const [key, value] of Object.entries(MAC_USAGE_DESCRIPTIONS)) {
+		try {
+			runExec("/usr/libexec/PlistBuddy", ["-c", `Set :${key} ${value}`, plistPath], { stdio: "pipe" });
+		} catch {
+			runExec("/usr/libexec/PlistBuddy", ["-c", `Add :${key} string ${value}`, plistPath], { stdio: "pipe" });
+		}
+	}
+	return true;
+}
+
 export function parseCommonNshPackageArgs(argv, extraFlags = {}) {
 	const opts = {
 		nshRepo: "",
@@ -42,6 +65,7 @@ export function parseCommonNshPackageArgs(argv, extraFlags = {}) {
 		nodeBin: process.execPath,
 		icon: join(REPO_ROOT, "assets/icon.png"),
 		nshBin: "nsh",
+		agentDesktopBin: "",
 		...extraFlags,
 	};
 	const valueKeys = {
@@ -53,6 +77,7 @@ export function parseCommonNshPackageArgs(argv, extraFlags = {}) {
 		"--node-bin": "nodeBin",
 		"--icon": "icon",
 		"--nsh-bin": "nshBin",
+		"--agent-desktop-bin": "agentDesktopBin",
 	};
 	for (let i = 0; i < argv.length; i += 1) {
 		const arg = argv[i];
@@ -187,13 +212,58 @@ export function validateCommonNshPackageOptions(options) {
 			throw new Error(`Invalid --build-number "${raw}" (expected integer 1..${MAX_NSH_BUILD_NUMBER})`);
 		}
 	}
-	return { nshRepo, hostDir, outDir, nodeBin, icon, version, buildNumber, nshBin: options.nshBin ?? "nsh" };
+	let agentDesktopBin = "";
+	if (options.agentDesktopBin) {
+		agentDesktopBin = resolve(options.agentDesktopBin);
+		if (!existsSync(agentDesktopBin)) {
+			throw new Error(`Missing --agent-desktop-bin binary: ${agentDesktopBin}`);
+		}
+		const adStat = lstatSync(agentDesktopBin);
+		if (adStat.isSymbolicLink() || !adStat.isFile()) {
+			throw new Error(`--agent-desktop-bin must be a non-symlink regular file: ${agentDesktopBin}`);
+		}
+	}
+	return {
+		nshRepo,
+		hostDir,
+		outDir,
+		nodeBin,
+		icon,
+		version,
+		buildNumber,
+		nshBin: options.nshBin ?? "nsh",
+		agentDesktopBin,
+	};
+}
+
+function embedAndSignMacAppPayload(appOutPath, { nodeBin, hostDir, agentDesktopBin, runExec }) {
+	const runtimeDir = join(appOutPath, "Contents", "Resources", "runtime");
+	const hostOutDir = join(appOutPath, "Contents", "Resources", "host");
+	mkdirSync(runtimeDir, { recursive: true });
+	const targetNode = join(runtimeDir, "node");
+	copyFileSync(nodeBin, targetNode);
+	chmodSync(targetNode, 0o755);
+	rmSync(hostOutDir, { recursive: true, force: true });
+	cpSync(hostDir, hostOutDir, { recursive: true });
+
+	runExec("codesign", ["--force", "--sign", "-", targetNode], { stdio: "inherit" });
+	if (agentDesktopBin) {
+		const binDir = join(appOutPath, "Contents", "Resources", "bin");
+		mkdirSync(binDir, { recursive: true });
+		const targetAgentDesktop = join(binDir, "agent-desktop");
+		copyFileSync(agentDesktopBin, targetAgentDesktop);
+		chmodSync(targetAgentDesktop, 0o755);
+		runExec("codesign", ["--force", "--sign", "-", targetAgentDesktop], { stdio: "inherit" });
+	}
+	ensureMacUsageDescriptions(appOutPath, runExec);
+	runExec("codesign", ["--force", "--deep", "--sign", "-", appOutPath], { stdio: "inherit" });
+	runExec("codesign", ["--verify", "--deep", "--strict", appOutPath], { stdio: "inherit" });
 }
 
 export function packageNshMacos(options, deps = {}) {
 	const runExec = deps.execFileSync ?? execFileSync;
 	const makeSymlink = deps.symlinkSync ?? symlinkSync;
-	const { nshRepo, hostDir, outDir, nodeBin, icon, version, buildNumber, nshBin } =
+	const { nshRepo, hostDir, outDir, nodeBin, icon, version, buildNumber, nshBin, agentDesktopBin } =
 		validateCommonNshPackageOptions(options);
 	const entrySha256 = readHostEntrySha256(hostDir);
 	const requiresUpdaterConfig = nshRepoDeclaresUpdater(nshRepo);
@@ -240,19 +310,7 @@ export function packageNshMacos(options, deps = {}) {
 		if (requiresUpdaterConfig || buildNumber !== undefined) {
 			assertPackagedUpdaterConfig(join(appOutPath, "Contents", "Resources", "nsh"), "macOS", buildNumber);
 		}
-
-		const runtimeDir = join(appOutPath, "Contents", "Resources", "runtime");
-		const hostOutDir = join(appOutPath, "Contents", "Resources", "host");
-		mkdirSync(runtimeDir, { recursive: true });
-		const targetNode = join(runtimeDir, "node");
-		copyFileSync(nodeBin, targetNode);
-		chmodSync(targetNode, 0o755);
-		rmSync(hostOutDir, { recursive: true, force: true });
-		cpSync(hostDir, hostOutDir, { recursive: true });
-
-		runExec("codesign", ["--force", "--sign", "-", targetNode], { stdio: "inherit" });
-		runExec("codesign", ["--force", "--deep", "--sign", "-", appOutPath], { stdio: "inherit" });
-		runExec("codesign", ["--verify", "--deep", "--strict", appOutPath], { stdio: "inherit" });
+		embedAndSignMacAppPayload(appOutPath, { nodeBin, hostDir, agentDesktopBin, runExec });
 
 		const dmg = options.skipDmg
 			? { dmgPath: null, dmgSha256: null }
