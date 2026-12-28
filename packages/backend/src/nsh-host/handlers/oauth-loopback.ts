@@ -96,7 +96,22 @@ function sendHtml(res: ServerResponse, status: number, html: string, onFlushed?:
 	res.end(html, notify);
 }
 
+const isLoopbackPeer = (addr: string | undefined): boolean =>
+	addr === "127.0.0.1" || addr === "::ffff:127.0.0.1" || addr === "::1";
+
+function hasCleanHostAndNoForwarded(rawHeaders: readonly string[]): boolean {
+	let hostCount = 0;
+	for (let i = 0; i < rawHeaders.length; i += 2) {
+		const name = (rawHeaders[i] ?? "").toLowerCase();
+		if (name === "host") hostCount += 1;
+		if (name === "forwarded" || name.startsWith("x-forwarded-")) return false;
+	}
+	return hostCount === 1;
+}
+
 function parseLoopbackUrl(req: IncomingMessage, boundPort: number): { url: URL; rawPath: string } | null {
+	if (!isLoopbackPeer(req.socket.remoteAddress)) return null;
+	if (!hasCleanHostAndNoForwarded(req.rawHeaders)) return null;
 	const expectedOrigin = `http://127.0.0.1:${boundPort}`;
 	const expectedHost = `127.0.0.1:${boundPort}`;
 	if (typeof req.headers.host !== "string" || req.headers.host !== expectedHost) return null;
@@ -201,6 +216,22 @@ async function bindLoopbackServer(server: ReturnType<typeof createServer>): Prom
 	return address.port;
 }
 
+function createConfiguredLoopbackServer(state: LoopbackState, sockets: Set<Socket>) {
+	const server = createServer({ maxHeaderSize: MAX_HEADER_SIZE }, (req, res) =>
+		handleLoopbackRequest(state, req, res),
+	);
+	server.maxConnections = MAX_CONNECTIONS;
+	server.requestTimeout = 10_000;
+	server.headersTimeout = 5_000;
+	server.keepAliveTimeout = 1_000;
+	server.on("connection", (socket: Socket) => {
+		sockets.add(socket);
+		socket.setTimeout(SOCKET_IDLE_TIMEOUT_MS, () => socket.destroy());
+		socket.once("close", () => sockets.delete(socket));
+	});
+	return server;
+}
+
 export async function startOAuthLoopbackServer(
 	options: OAuthLoopbackOptions = {},
 ): Promise<OAuthLoopbackHandle> {
@@ -226,18 +257,7 @@ export async function startOAuthLoopbackServer(
 	});
 	callbackPromise.catch(() => undefined);
 
-	const server = createServer({ maxHeaderSize: MAX_HEADER_SIZE }, (req, res) =>
-		handleLoopbackRequest(state, req, res),
-	);
-	server.maxConnections = MAX_CONNECTIONS;
-	server.requestTimeout = 10_000;
-	server.headersTimeout = 5_000;
-	server.keepAliveTimeout = 1_000;
-	server.on("connection", (socket: Socket) => {
-		sockets.add(socket);
-		socket.setTimeout(SOCKET_IDLE_TIMEOUT_MS, () => socket.destroy());
-		socket.once("close", () => sockets.delete(socket));
-	});
+	const server = createConfiguredLoopbackServer(state, sockets);
 	const timer = setTimeout(() => {
 		if (state.settled) return;
 		state.settled = true;
@@ -246,7 +266,7 @@ export async function startOAuthLoopbackServer(
 	}, timeoutMs);
 	timer.unref();
 
-	function close(): Promise<void> {
+	const close = (): Promise<void> => {
 		if (closePromise) return closePromise;
 		state.closed = true;
 		clearTimeout(timer);
@@ -257,10 +277,11 @@ export async function startOAuthLoopbackServer(
 		closePromise = new Promise<void>((resolve) => {
 			for (const sock of sockets) sock.destroy();
 			sockets.clear();
+			server.closeAllConnections?.();
 			server.close(() => resolve());
 		});
 		return closePromise;
-	}
+	};
 
 	try {
 		state.boundPort = await bindLoopbackServer(server);

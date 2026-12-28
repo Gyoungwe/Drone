@@ -1,4 +1,5 @@
 import { isWriteApprovalMcpServerConfig } from "@gyoungwe/drone-contracts/permissions";
+import { isSensitiveConnectorEnvKey } from "../../plugins/account-migration";
 import { ensureBuiltinMcpEnabled } from "../../session-engine/mcp-config";
 import {
 	type McpJsonTarget,
@@ -104,7 +105,8 @@ function buildConnectorMcpConfig(
 	}
 	const command = validateStdioCommand(rec.command);
 	const args = rec.args !== undefined ? validateStdioArgs(rec.args) : undefined;
-	const env = rec.env !== undefined ? validateStdioEnvPatch(rec.env) : undefined;
+	const rawEnv = rec.env !== undefined ? validateStdioEnvPatch(rec.env) : undefined;
+	const env = rawEnv ? stripSensitiveConnectorEnv(rawEnv) : undefined;
 	const base: Record<string, unknown> = {
 		command,
 		...(args ? { args } : {}),
@@ -121,6 +123,39 @@ function buildConnectorMcpConfig(
 	return base;
 }
 
+function stripSensitiveConnectorEnv(env: Record<string, string>): Record<string, string> | undefined {
+	const safe: Record<string, string> = {};
+	for (const [key, value] of Object.entries(env)) {
+		if (isSensitiveConnectorEnvKey(key)) {
+			throw new NshHostError(
+				"SECRET_IN_CONFIG_FORBIDDEN",
+				`Sensitive env key "${key}" must be stored in HostCredentialVault via accounts.connect, not mcp.json`,
+			);
+		}
+		safe[key] = value;
+	}
+	return Object.keys(safe).length > 0 ? safe : undefined;
+}
+
+function scrubMergedSensitiveResiduals(entry: Record<string, unknown>): void {
+	if (entry.env && typeof entry.env === "object" && !Array.isArray(entry.env)) {
+		const cleaned: Record<string, unknown> = {};
+		for (const [k, v] of Object.entries(entry.env as Record<string, unknown>)) {
+			if (!isSensitiveConnectorEnvKey(k)) cleaned[k] = v;
+		}
+		if (Object.keys(cleaned).length > 0) entry.env = cleaned;
+		else delete entry.env;
+	}
+	if (entry.headers && typeof entry.headers === "object" && !Array.isArray(entry.headers)) {
+		const cleaned: Record<string, unknown> = {};
+		for (const [k, v] of Object.entries(entry.headers as Record<string, unknown>)) {
+			if (!/^(?:authorization|x-api-key|api-key|x-auth-token)$/iu.test(k)) cleaned[k] = v;
+		}
+		if (Object.keys(cleaned).length > 0) entry.headers = cleaned;
+		else delete entry.headers;
+	}
+}
+
 async function persistConnectorServer(
 	agentDir: string,
 	serverName: string,
@@ -134,6 +169,7 @@ async function persistConnectorServer(
 			...entryConfig,
 			enabled: true,
 		};
+		scrubMergedSensitiveResiduals(next);
 		if ("url" in entryConfig) {
 			delete next.command;
 			delete next.args;

@@ -9,11 +9,33 @@ const piMcpRuntime: { createDefaultTransport: McpTransportFactory } = requirePi(
 	"./extensions/mcp/runtime.js",
 );
 
+export interface McpTransportAuthDecision {
+	readonly allowed: boolean;
+	readonly reason?: string;
+	readonly entry?: McpServerEntry;
+	readonly injectedCount?: number;
+}
+
+export type McpTransportAuthHook = (context: {
+	readonly scopeId: string;
+	readonly serverName: string;
+	readonly entry: McpServerEntry;
+	readonly cwd: string;
+}) => McpTransportAuthDecision;
+
+export interface McpTransportRedactor {
+	redactString(text: string): string;
+}
+
 export interface HostMcpTransportPoolOptions {
 	/** Underlying transport factory; defaults to Pi's built-in stdio/HTTP transport factory. */
 	readonly baseFactory?: McpTransportFactory;
 	/** Idle timeout in ms before an active MCP transport is gracefully closed (default 5 min; <=0 disables). */
 	readonly idleTtlMs?: number;
+	/** Optional host ownership & grant guard checked before every transport creation. */
+	readonly authorizeTransport?: McpTransportAuthHook;
+	/** Optional redactor applied to transport error messages. */
+	readonly redactor?: McpTransportRedactor;
 }
 
 interface TrackedTransport {
@@ -26,6 +48,60 @@ interface TrackedTransport {
 }
 
 const NON_NEGATIVE_INT_RE = /^(?:0|[1-9]\d*)$/u;
+
+function redactDeepValue(
+	redactor: McpTransportRedactor,
+	value: unknown,
+	seen = new WeakMap<object, unknown>(),
+): unknown {
+	if (typeof value === "string") return redactor.redactString(value);
+	if (value === null || typeof value !== "object") return value;
+	if (seen.has(value)) return seen.get(value);
+	if (value instanceof Error) return redactTransportError(redactor, value, seen);
+	if (Array.isArray(value)) {
+		const mapped = value.map((item) => redactDeepValue(redactor, item, seen));
+		const res = mapped.some((v, i) => v !== value[i]) ? mapped : value;
+		seen.set(value, res);
+		return res;
+	}
+	const out: Record<string, unknown> = {};
+	let changed = false;
+	seen.set(value, out);
+	for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+		const next = redactDeepValue(redactor, v, seen);
+		if (next !== v) changed = true;
+		out[k] = next;
+	}
+	if (!changed) seen.set(value, value);
+	return changed ? out : value;
+}
+
+function redactTransportError(
+	redactor: McpTransportRedactor,
+	err: unknown,
+	seen = new WeakMap<object, unknown>(),
+): unknown {
+	if (!(err instanceof Error)) return redactDeepValue(redactor, err, seen);
+	if (seen.has(err)) return seen.get(err);
+	const safeMsg = redactor.redactString(err.message);
+	const rawCause = (err as { cause?: unknown }).cause;
+	const opts = rawCause !== undefined ? { cause: redactTransportError(redactor, rawCause, seen) } : undefined;
+	const cloned =
+		err instanceof AggregateError
+			? new AggregateError(
+					err.errors.map((e) => redactTransportError(redactor, e, seen)),
+					safeMsg,
+					opts,
+				)
+			: new Error(safeMsg, opts);
+	cloned.name = err.name;
+	if (err.stack) cloned.stack = redactor.redactString(err.stack);
+	seen.set(err, cloned);
+	for (const [k, v] of Object.entries(err)) {
+		(cloned as unknown as Record<string, unknown>)[k] = redactDeepValue(redactor, v, seen);
+	}
+	return cloned;
+}
 
 function jsonRpcIdKey(id: unknown): string | undefined {
 	if (typeof id === "number" && Number.isFinite(id)) return `n:${id}`;
@@ -99,12 +175,26 @@ function extractIncomingSettledKeys(message: unknown): string[] {
 export class HostMcpTransportPool {
 	private readonly baseFactory: McpTransportFactory;
 	private readonly idleTtlMs: number;
+	private authorizeTransport?: McpTransportAuthHook;
+	private redactor?: McpTransportRedactor;
 	private readonly active = new Set<TrackedTransport>();
 	private totalSpawned = 0;
 
 	constructor(options: HostMcpTransportPoolOptions = {}) {
 		this.baseFactory = options.baseFactory ?? piMcpRuntime.createDefaultTransport;
 		this.idleTtlMs = options.idleTtlMs ?? DEFAULT_MCP_IDLE_TTL_MS;
+		this.authorizeTransport = options.authorizeTransport;
+		this.redactor = options.redactor;
+	}
+
+	/** Install or replace the host-level ownership & grant authorization guard. */
+	setAuthorizeTransport(hook: McpTransportAuthHook | undefined): void {
+		this.authorizeTransport = hook;
+	}
+
+	/** Install or replace the host-level secret redactor for transport diagnostics. */
+	setRedactor(redactor: McpTransportRedactor | undefined): void {
+		this.redactor = redactor;
 	}
 
 	/** Number of currently open MCP transports across all scopes. */
@@ -125,9 +215,24 @@ export class HostMcpTransportPool {
 	/** Build a Pi-compatible `McpTransportFactory` scoped to a single session. */
 	factoryForScope(scopeId: string): McpTransportFactory {
 		return (entry: McpServerEntry, cwd: string, authProvider) => {
-			const raw = this.baseFactory(entry, cwd, authProvider);
+			let resolvedEntry = entry;
+			if (this.authorizeTransport) {
+				const decision = this.authorizeTransport({ scopeId, serverName: entry.name, entry, cwd });
+				if (!decision.allowed) {
+					throw new Error(
+						`MCP transport denied for "${entry.name}" in scope "${scopeId}": ${decision.reason ?? "grant_unavailable"}`,
+					);
+				}
+				if (decision.entry) resolvedEntry = decision.entry;
+			}
+			let raw: McpTransport;
+			try {
+				raw = this.baseFactory(resolvedEntry, cwd, authProvider);
+			} catch (err) {
+				throw this.redactor ? redactTransportError(this.redactor, err) : err;
+			}
 			this.totalSpawned += 1;
-			return this.wrapTransport(scopeId, entry.name, raw);
+			return this.wrapTransport(scopeId, resolvedEntry.name, raw);
 		};
 	}
 
@@ -183,7 +288,7 @@ export class HostMcpTransportPool {
 				await raw.send(message, options);
 			} catch (error) {
 				for (const reqKey of reqKeys) inFlight.delete(reqKey);
-				throw error;
+				throw this.redactor ? redactTransportError(this.redactor, error) : error;
 			} finally {
 				pendingSends = Math.max(0, pendingSends - 1);
 				touch();
@@ -206,26 +311,34 @@ export class HostMcpTransportPool {
 		const wrapped: McpTransport = {
 			...(raw.sendsHeaders !== undefined ? { sendsHeaders: raw.sendsHeaders } : {}),
 			...(raw.setProtocolVersion ? { setProtocolVersion: (v: string) => raw.setProtocolVersion?.(v) } : {}),
-			async start() {
+			start: async () => {
 				try {
 					await raw.start();
 				} catch (error) {
 					markClosed();
-					throw error;
+					throw this.redactor ? redactTransportError(this.redactor, error) : error;
 				}
 				touch();
 			},
 			send,
-			async close() {
+			close: async () => {
 				markClosed();
-				await raw.close();
+				try {
+					await raw.close();
+				} catch (error) {
+					throw this.redactor ? redactTransportError(this.redactor, error) : error;
+				}
 			},
-			onMessage(listener) {
-				return raw.onMessage(listener);
-			},
-			onError(listener) {
-				return raw.onError(listener);
-			},
+			onMessage: (listener) =>
+				raw.onMessage((msg) => {
+					listener(
+						(this.redactor ? redactDeepValue(this.redactor, msg) : msg) as Parameters<typeof listener>[0],
+					);
+				}),
+			onError: (listener) =>
+				raw.onError((err) => {
+					listener((this.redactor ? redactTransportError(this.redactor, err) : err) as Error);
+				}),
 			onClose(listener) {
 				return raw.onClose(() => {
 					markClosed();
@@ -234,6 +347,14 @@ export class HostMcpTransportPool {
 			},
 		};
 		return wrapped;
+	}
+
+	/** Close every active MCP transport belonging to `serverName` (optionally limited to `scopeId`). */
+	async disposeServer(serverName: string, scopeId?: string): Promise<void> {
+		const targets = [...this.active].filter(
+			(item) => item.serverName === serverName && (scopeId === undefined || item.scopeId === scopeId),
+		);
+		await this.closeRecords(targets);
 	}
 
 	/** Close every active MCP transport belonging to `scopeId` (e.g. on session dispose or archive). */

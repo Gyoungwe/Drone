@@ -4,6 +4,8 @@ import type {
 } from "@gyoungwe/drone-contracts/nsh-protocol";
 import { CalendarStore, CalendarStoreError } from "../dispatch/calendar-store";
 import { loadPiBotsStoreSync } from "../extensions/pi-bots-bridge";
+import { wirePluginSecurityRuntime } from "../plugins/runtime-wiring";
+import { hostMcpTransportPool } from "../session-engine/mcp-transport-pool";
 import { createArtifactCommentHandlers } from "./handlers/artifact-comments";
 import { createComputeRemoteHandlers } from "./handlers/compute-remote";
 import { createHarnessConfigHandlers } from "./handlers/harness-config";
@@ -11,6 +13,17 @@ import { createKnowledgeHandlers } from "./handlers/knowledge";
 import { createLiteratureHandlers } from "./handlers/literature";
 import { createMemoryHandlers } from "./handlers/memory";
 import { createOpsHandlers } from "./handlers/ops";
+import { createPluginHandlers } from "./handlers/plugins";
+import {
+	createDefaultPluginAccountsDeps,
+	createPluginAccountHandlers,
+	createPluginAccountResolver,
+} from "./handlers/plugins-accounts";
+import {
+	createPluginPermissionHandlers,
+	createPluginPermissionResolver,
+} from "./handlers/plugins-permissions";
+import { createPluginSidecarHandlers } from "./handlers/plugins-sidecars";
 import { createResearchLedgerHandlers } from "./handlers/research-ledger";
 import { createResearchPlanHandlers } from "./handlers/research-plans";
 import { asRec } from "./handlers/research-plans-board-project";
@@ -151,6 +164,15 @@ function wireRoutineEvents(ctx: NshHostContext, opsHandlers: Record<string, RpcH
 export function createNshRouter(ctx: NshHostContext): NshRouter {
 	const opsHandlers = createOpsHandlers(ctx);
 	wireRoutineEvents(ctx, opsHandlers);
+	const baseAccountDeps = createDefaultPluginAccountsDeps(ctx.agentDir);
+	const pluginSecurityRuntime = wirePluginSecurityRuntime({
+		accountStore: baseAccountDeps.accountStore,
+		grantService: baseAccountDeps.grantService,
+		pool: hostMcpTransportPool,
+	});
+	ctx.onClose?.(() => pluginSecurityRuntime.dispose());
+	const pluginAccountDeps = { ...baseAccountDeps, securityRuntime: pluginSecurityRuntime };
+	const pluginSidecars = createPluginSidecarHandlers(ctx);
 	const sessionHandlers = createSessionHandlers(ctx);
 	const createSlideSession = async (cwd: string, title?: string): Promise<string> => {
 		const summary = await sessionHandlers["sessions.create"]?.({ cwd, title });
@@ -171,6 +193,14 @@ export function createNshRouter(ctx: NshHostContext): NshRouter {
 			...createMemoryHandlers(ctx),
 			...createLiteratureHandlers(ctx),
 			...opsHandlers,
+			...createPluginHandlers(ctx, {
+				accountResolver: createPluginAccountResolver(ctx.agentDir, pluginAccountDeps),
+				permissionResolver: createPluginPermissionResolver(ctx.agentDir),
+				sidecarResolver: pluginSidecars.sidecarResolver,
+			}),
+			...createPluginAccountHandlers(ctx, pluginAccountDeps),
+			...createPluginPermissionHandlers(ctx),
+			...pluginSidecars.handlers,
 			...createComputeRemoteHandlers(ctx),
 			...createCalendarOps(ctx),
 			...createResearchLedgerHandlers(ctx),

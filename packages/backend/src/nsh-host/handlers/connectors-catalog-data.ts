@@ -170,7 +170,7 @@ const BASE_CURATED_RESEARCH_CONNECTORS: readonly RawConnectorCatalogItem[] = [
 		sourceId: "curated-research",
 		category: "workspace",
 		transport: "streamable-http",
-		url: "https://mcp.googleapis.com/drive/mcp",
+		url: "https://drivemcp.googleapis.com/mcp/v1",
 		defaultExposure: "deferred",
 		authKind: "oauth",
 		accessMode: "read-only",

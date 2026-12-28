@@ -142,12 +142,16 @@ function split(bundle: FetchedSkillBundle) {
 	const skippedClaudeHooks = bundle.skippedUnsupported.filter((path) => /^(hooks|agents)\//.test(path));
 	const skippedClaudeCommands = bundle.skippedUnsupported.filter((path) => path.startsWith("commands/"));
 	let raw: Record<string, unknown> = {};
+	let pluginName: string | undefined;
 	for (const file of bundle.files) {
 		const path = file.relativePath;
+		if (path.startsWith("sidecars/")) continue;
 		if (!path.startsWith("skills/")) {
-			const data = parseJsonObject(file.content.toString("utf8"), path === ".mcp.json");
-			if (path === ".mcp.json") raw = data;
+			const isMcpConfig = path === ".mcp.json" || path === "mcp_config.json";
+			const data = parseJsonObject(file.content.toString("utf8"), isMcpConfig);
+			if (isMcpConfig) raw = data;
 			else {
+				if (typeof data.name === "string" && data.name.trim() && !pluginName) pluginName = data.name.trim();
 				for (const key of ["hooks", "agents"]) if (key in data) skippedClaudeHooks.push(`${path}:${key}`);
 				if ("commands" in data) skippedClaudeCommands.push(`${path}:commands`);
 			}
@@ -163,7 +167,7 @@ function split(bundle: FetchedSkillBundle) {
 		part.files.some((file) => file.relativePath.toUpperCase() === "SKILL.MD"),
 	);
 	assertUniqueBundlePaths(parts.map(([slug]) => slug));
-	return { parts, raw, skippedClaudeHooks, skippedClaudeCommands };
+	return { parts, raw, pluginName, skippedClaudeHooks, skippedClaudeCommands };
 }
 
 function merge(file: string, configs: Map<string, unknown>) {
@@ -257,7 +261,7 @@ export async function installPlugin(
 	root: string,
 	install: Part,
 ): Promise<InstallSkillResult> {
-	const { parts, raw, skippedClaudeHooks, skippedClaudeCommands } = split(bundle);
+	const { parts, raw, pluginName, skippedClaudeHooks, skippedClaudeCommands } = split(bundle);
 	const results = await Promise.all(parts.map(([slug, part]) => install(part, root, slug, true)));
 	const first = results[0];
 	if (!first) throw new NshHostError("INVALID_ARGS", "No valid plugin skills");
@@ -288,6 +292,8 @@ export async function installPlugin(
 		securityFindings: results.flatMap((item) => item.securityFindings),
 		pluginBundle: {
 			isCompositePlugin: true,
+			...(pluginName ? { pluginName } : {}),
+			...(bundle.sourceRepo ? { sourceRepo: bundle.sourceRepo } : {}),
 			skills: results.map(({ slug, name, fileCount }) => ({ slug, name, fileCount })),
 			skippedClaudeHooks,
 			skippedClaudeCommands,

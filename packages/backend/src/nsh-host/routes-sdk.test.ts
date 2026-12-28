@@ -23,6 +23,7 @@ afterAll(async () => {
 	await rm(sandbox, { recursive: true, force: true });
 });
 const methods = {
+	accounts: "list connect switch revoke resign disconnectProvider migrationPlan runMigration",
 	sessions:
 		"list get create send abort respondAsk archive rename delete moveToProject contextUsage getChild sendToChild reselectWorkspace listSlashCommands loadedResources",
 	workspace:
@@ -37,6 +38,8 @@ const methods = {
 	literature:
 		"search list inspect previewUrl pageMetrics outline searchInPaper importPaths importRecord update remove reverify generateSummary saveExcerptToVault translateSelection askAboutPaper institutionStatus toggleInstitutionLogin listAnnotations saveAnnotation deleteAnnotation annotations.list annotations.create annotations.update annotations.delete annotations.exportToVault",
 	ops: "listBots setBotModel setBotAvatar updateBotDoc listProjects createProject updateProject archiveProject setProjectRemoteBinding listHosts addHost updateHost deleteHost testHost prepareDirect reviewDirect getJobResult listJobs cancelJob deleteJob clearFinishedJobs getJobPage getJobLog listSchedules listScheduleTemplates enableScheduleTemplate createSchedule updateSchedule triggerScheduleNow deleteSchedule listCalendarItems createCalendarItem updateCalendarItem deleteCalendarItem approveAction",
+	plugins:
+		"catalog getDetail install list preview readSkillDoc remove toggle update listPermissions revokePermission clearPermissions openSidecar stopSidecar sidecarStatus sidecarAction",
 	researchLedger: "get exportBundle",
 	researchPlans: "list get listGrouped",
 	rsi: "listReports getReport runAuditNow applyProposal dismissProposal",
@@ -245,7 +248,6 @@ async function memoryVerificationFixture() {
 }
 it("normalizes memory verification, rolls back failed creates before retry, and checks global scope", async () => {
 	const { router, stored, deleteSpy, resolveDecisionOutcome } = await memoryVerificationFixture();
-
 	// Invalid action never defaults to global
 	await expect(router.invoke("memory.resolveProposal", ["p1", "accept"])).rejects.toMatchObject({
 		code: "INVALID_ARGS",
@@ -258,7 +260,6 @@ it("normalizes memory verification, rolls back failed creates before retry, and 
 	expect(deleteSpy).toHaveBeenCalledTimes(1);
 	expect(stored.size).toBe(0);
 	expect(resolveDecisionOutcome).not.toHaveBeenCalled();
-
 	// Project partial write fails, rolls back, and retry succeeds without duplicate despite CRLF/trim/Unicode normalization
 	await expect(router.invoke("memory.resolveProposal", ["p1", "accept_project"])).rejects.toThrow(
 		"Memory write verification failed",
@@ -266,7 +267,6 @@ it("normalizes memory verification, rolls back failed creates before retry, and 
 	expect(deleteSpy).toHaveBeenCalledTimes(2);
 	expect(stored.size).toBe(0);
 	expect(resolveDecisionOutcome).not.toHaveBeenCalled();
-
 	const saved = await router.invoke("memory.resolveProposal", ["p1", "accept_project"]);
 	expect(saved).toMatchObject({ scope: "project", title: "Caf\u00e9 Note", content: "line 1\nline 2" });
 	expect(stored.size).toBe(1);
