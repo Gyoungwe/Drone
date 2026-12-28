@@ -15,7 +15,7 @@ import { PROJECT_ROSTER_FILE } from "../project/project-roster";
 import type { ProjectSpaceService } from "../project/project-space";
 import { MemorySyncBus } from "../services/memory-sync-bus";
 import { droneDir } from "../storage/drone-dir";
-
+import { SessionActivityTracker } from "./activity-classifier";
 import { bridgeBackendEvents } from "./events-bridge";
 import { syncMobileGatewayOnBoot } from "./handlers/mobile-link-handler";
 import { createResearchPlansWatcher } from "./handlers/research-plans-watcher";
@@ -262,6 +262,7 @@ async function initializeDaemon(
 		...collectPersistedWorkspaceRoots(agentDir),
 	]);
 	const messageIds = new Map<string, string>();
+	const activityTracker = new SessionActivityTracker();
 	const telemetry = createSessionTelemetryCollector(agentDir);
 	const memorySyncBus = new MemorySyncBus(hooks.emitEvent, { agentDir });
 	backend.attachMemorySyncBus?.(memorySyncBus);
@@ -285,6 +286,7 @@ async function initializeDaemon(
 		},
 		callHost: hooks.callHost,
 		messageIds,
+		activityTracker,
 		telemetry,
 		memorySyncBus,
 		hostEntrySha256: options.verifiedIntegrity?.entrySha256 ?? null,
@@ -301,11 +303,10 @@ async function initializeDaemon(
 		detachTelemetry();
 		telemetry.dispose();
 	});
-	const detach = bridgeBackendEvents(backend, hooks.emitEvent, messageIds);
+	const detach = bridgeBackendEvents(backend, hooks.emitEvent, messageIds, activityTracker);
 	scheduleDaemonBackground(options, ctx, hooks);
 	return { routes, backend, detach, agentDir };
 }
-
 function notifyLocalListeners(listeners: Set<(event: DroneEvent) => void>, event: DroneEvent): void {
 	for (const listener of listeners) {
 		try {
@@ -315,7 +316,6 @@ function notifyLocalListeners(listeners: Set<(event: DroneEvent) => void>, event
 		}
 	}
 }
-
 function assertStdioIntegrity({ stdio, verifiedIntegrity }: NshHostDaemonOptions): void {
 	if ((!stdio || stdio.input === process.stdin) && !consumeVerifiedHostIntegrity(verifiedIntegrity))
 		assertHostIntegrity();

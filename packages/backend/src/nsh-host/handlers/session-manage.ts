@@ -120,6 +120,7 @@ export function sessionManageHandlers(
 			}
 			await view.sessions.deleteSession(meta.sessionId, meta.sessionFile);
 			fresh.delete(meta.sessionId);
+			ctx.activityTracker?.clearSession(meta.sessionId);
 			return { deleted: true, sessionId: meta.sessionId };
 		},
 
@@ -141,6 +142,7 @@ export function sessionManageHandlers(
 			const safeTargetCwd = await workspacePath(ctx, rawCwd);
 			const moved = await view.sessions.moveSessionToProject(meta.sessionId, meta.sessionFile, safeTargetCwd);
 			const nextSessionId = await resolveMovedSessionId(view.sessions, moved?.sessionFile, meta.sessionId);
+			if (nextSessionId !== meta.sessionId) ctx.activityTracker?.clearSession(meta.sessionId);
 			const cached = fresh.get(meta.sessionId);
 			if (cached) {
 				fresh.delete(meta.sessionId);

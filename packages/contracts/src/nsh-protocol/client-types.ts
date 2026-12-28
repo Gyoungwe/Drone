@@ -1,5 +1,5 @@
 import type { ProjectRemoteBinding } from "./remote-types.ts";
-import type { TodoItem } from "./shared-types.ts";
+import type { SessionLiveActivity, TodoItem } from "./shared-types.ts";
 import type { ArtifactCommentRef } from "./types-comments.ts";
 import type { ChatInlineImage } from "./types-inline-media.ts";
 import type { UsageCleanupInput, UsageStatsQuery, UsageStatsReport } from "./types-usage.ts";
@@ -44,6 +44,7 @@ export interface SessionSummary {
 	runStartedAt?: number;
 	activeRunId?: string;
 	archived?: boolean;
+	readonly liveActivity?: SessionLiveActivity;
 }
 
 export interface ProcessTraceStep {

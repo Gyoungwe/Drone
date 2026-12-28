@@ -53,3 +53,26 @@ export interface LocalLayaUpdateCheckResult {
 	readonly releaseNotes?: string;
 	readonly checkedAt: string;
 }
+
+export type SessionActivityKind =
+	| "thinking"
+	| "terminal"
+	| "python"
+	| "r_lang"
+	| "compute"
+	| "literature"
+	| "web"
+	| "files"
+	| "knowledge"
+	| "visual"
+	| "subagent"
+	| "mcp"
+	| "waiting_user"
+	| "done"
+	| "error";
+
+export interface SessionLiveActivity {
+	readonly kind: SessionActivityKind;
+	readonly label: string;
+	readonly updatedAt?: number;
+}

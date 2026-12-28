@@ -50,6 +50,7 @@ export function singleReply<T>(topic: string, replies: readonly Promise<unknown>
 	if (replies.length !== 1) throw new Error(`${topic}: expected one responder`);
 	return replies[0] as Promise<T>;
 }
+export type { SessionActivityKind, SessionLiveActivity } from "./nsh-protocol/shared-types.ts";
 export * from "./nsh-protocol/types-harness-config.ts";
 export * from "./nsh-protocol/types-rsi-audit.ts";
 export * from "./research-sources.ts";

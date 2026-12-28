@@ -6,6 +6,7 @@ import type {
 } from "@drone/shared";
 import { extractTodos, newPromptIds, TODO_TOOL_NAME } from "@drone/shared";
 import type { BackendServices } from "../create-backend";
+import { attachActivityToTrace, SessionActivityTracker } from "./activity-classifier";
 import {
 	capabilityStep,
 	childSnapshot,
@@ -14,7 +15,7 @@ import {
 	recallSteps,
 	toolStep,
 } from "./conversation-trace";
-import { subscribeScheduleBridgeEvents } from "./events-bridge-dispatch";
+import { subscribeApprovalAndAskBridgeEvents, subscribeScheduleBridgeEvents } from "./events-bridge-dispatch";
 import {
 	makeTraceEvent,
 	mapSharedComputeJob,
@@ -266,6 +267,7 @@ function subscribeSessionEvents(
 	emit: (event: DroneEvent) => void,
 	messageIds: Map<string, string>,
 	unsubs: Array<() => void>,
+	activityTracker: SessionActivityTracker,
 ) {
 	const blocks = new Map<string, number>();
 	const active = new Set<string>();
@@ -303,9 +305,10 @@ function subscribeSessionEvents(
 				event.type === "tool_execution_end"
 					? state.toolArgsBySession.get(sessionId)?.get(event.toolCallId)
 					: undefined;
-			const mapped: TraceEvent | null = isTerminal
+			const rawMapped: TraceEvent | null = isTerminal
 				? state.inlineImages.attachTerminal(state.deliverables.terminalDelta(sessionId, id), sessionId, cwd)
 				: mapSessionEvent(sessionId, event, id, blockId, state);
+			const mapped = attachActivityToTrace(activityTracker, sessionId, event, rawMapped, isTerminal);
 			persistTurnTiming(backend.sessions, sessionId, state.timing.observe(sessionId, event));
 			if (isTerminal || event.type === "agent_settled") {
 				active.delete(sessionId);
@@ -336,9 +339,10 @@ export function bridgeBackendEvents(
 	backend: Partial<BackendServices>,
 	emit: (event: DroneEvent) => void,
 	messageIds = new Map<string, string>(),
+	activityTracker = new SessionActivityTracker(),
 ): () => void {
 	const unsubs: Array<() => void> = [];
-	subscribeSessionEvents(backend, emit, messageIds, unsubs);
+	subscribeSessionEvents(backend, emit, messageIds, unsubs, activityTracker);
 	if (backend.sessions?.onTrustRequest)
 		unsubs.push(
 			backend.sessions.onTrustRequest((req) =>
@@ -355,28 +359,11 @@ export function bridgeBackendEvents(
 				}),
 			),
 		);
-	if (backend.sessions?.onAskRequest)
-		unsubs.push(
-			backend.sessions.onAskRequest((req) => emit({ type: "ask_request", request: mapAskRequest(req) })),
-		);
-	if (backend.sessions?.onAskResolved)
-		unsubs.push(
-			backend.sessions.onAskResolved(({ sessionId, requestId }) =>
-				emit({ type: "ask_resolved", sessionId, requestId }),
-			),
-		);
-	if (backend.approvals?.onRequest)
-		unsubs.push(
-			backend.approvals.onRequest((req) =>
-				emit({ type: "permission_request", request: mapPermissionRequest(req) }),
-			),
-		);
-	if (backend.approvals?.onResolved)
-		unsubs.push(
-			backend.approvals.onResolved((res) =>
-				emit({ type: "permission_resolved", requestId: res.requestId, decision: mapResolvedDecision(res) }),
-			),
-		);
+	subscribeApprovalAndAskBridgeEvents(backend, emit, activityTracker, unsubs, {
+		mapAskRequest,
+		mapPermissionRequest,
+		mapResolvedDecision,
+	});
 	if (backend.computeAdapter?.onJobUpdated)
 		unsubs.push(
 			backend.computeAdapter.onJobUpdated((job) =>
@@ -385,7 +372,6 @@ export function bridgeBackendEvents(
 		);
 	if (backend.onRemoteBindingUpdated) unsubs.push(backend.onRemoteBindingUpdated((event) => emit(event)));
 	subscribeScheduleBridgeEvents(backend, emit, unsubs);
-
 	return () => {
 		for (const unsub of unsubs.splice(0)) {
 			try {
