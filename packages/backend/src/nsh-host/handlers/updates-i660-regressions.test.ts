@@ -95,13 +95,17 @@ it("I660-1: cold-shell boot v0.45.0 invalidates stale 0.43.0 activeSlot, removes
 	const uiDir = join(tmp, "ui");
 	writeUpdaterConfig(uiDir, 1798390174);
 
+	const platform = process.platform;
 	const env: NodeJS.ProcessEnv = {
 		HOME: tmp,
+		APPDATA: tmp,
 		DRONE_SHELL_VERSION: "0.45.0",
 		DRONE_UPDATE_STATE_DIR: slotsDir,
 		DRONE_NSH_UI_DIR: uiDir,
 	};
-	const nextPkgPath = resolveNshPkgNextPath(env, "darwin") ?? "";
+	const nextPkgPath = resolveNshPkgNextPath(env, platform);
+	expect(nextPkgPath).toBeTruthy();
+	if (!nextPkgPath) throw new Error("Expected resolved next.nshpkg path");
 	mkdirSync(dirname(nextPkgPath), { recursive: true });
 	const pkgBytes = Buffer.from("stale-0.43.0-nshpkg");
 	writeFileSync(nextPkgPath, pkgBytes);
@@ -114,10 +118,10 @@ it("I660-1: cold-shell boot v0.45.0 invalidates stale 0.43.0 activeSlot, removes
 		lastCheckResult: makeCheckResult({ currentVersion: "0.43.0", latestVersion: "0.45.0" }),
 	});
 	writeHotSlotsStateAtomic(slotsDir, staleState);
-	const preRunning = readRunningSlotInfo(slotsDir, "0.45.0", staleState, env, "darwin");
+	const preRunning = readRunningSlotInfo(slotsDir, "0.45.0", staleState, env, platform);
 	expect(preRunning.runningSeq).toBe(1798390174);
 	expect(resolveStagedSlotInfo(staleState, preRunning, "0.45.0").stagedSlot).toBeNull();
-	expect(buildUpdateStatus("0.45.0", staleState, env, "darwin", { slotsDir })).toMatchObject({
+	expect(buildUpdateStatus("0.45.0", staleState, env, platform, { slotsDir })).toMatchObject({
 		stagedSlot: null,
 		stagedVersion: null,
 		restartRecommended: false,
@@ -127,7 +131,7 @@ it("I660-1: cold-shell boot v0.45.0 invalidates stale 0.43.0 activeSlot, removes
 	const ctx = makeCtx(tmp);
 	const sched = startBackgroundUpdateScheduler(ctx, {
 		env,
-		platform: "darwin",
+		platform,
 		autoUpdateInitialDelayMs: 60_000,
 	});
 	onTestFinished(() => sched.stop());
@@ -140,7 +144,7 @@ it("I660-1: cold-shell boot v0.45.0 invalidates stale 0.43.0 activeSlot, removes
 		lastCheckResult: { shellUpgradeRequired: false, homebrewUpgradeAvailable: false, updateAvailable: false },
 	});
 	expect(existsSync(nextPkgPath)).toBe(false);
-	const handlers = createUpdateHandlers(ctx, { env, platform: "darwin" });
+	const handlers = createUpdateHandlers(ctx, { env, platform });
 	expect(handlers["updates.status"]?.()).toMatchObject({
 		stagedSlot: null,
 		stagedVersion: null,
@@ -155,7 +159,7 @@ it("I660-2: cold shell v0.45.0 reads embedded buildNumber and skips redundant sa
 	onTestFinished(() => rmSync(tmp, { recursive: true, force: true }));
 	const uiDir = join(tmp, "ui");
 	writeUpdaterConfig(uiDir, 1798390174);
-	expect(readEmbeddedShellBuildNumber({ DRONE_NSH_UI_DIR: uiDir }, "darwin")).toBe(1798390174);
+	expect(readEmbeddedShellBuildNumber({ DRONE_NSH_UI_DIR: uiDir }, process.platform)).toBe(1798390174);
 
 	const state = defaultHotSlotsState({ channel: "rolling", rollingHighWaterSeq: 1798384309 });
 	const rt = { runningVersion: "0.45.0", shellBuildNumber: 1798390174, runningHostSha256: "A".repeat(64) };

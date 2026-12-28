@@ -83,40 +83,30 @@ it("I660-7a: enforces path confinement and symlink rejection for staged next.nsh
 	const victimBytes = Buffer.from("do-not-delete");
 	writeFileSync(victim, victimBytes);
 	const victimStat = statSync(victim);
-	const envWithHome: NodeJS.ProcessEnv = { HOME: join(tmp, "home"), DRONE_SHELL_VERSION: "0.45.0" };
-	syncBootedSlotState(
-		makeStale043State({
-			stagedNshPkgPath: victim,
-			stagedNshPkgSha256: sha(victimBytes),
-			stagedNshPkgIdentity: { dev: victimStat.dev, ino: victimStat.ino },
-		}),
-		envWithHome,
-		"0.45.0",
-		"darwin",
-	);
+	const platform = process.platform;
+	const homeDir = join(tmp, "home");
+	const envWithHome: NodeJS.ProcessEnv = { HOME: homeDir, APPDATA: homeDir, DRONE_SHELL_VERSION: "0.45.0" };
+	const tryClean = (stagedNshPkgPath: string, st: { dev: number; ino: number }) =>
+		syncBootedSlotState(
+			makeStale043State({ stagedNshPkgPath, stagedNshPkgSha256: sha(victimBytes), stagedNshPkgIdentity: st }),
+			envWithHome,
+			"0.45.0",
+			platform,
+		);
+	tryClean(victim, victimStat);
 	expect(existsSync(victim)).toBe(true);
 
 	const appPkg = join(tmp, "Drone.app", "Contents", DRONE_APP_ID, UPDATES_SUBDIR, NEXT_NSHPKG_FILENAME);
 	mkdirSync(dirname(appPkg), { recursive: true });
 	writeFileSync(appPkg, victimBytes);
 	const appStat = statSync(appPkg);
-	removeStagedUiNshPackage(appPkg, sha(victimBytes), { dev: appStat.dev, ino: appStat.ino });
+	removeStagedUiNshPackage(appPkg, sha(victimBytes), { dev: appStat.dev, ino: appStat.ino }, { platform });
 	expect(existsSync(appPkg)).toBe(true);
 
 	const otherPkg = join(tmp, "other", DRONE_APP_ID, UPDATES_SUBDIR, NEXT_NSHPKG_FILENAME);
 	mkdirSync(dirname(otherPkg), { recursive: true });
 	writeFileSync(otherPkg, victimBytes);
-	const otherStat = statSync(otherPkg);
-	syncBootedSlotState(
-		makeStale043State({
-			stagedNshPkgPath: otherPkg,
-			stagedNshPkgSha256: sha(victimBytes),
-			stagedNshPkgIdentity: { dev: otherStat.dev, ino: otherStat.ino },
-		}),
-		envWithHome,
-		"0.45.0",
-		"darwin",
-	);
+	tryClean(otherPkg, statSync(otherPkg));
 	expect(existsSync(otherPkg)).toBe(true);
 
 	if (process.platform !== "win32") {
@@ -124,21 +114,10 @@ it("I660-7a: enforces path confinement and symlink rejection for staged next.nsh
 		mkdirSync(outsideTarget, { recursive: true });
 		const decoyPkg = join(outsideTarget, NEXT_NSHPKG_FILENAME);
 		writeFileSync(decoyPkg, victimBytes);
-		const decoyStat = statSync(decoyPkg);
-		const homeAppSupport = join(tmp, "home", "Library", "Application Support");
+		const homeAppSupport = join(homeDir, "Library", "Application Support");
 		mkdirSync(homeAppSupport, { recursive: true });
 		symlinkSync(join(tmp, "outside", DRONE_APP_ID), join(homeAppSupport, DRONE_APP_ID));
-		const symPath = resolveNshPkgNextPath(envWithHome, "darwin") ?? "";
-		syncBootedSlotState(
-			makeStale043State({
-				stagedNshPkgPath: symPath,
-				stagedNshPkgSha256: sha(victimBytes),
-				stagedNshPkgIdentity: { dev: decoyStat.dev, ino: decoyStat.ino },
-			}),
-			envWithHome,
-			"0.45.0",
-			"darwin",
-		);
+		tryClean(resolveNshPkgNextPath(envWithHome, platform) ?? "", statSync(decoyPkg));
 		expect(existsSync(decoyPkg)).toBe(true);
 	}
 });
@@ -161,14 +140,14 @@ it("I660-7b: readEmbeddedShellBuildNumber safely returns 0 on invalid JSON, bad 
 		JSON.stringify({ id: DRONE_APP_ID, build: 0x1_0000_0000 }),
 	]) {
 		writeFileSync(cfgPath, payload, "utf8");
-		expect(readEmbeddedShellBuildNumber({ DRONE_NSH_UI_DIR: badUi }, "darwin")).toBe(0);
+		expect(readEmbeddedShellBuildNumber({ DRONE_NSH_UI_DIR: badUi }, process.platform)).toBe(0);
 	}
 	if (process.platform !== "win32") {
 		const validCfg = join(tmp, "valid-updater.json");
 		writeFileSync(validCfg, JSON.stringify({ id: DRONE_APP_ID, build: 42 }), "utf8");
 		rmSync(cfgPath);
 		symlinkSync(validCfg, cfgPath);
-		expect(readEmbeddedShellBuildNumber({ DRONE_NSH_UI_DIR: badUi }, "darwin")).toBe(0);
+		expect(readEmbeddedShellBuildNumber({ DRONE_NSH_UI_DIR: badUi }, process.platform)).toBe(0);
 	}
 });
 
