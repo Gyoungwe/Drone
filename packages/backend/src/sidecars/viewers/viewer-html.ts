@@ -95,7 +95,7 @@ export function renderViewerHtml(options: {
 }): string {
 	const safeNonce = escapeHtmlAttr(options.nonce);
 	const isCitations = options.viewId === "citations";
-	const heading = isCitations ? "Citations Viewer" : "Curated Dataset Viewer";
+	const heading = isCitations ? "引文核验台" : "数据整理工作台";
 	const emptyText = isCitations ? "选择当前项目的核验记录" : "选择当前项目的数据整理记录";
 	const styles = BASE_VIEWER_STYLES + (isCitations ? CITATIONS_VIEWER_STYLES : DATASET_VIEWER_STYLES);
 	const script = isCitations
@@ -113,7 +113,7 @@ export function renderViewerHtml(options: {
 <body>
 <header>
   <h1 id="viewer-title">${escapeHtmlAttr(heading)}</h1>
-  <span class="badge" id="viewer-meta">Offline · Same-Origin</span>
+  <span class="badge" id="viewer-meta">离线 · 同源</span>
 </header>
 <main id="app-root">
   <div class="empty">${escapeHtmlAttr(emptyText)}</div>

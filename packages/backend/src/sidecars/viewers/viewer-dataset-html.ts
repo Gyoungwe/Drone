@@ -141,7 +141,15 @@ const DATASET_SCRIPT_BODY = `
     banner.appendChild(el('span','',conflictMsg));
     var reloadBtn=el('button','','刷新最新数据');
     reloadBtn.type='button';
-    reloadBtn.addEventListener('click',function(){conflictMsg='';cancelEdit();refresh();});
+    reloadBtn.addEventListener('click',function(){
+      conflictMsg='';
+      refresh(function(){
+        if(editingRowId&&state&&draft){
+          editBaseRevision=state.revision;
+          renderEditor();
+        }
+      });
+    });
     banner.appendChild(reloadBtn);
     shell.bannerHost.appendChild(banner);
   }
@@ -153,7 +161,19 @@ const DATASET_SCRIPT_BODY = `
     if(!targetRow)return;
     var cols=state.columns||[];
     var editor=el('div','ds-editor');
-    editor.appendChild(el('strong','','行内修订 · '+targetRow.id+'（基线版本 '+editBaseRevision+'）'));
+    var firstVal=cols.length?String((targetRow.values&&targetRow.values[cols[0]])??'').trim():'';
+    var rowTitle=firstVal||targetRow.id;
+    editor.appendChild(el('strong','','行内修订 · '+rowTitle+'（基线版本 '+editBaseRevision+'）'));
+    var subParts=[];
+    if(targetRow.locator)subParts.push(String(targetRow.locator));
+    if(targetRow.evidenceQuote)subParts.push(String(targetRow.evidenceQuote));
+    if(subParts.length){
+      var sub=el('div','',subParts.join(' · '));
+      sub.style.fontSize='11px';
+      sub.style.color='var(--canvas-muted,#5F6661)';
+      sub.style.marginTop='4px';
+      editor.appendChild(sub);
+    }
     var grid=el('div','ds-editor-grid');
     cols.forEach(function(col){
       var wrap=el('div','ds-field');
@@ -261,10 +281,10 @@ const DATASET_SCRIPT_BODY = `
     renderBanner();
     renderTable();
   }
-  function refresh(){
+  function refresh(onDone){
     fetch('/api/state',{credentials:'same-origin',headers:{'X-Drone-Instance':INSTANCE_ID}})
       .then(function(r){return r.json();})
-      .then(function(st){state=st;render();})
+      .then(function(st){state=st;render();if(typeof onDone==='function')onDone();})
       .catch(function(){});
   }
   refresh();

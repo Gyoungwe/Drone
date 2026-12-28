@@ -143,6 +143,7 @@ const DATASET_OPEN_RUN_SCHEMA = Type.Object(
 		columns: Type.Optional(Type.Array(DATASET_COLUMN_SCHEMA, { maxItems: 128 })),
 		columnLabels: Type.Optional(
 			Type.Record(Type.String({ maxLength: 128 }), Type.String({ maxLength: 128 }), {
+				maxProperties: 128,
 				description: "Optional human-readable display labels for column keys",
 			}),
 		),

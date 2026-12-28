@@ -39,6 +39,18 @@ const COMMON_BUILTIN_COMMANDS: readonly SlashCommandInfo[] = [
 	},
 ];
 
+/** Built-in slash command names reserved by the host/Pi runtime (never preempted by plugin commands). */
+export const BUILTIN_RESERVED_SLASH_COMMANDS: ReadonlySet<string> = new Set([
+	...COMMON_BUILTIN_COMMANDS.map((cmd) => cmd.name.toLowerCase()),
+	"export",
+	"settings",
+	"help",
+	"clear",
+	"login",
+	"logout",
+	"model",
+]);
+
 function normalizeCommandName(raw: string): string {
 	return raw.trim().replace(/^\/+/u, "");
 }

@@ -13,6 +13,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, resolve, sep } from "node:path";
+import { StringDecoder } from "node:string_decoder";
 import { atomicWriteFileSync } from "../atomic-write";
 import { isPrototypeKey } from "../nsh-host/handlers/settings-guards";
 import type { SecretRedactor } from "./stream-redactor";
@@ -128,15 +129,22 @@ function streamRedactFileAtomic(realTarget: string, redactor: SecretRedactor, ch
 		inFd = openSync(realTarget, "r");
 		outFd = openSync(tmpOut, "wx", 0o600);
 		const buf = Buffer.allocUnsafe(Math.max(64, chunkBytes));
+		const dec = new StringDecoder("utf8");
 		const chunkRedactor = redactor.createChunkRedactor();
 		let bytesRead = 0;
 		do {
 			bytesRead = readSync(inFd, buf, 0, buf.length, null);
 			if (bytesRead > 0) {
-				const outStr = chunkRedactor.push(buf.subarray(0, bytesRead).toString("utf8"));
+				const decoded = dec.write(buf.subarray(0, bytesRead));
+				const outStr = decoded ? chunkRedactor.push(decoded) : "";
 				if (outStr) writeSync(outFd, outStr, null, "utf8");
 			}
 		} while (bytesRead > 0);
+		const decTail = dec.end();
+		if (decTail) {
+			const flushedDec = chunkRedactor.push(decTail);
+			if (flushedDec) writeSync(outFd, flushedDec, null, "utf8");
+		}
 		const tail = chunkRedactor.flush();
 		if (tail) writeSync(outFd, tail, null, "utf8");
 		fsyncSync(outFd);

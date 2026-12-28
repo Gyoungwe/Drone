@@ -80,6 +80,23 @@ it("redactTruncatedOutputFile enforces basename prefix allowlist and stream-reda
 	const scrubbed = await readFile(spill, "utf8");
 	expect(scrubbed).not.toContain(CANARY);
 	expect(scrubbed).toContain(REDACTED_PLACEHOLDER);
+
+	// B4: Multi-byte UTF-8 ("中文密钥") split across chunk boundary at byte 4 (64-byte chunk min)
+	const zhSecret = "中文密钥";
+	const zhRedactor = new SecretRedactor();
+	zhRedactor.register(zhSecret, "zh-key");
+	const zhSpill = join(dir, "pi-output-utf8-boundary.log");
+	// 60 ASCII bytes + "中文密钥" (12 UTF-8 bytes) => byte 64 splits inside the 2nd Chinese char (byte 4 of "中文密钥")!
+	const zhPayload = `${"a".repeat(60)}${zhSecret}尾段正常文本`;
+	await writeFile(zhSpill, zhPayload, "utf8");
+	expect(redactTruncatedOutputFile(zhSpill, zhRedactor, { streamThresholdBytes: 32, chunkBytes: 64 })).toBe(
+		true,
+	);
+	const zhScrubbed = await readFile(zhSpill, "utf8");
+	expect(zhScrubbed).not.toContain("\uFFFD");
+	expect(zhScrubbed).not.toContain(zhSecret);
+	expect(zhScrubbed).toContain(REDACTED_PLACEHOLDER);
+	expect(zhScrubbed).toContain("尾段正常文本");
 });
 
 it("SessionHeartbeatTracker redacts both assigned and bare canary secrets in tool_execution_update", async ({

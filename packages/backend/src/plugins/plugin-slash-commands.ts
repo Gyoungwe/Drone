@@ -1,23 +1,8 @@
 import type { SlashCommandInfo } from "@gyoungwe/drone-contracts/nsh-protocol";
+import { BUILTIN_RESERVED_SLASH_COMMANDS } from "../nsh-host/handlers/slash-commands";
 import { PluginCommandIndex } from "./command-index";
 import { computePluginAvailability, PluginRegistryStore } from "./registry";
 import { getHostPluginSecurityContext } from "./session-skill-env";
-
-const BUILTIN_RESERVED_COMMANDS = new Set([
-	"compact",
-	"name",
-	"export",
-	"settings",
-	"reload",
-	"bot",
-	"swarm",
-	"mcp",
-	"help",
-	"clear",
-	"login",
-	"logout",
-	"model",
-]);
 
 function buildEnabledCommandIndex(agentDir: string, cwd?: string): PluginCommandIndex | null {
 	let doc: ReturnType<PluginRegistryStore["read"]>;
@@ -78,7 +63,7 @@ export function expandPluginSlashCommand(
 	const match = /^\/([A-Za-z0-9_-]+)(?:\s+([\s\S]*))?$/u.exec(trimmed);
 	if (!match?.[1]) return null;
 	const cmdName = match[1].toLowerCase();
-	if (BUILTIN_RESERVED_COMMANDS.has(cmdName) || reservedNames?.has(cmdName)) return null;
+	if (BUILTIN_RESERVED_SLASH_COMMANDS.has(cmdName) || reservedNames?.has(cmdName)) return null;
 
 	const index = buildEnabledCommandIndex(agentDir, cwd);
 	if (!index) return null;
