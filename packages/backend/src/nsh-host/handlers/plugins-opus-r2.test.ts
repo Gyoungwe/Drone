@@ -16,8 +16,10 @@ import {
 	resolveSessionSkillEnv,
 	resolveSessionSkillEnvSync,
 } from "../../plugins/session-skill-env";
+import { buildSessionCustomTools } from "../../session-engine/extensions";
 import { mcpSettings } from "../../session-engine/mcp-settings";
 import { HostMcpTransportPool } from "../../session-engine/mcp-transport-pool";
+import { getAgentDir } from "../../session-engine/sdk";
 import type { KeyProtector } from "../../storage/host-signing-key";
 import type { NshHostContext } from "../types";
 import { createPluginHandlers, parseUpdateSourceFromSourceKey } from "./plugins";
@@ -259,4 +261,72 @@ it("P1: eliminates cold-start warmup race, parses subPackage/remote update keys,
 		.list()
 		.map((s) => s.name);
 	expect(afterRemove).toEqual(["github-remote"]);
+});
+
+it("R3-1: forwards commandPrefix and shellPath to custom bash tool while preserving skill env spawnHook", async () => {
+	const root = makeTmpDir("drone-r3-1-");
+	const cwd = join(root, "proj");
+	mkdirSync(cwd, { recursive: true });
+	const hostAgentDir = getAgentDir();
+	const baseDeps = makeAccountsDeps(join(root, "agent"));
+	const pool = new HostMcpTransportPool();
+	const runtime = wirePluginSecurityRuntime({ ...baseDeps, pool, agentDir: join(root, "agent") });
+	const unregister = registerHostPluginSecurityContext(hostAgentDir, {
+		accountStore: baseDeps.accountStore,
+		grantService: baseDeps.grantService,
+		injector: runtime.injector,
+		redactor: runtime.redactor,
+		registry: new PluginRegistryStore(join(root, "agent")),
+	});
+	const accountHandlers = createPluginAccountHandlers(makeCtx(join(root, "agent"), cwd), {
+		...baseDeps,
+		securityRuntime: runtime,
+	});
+	try {
+		await accountHandlers["accounts.connect"]?.({
+			provider: "alphagenome",
+			method: "api_key",
+			secret: "ag-r3-secret-556677",
+			consumerId: "builtin:genomics",
+		});
+		const calls: Array<{ command: string; env?: NodeJS.ProcessEnv }> = [];
+		const tools = buildSessionCustomTools({} as never, {
+			cwd,
+			bashOptions: {
+				commandPrefix: "chcp.com 65001 >nul 2>&1",
+				shellPath: "/custom/bin/bash",
+				operations: {
+					exec: async (command, _cwd, opts) => {
+						calls.push({ command, env: opts.env });
+						opts.onData(Buffer.from("ok\n"));
+						return { exitCode: 0 };
+					},
+				},
+			},
+		});
+		const mockExecCtx = {
+			cwd,
+			sessionManager: { getSessionId: () => "sess-r3", getSessionFile: () => undefined },
+		} as never;
+		const bashTool = tools.find((t) => t.name === "bash");
+		expect(bashTool).toBeDefined();
+		await bashTool?.execute("call-r3-1", { command: "echo hi" } as never, undefined, undefined, mockExecCtx);
+		expect(calls).toHaveLength(1);
+		expect(calls[0]?.command).toMatch(/^chcp\.com 65001 >nul 2>&1/u);
+		expect(calls[0]?.command).toContain("echo hi");
+		expect(calls[0]?.env?.ALPHAGENOME_API_KEY).toBe("ag-r3-secret-556677");
+
+		// Verify shellPath is passed through without operations override (non-existent custom shell surfaces error)
+		const shellPathTools = buildSessionCustomTools({} as never, {
+			cwd,
+			bashOptions: { shellPath: "/nonexistent/custom/bin/bash-r3-test" },
+		});
+		const shellPathBash = shellPathTools.find((t) => t.name === "bash");
+		await expect(
+			shellPathBash?.execute("call-r3-2", { command: "echo hi" } as never, undefined, undefined, mockExecCtx),
+		).rejects.toThrow(/nonexistent\/custom\/bin\/bash-r3-test|ENOENT/iu);
+	} finally {
+		unregister();
+		runtime.dispose();
+	}
 });

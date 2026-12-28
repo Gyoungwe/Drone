@@ -139,7 +139,19 @@ export interface SessionExtensionDependencies {
 /** Build host-owned tools once per session (subagent & handoff_candidates are owned by @gyoungwe/pi-bots). */
 export function buildSessionCustomTools(
 	deps: SessionExtensionDependencies,
-	scope?: { readonly cwd?: string; readonly getSessionId?: () => string | undefined },
+	scope?: {
+		readonly cwd?: string;
+		readonly getSessionId?: () => string | undefined;
+		readonly bashOptions?: {
+			readonly commandPrefix?: string;
+			readonly shellPath?: string;
+			readonly operations?: Parameters<typeof createBashToolDefinition>[1] extends infer O
+				? O extends { operations?: infer Ops }
+					? Ops
+					: never
+				: never;
+		};
+	},
 ): ToolDefinition[] {
 	const tools = [...(deps.customTools ?? [])];
 	const agentDir = getAgentDir();
@@ -155,8 +167,12 @@ export function buildSessionCustomTools(
 	}
 	if (scope?.cwd && getHostPluginSecurityContext(agentDir) && !tools.some((t) => t.name === "bash")) {
 		const sessionCwd = scope.cwd;
+		const bashOpts = scope.bashOptions;
 		tools.push(
 			createBashToolDefinition(sessionCwd, {
+				...(bashOpts?.commandPrefix ? { commandPrefix: bashOpts.commandPrefix } : {}),
+				...(bashOpts?.shellPath ? { shellPath: bashOpts.shellPath } : {}),
+				...(bashOpts?.operations ? { operations: bashOpts.operations } : {}),
 				spawnHook: (ctx) => {
 					const resolved = resolveSessionSkillEnvSync(agentDir, sessionCwd);
 					if (resolved.injectedCount === 0) return ctx;
