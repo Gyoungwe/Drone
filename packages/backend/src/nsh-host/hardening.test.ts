@@ -79,6 +79,7 @@ it("accepts packaged bundle with --disable-sigusr1 and matching SHA-256", async 
 		expect(env).toEqual({
 			HOME: "/home/researcher",
 			PATH: "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin",
+			DRONE_NSH_HOST_SHA256: entrySha256,
 		});
 
 		const integrity = assertHostIntegrity({
@@ -86,8 +87,7 @@ it("accepts packaged bundle with --disable-sigusr1 and matching SHA-256", async 
 			bundleDir: dir,
 			expectedSha256: entrySha256,
 		});
-		expect(integrity.mode).toBe("packaged");
-		expect(integrity.entrySha256).toBe(entrySha256);
+		expect(integrity).toMatchObject({ mode: "packaged", entrySha256 });
 		expect(Object.isFrozen(integrity)).toBe(true);
 		expect(Object.isFrozen(integrity.manifest)).toBe(true);
 		expect(

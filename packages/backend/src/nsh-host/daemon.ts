@@ -287,6 +287,7 @@ async function initializeDaemon(
 		messageIds,
 		telemetry,
 		memorySyncBus,
+		hostEntrySha256: options.verifiedIntegrity?.entrySha256 ?? null,
 	};
 	const routes = createNshRouter(ctx);
 	routesRef = routes;

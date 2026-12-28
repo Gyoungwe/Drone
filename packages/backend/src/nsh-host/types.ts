@@ -30,4 +30,5 @@ export interface NshHostContext {
 	readonly callHost?: HostCallInvoker;
 	readonly telemetry?: import("./handlers/session-telemetry").SessionTelemetryCollector;
 	readonly memorySyncBus?: import("../services/memory-sync-bus").MemorySyncBus;
+	readonly hostEntrySha256?: string | null;
 }

@@ -163,6 +163,7 @@ function evaluateRemoteManifest(
 	const check = verifyNshHotManifest(raw, sig, {
 		highWaterSeq: effectiveHighWaterSeq(state, channel),
 		shellVersion,
+		allowEqualSeq: channel === "rolling",
 		publicKeys,
 	});
 	if (!check.ok) {
@@ -344,7 +345,7 @@ export async function performUpdateCheck(
 	const runtime: HotEligibilityRuntime = {
 		runningVersion: running.runningVersion,
 		shellBuildNumber: readEmbeddedShellBuildNumber(env, platform),
-		runningHostSha256: env.DRONE_NSH_HOST_SHA256 ?? null,
+		runningHostSha256: ctx.hostEntrySha256?.trim() || env.DRONE_NSH_HOST_SHA256?.trim() || null,
 	};
 	const evaluated = evaluateRemoteManifest(
 		remote.rawManifestBytes,
