@@ -52,20 +52,21 @@ function mapSessionMeta(
 	archivedIds: ReadonlySet<string>,
 	liveActivity?: SessionSummary["liveActivity"],
 ): SessionSummary {
-	const botId = meta.botId ?? "main";
-	const updatedAt = meta.modifiedAt ?? meta.createdAt;
+	const running = runningIds.has(meta.sessionId);
+	const visible =
+		liveActivity && (running || liveActivity.kind === "waiting_user") ? liveActivity : undefined;
 	return {
 		id: meta.sessionId,
 		thinkingLevel: meta.thinkingLevel ?? undefined,
 		title: meta.name?.trim() && meta.name !== "Untitled session" ? meta.name : "新会话",
 		cwd: meta.cwd,
-		botId,
-		updatedAt,
+		botId: meta.botId ?? "main",
+		updatedAt: meta.modifiedAt ?? meta.createdAt,
 		messageCount: typeof meta.messageCount === "number" ? meta.messageCount : 0,
-		running: runningIds.has(meta.sessionId),
+		running,
 		...streamClock(runningIds.get(meta.sessionId) ?? {}),
 		archived: archivedIds.has(meta.sessionId),
-		...(liveActivity ? { liveActivity } : {}),
+		...(visible ? { liveActivity: visible } : {}),
 	};
 }
 function requireSessions(ctx: NshHostContext) {

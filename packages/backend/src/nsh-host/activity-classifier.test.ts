@@ -7,6 +7,7 @@ import type {
 } from "@drone/shared";
 import { describe, expect, it } from "vitest";
 import type { BackendServices } from "../create-backend";
+import { ApprovalService } from "../services/approvals";
 import { classifyToolActivity, SessionActivityTracker } from "./activity-classifier";
 import { bridgeBackendEvents } from "./events-bridge";
 import { createSessionHandlers } from "./handlers/sessions";
@@ -55,11 +56,13 @@ const DOMAIN_CASES: ReadonlyArray<readonly [string, SessionActivityKind, string]
 ];
 
 function createBridgeAndSessionFixture() {
-	let onEventCb: ((sessionId: string, event: SessionEvent) => void) | undefined;
-	let onAskReqCb: ((req: SharedAskRequest) => void) | undefined;
-	let onAskResCb: ((res: { sessionId: string; requestId: string }) => void) | undefined;
-	let onPermReqCb: ((req: SharedPermissionRequest) => void) | undefined;
-	let onPermResCb: ((res: SharedPermissionResolved) => void) | undefined;
+	const cbs: {
+		event?: (sid: string, ev: SessionEvent) => void;
+		askReq?: (req: SharedAskRequest) => void;
+		askRes?: (res: { sessionId: string; requestId: string }) => void;
+		permReq?: (req: SharedPermissionRequest) => void;
+		permRes?: (res: SharedPermissionResolved) => void;
+	} = {};
 	const emitted: DroneEvent[] = [];
 	const tracker = new SessionActivityTracker();
 	const metas: SessionMeta[] = [
@@ -74,22 +77,16 @@ function createBridgeAndSessionFixture() {
 		},
 	];
 	const bind =
-		<T>(assign: (fn: T) => void) =>
-		(fn: T) => {
-			assign(fn);
+		<K extends keyof typeof cbs>(key: K) =>
+		(fn: NonNullable<(typeof cbs)[K]>) => {
+			cbs[key] = fn;
 			return () => undefined;
 		};
 	const backend = {
 		sessions: {
-			onEvent: bind<(sessionId: string, event: SessionEvent) => void>((fn) => {
-				onEventCb = fn;
-			}),
-			onAskRequest: bind<(req: SharedAskRequest) => void>((fn) => {
-				onAskReqCb = fn;
-			}),
-			onAskResolved: bind<(res: { sessionId: string; requestId: string }) => void>((fn) => {
-				onAskResCb = fn;
-			}),
+			onEvent: bind("event"),
+			onAskRequest: bind("askReq"),
+			onAskResolved: bind("askRes"),
 			listAllSessions: async () => metas,
 			listActiveSessionRuntime: () => [{ sessionId: "s1", streaming: true }],
 			listArchivedSessionIds: async () => [],
@@ -98,14 +95,7 @@ function createBridgeAndSessionFixture() {
 				if (idx >= 0) metas.splice(idx, 1);
 			},
 		},
-		approvals: {
-			onRequest: bind<(req: SharedPermissionRequest) => void>((fn) => {
-				onPermReqCb = fn;
-			}),
-			onResolved: bind<(res: SharedPermissionResolved) => void>((fn) => {
-				onPermResCb = fn;
-			}),
-		},
+		approvals: { onRequest: bind("permReq"), onResolved: bind("permRes") },
 	} as unknown as Partial<BackendServices>;
 
 	const detach = bridgeBackendEvents(backend, (ev) => emitted.push(ev), new Map(), tracker);
@@ -121,15 +111,43 @@ function createBridgeAndSessionFixture() {
 		tracker,
 		handlers: createSessionHandlers(ctx),
 		detach,
-		emitEvent: (sid: string, ev: SessionEvent) => onEventCb?.(sid, ev),
-		emitAskReq: (req: SharedAskRequest) => onAskReqCb?.(req),
-		emitAskRes: (res: { sessionId: string; requestId: string }) => onAskResCb?.(res),
-		emitPermReq: (req: SharedPermissionRequest) => onPermReqCb?.(req),
-		emitPermRes: (res: SharedPermissionResolved) => onPermResCb?.(res),
+		emitEvent: (sid: string, ev: SessionEvent) => cbs.event?.(sid, ev),
+		emitAskReq: (req: SharedAskRequest) => cbs.askReq?.(req),
+		emitAskRes: (res: { sessionId: string; requestId: string }) => cbs.askRes?.(res),
+		emitPermReq: (req: SharedPermissionRequest) => cbs.permReq?.(req),
+		emitPermRes: (res: SharedPermissionResolved) => cbs.permRes?.(res),
 		toolStages: () =>
 			emitted.filter((e): e is Extract<DroneEvent, { type: "tool_stage" }> => e.type === "tool_stage"),
 	};
 }
+
+const toolStartEv = (toolCallId: string, toolName: string, args: unknown = {}): SessionEvent =>
+	({ type: "tool_execution_start", toolCallId, toolName, args }) as SessionEvent;
+const permReq = (id: string, sessionId: string): SharedPermissionRequest =>
+	({ id, sessionId, title: "Run", kind: "command" }) as SharedPermissionRequest;
+const askReq = (id: string, sessionId: string): SharedAskRequest => ({
+	id,
+	sessionId,
+	toolCallId: "tc-ask",
+	questions: [{ id: "q1", label: "Pick", prompt: "Pick", options: [], type: "single", required: true }],
+});
+const lifecycleEv = (
+	parentSessionId: string,
+	childSessionId: string,
+	lifecycleState: "blocked" | "running" | "completed",
+	revision = 1,
+): SessionEvent =>
+	({
+		type: "subagent_lifecycle",
+		runId: "r1",
+		dispatchId: "d1",
+		parentSessionId,
+		childSessionId,
+		botName: "analysis",
+		lifecycleState,
+		revision,
+		resumable: lifecycleState !== "completed",
+	}) as SessionEvent;
 
 describe("classifyToolActivity", () => {
 	it("classifies shell commands while stripping env vars, preambles, wrappers and leaking zero args", () => {
@@ -164,6 +182,33 @@ describe("classifyToolActivity", () => {
 			kind: "terminal",
 			label: "执行终端命令",
 		});
+	});
+
+	it("handles quoted delimiters, comments, wrapper bool flags, and resists ReDoS without leaking", () => {
+		expect(
+			classifyToolActivity("bash", {
+				command: `OPENAI_API_KEY="sk-abc;123\\"&&secret" env -i TOKEN='x&&y;z' python3 /secret/train.py`,
+			}),
+		).toEqual({ kind: "python", label: "运行 Python 分析" });
+		expect(classifyToolActivity("bash", { command: 'SECRET="a;python3" echo hi' })).toEqual({
+			kind: "terminal",
+			label: "执行终端命令",
+		});
+		expect(classifyToolActivity("bash", { command: "sudo -n python3 /secret/run.py" }).kind).toBe("python");
+		expect(classifyToolActivity("bash", { command: "sudo -i Rscript /secret/run.R" }).kind).toBe("r_lang");
+		expect(
+			classifyToolActivity("bash", { command: "# don't leak secret\n(cd /priv && python3 run.py)" }),
+		).toEqual({
+			kind: "python",
+			label: "运行 Python 分析",
+		});
+		const start = Date.now();
+		const hugeCmd = `SECRET="${"\\".repeat(50_000)} ${"a".repeat(50_000)}`;
+		const hugeRes = classifyToolActivity("bash", { command: hugeCmd });
+		const hugeTool = classifyToolActivity("__research_".repeat(5_000), { token: "SECRET_VAL" });
+		expect(Date.now() - start).toBeLessThan(200);
+		expect(hugeRes).toEqual({ kind: "terminal", label: "执行终端命令" });
+		expect(hugeTool).toEqual({ kind: "terminal", label: "执行工具" });
 	});
 
 	it("classifies all domain tool families and falls back safely for unknown tools", () => {
@@ -210,12 +255,7 @@ describe("NSH host bridge and sessions projection integration", () => {
 	it("attaches activity metadata on tool_stage and projects liveActivity in sessions.list", async () => {
 		const fx = createBridgeAndSessionFixture();
 		fx.emitEvent("s1", { type: "agent_start" });
-		fx.emitEvent("s1", {
-			type: "tool_execution_start",
-			toolCallId: "tc1",
-			toolName: "bash",
-			args: { command: "API_KEY=secret python3 train.py" },
-		} as SessionEvent);
+		fx.emitEvent("s1", toolStartEv("tc1", "bash", { command: "API_KEY=secret python3 train.py" }));
 		expect(fx.toolStages().at(-1)).toMatchObject({
 			activityKind: "python",
 			activityLabel: "运行 Python 分析",
@@ -229,51 +269,122 @@ describe("NSH host bridge and sessions projection integration", () => {
 
 	it("tracks concurrent permission/ask waits and subagent blocked states", () => {
 		const fx = createBridgeAndSessionFixture();
-		fx.emitEvent("s1", {
-			type: "tool_execution_start",
-			toolCallId: "tc1",
-			toolName: "bash",
-			args: { command: "python3 train.py" },
-		} as SessionEvent);
-		fx.emitPermReq({ id: "p1", sessionId: "s1", title: "Run", kind: "command" } as SharedPermissionRequest);
+		fx.emitEvent("s1", toolStartEv("tc1", "bash", { command: "python3 train.py" }));
+		fx.emitPermReq(permReq("p1", "s1"));
 		expect(fx.toolStages().at(-1)).toMatchObject({
 			activityKind: "waiting_user",
 			activityLabel: "等待你的确认",
 		});
-		fx.emitAskReq({
-			id: "a1",
-			sessionId: "s1",
-			toolCallId: "tc-ask",
-			questions: [{ id: "q1", label: "Pick", prompt: "Pick", options: [], type: "single", required: true }],
-		});
+		fx.emitAskReq(askReq("a1", "s1"));
 		fx.emitPermRes({ sessionId: "s1", requestId: "p1", answered: true, answer: "allow" });
 		expect(fx.tracker.get("s1")?.kind).toBe("waiting_user");
 		fx.emitAskRes({ sessionId: "s1", requestId: "a1" });
 		expect(fx.tracker.get("s1")?.kind).toBe("python");
-		fx.emitEvent("s1", {
-			type: "subagent_lifecycle",
-			runId: "r1",
-			dispatchId: "d1",
-			parentSessionId: "s1",
-			childSessionId: "child1",
-			botName: "analysis",
-			lifecycleState: "blocked",
-			revision: 1,
-			resumable: true,
-		} as SessionEvent);
+		fx.emitEvent("s1", lifecycleEv("s1", "child1", "blocked", 1));
 		expect(fx.tracker.get("s1")?.kind).toBe("waiting_user");
-		fx.emitEvent("s1", {
-			type: "subagent_lifecycle",
-			runId: "r1",
-			dispatchId: "d1",
-			parentSessionId: "s1",
-			childSessionId: "child1",
-			botName: "analysis",
-			lifecycleState: "running",
-			revision: 2,
-			resumable: true,
-		} as SessionEvent);
+		fx.emitEvent("s1", lifecycleEv("s1", "child1", "running", 2));
 		expect(fx.tracker.get("s1")?.kind).toBe("python");
+		fx.detach();
+	});
+});
+
+describe("NSH host bridge adversarial wait, cascade, and lifecycle regressions", () => {
+	it("preserves waiting_user when parallel tools start and isolates ask/perm IDs", () => {
+		const fx = createBridgeAndSessionFixture();
+		fx.emitEvent("s1", { type: "agent_start" });
+		fx.emitEvent("s1", toolStartEv("tc1", "bash", { command: "python3 train.py" }));
+		fx.emitPermReq(permReq("dup-1", "s1"));
+		fx.emitAskReq(askReq("dup-1", "s1"));
+		fx.emitEvent("s1", toolStartEv("tc2", "read", { path: "/secret/file.csv" }));
+		expect(fx.toolStages().at(-1)).toMatchObject({
+			activityKind: "waiting_user",
+			activityLabel: "等待你的确认",
+		});
+		fx.emitPermRes({ sessionId: "s1", requestId: "dup-1", answered: true, answer: "allow" });
+		expect(fx.tracker.get("s1")?.kind).toBe("waiting_user");
+		fx.emitAskRes({ sessionId: "s1", requestId: "dup-1" });
+		expect(fx.tracker.get("s1")?.kind).toBe("files");
+		fx.detach();
+	});
+
+	it("releases all 9 concurrent approvals symmetrically on allowSession cascade", async () => {
+		const approvals = new ApprovalService();
+		const gate = approvals.createGate();
+		gate.bindSession("s-cascade");
+		approvals.register("s-cascade", gate);
+		const tracker = new SessionActivityTracker();
+		let onEv: ((sid: string, ev: SessionEvent) => void) | undefined;
+		const emitted: DroneEvent[] = [];
+		const detach = bridgeBackendEvents(
+			{
+				approvals,
+				sessions: {
+					onEvent: (fn: (sid: string, ev: SessionEvent) => void) => {
+						onEv = fn;
+						return () => undefined;
+					},
+				},
+			} as unknown as Partial<BackendServices>,
+			(ev) => emitted.push(ev),
+			new Map(),
+			tracker,
+		);
+		onEv?.("s-cascade", toolStartEv("mc1", "mcp__tooluniverse__execute_tool"));
+		const waits = Array.from({ length: 9 }, (_, i) =>
+			gate.confirm("mcp__tooluniverse__execute_tool", `call ${i}`, { kind: "other", sessionOnly: true }),
+		);
+		expect(tracker.get("s-cascade")?.kind).toBe("waiting_user");
+		approvals.respond(approvals.listPending()[0]?.id ?? "", "allowSession");
+		expect(await Promise.all(waits)).toEqual(Array(9).fill(true));
+		expect(tracker.get("s-cascade")?.kind).toBe("mcp");
+		const stages = emitted.filter(
+			(e): e is Extract<DroneEvent, { type: "tool_stage" }> => e.type === "tool_stage",
+		);
+		expect(stages.at(-1)).toMatchObject({ activityKind: "mcp", activityLabel: "调用外部工具" });
+		detach();
+		approvals.dispose();
+	});
+});
+
+describe("NSH host bridge idle wait cleanup and wakeup/retry lifecycle", () => {
+	it("cleans up idle/background waits without leaving zombie thinking state", () => {
+		const fx = createBridgeAndSessionFixture();
+		fx.emitEvent("s-idle", lifecycleEv("s-idle", "c1", "blocked", 1));
+		expect(fx.tracker.get("s-idle")?.kind).toBe("waiting_user");
+		fx.emitEvent("s-idle", lifecycleEv("s-idle", "c1", "completed", 2));
+		expect(fx.tracker.get("s-idle")).toBeUndefined();
+		expect(fx.toolStages().at(-1)).toMatchObject({ activityKind: "done", activityLabel: "已完成" });
+		fx.emitPermReq(permReq("p-idle", "s-idle"));
+		fx.emitPermRes({ sessionId: "s-idle", requestId: "p-idle", answered: false });
+		expect(fx.tracker.get("s-idle")).toBeUndefined();
+		expect(fx.toolStages().at(-1)).toMatchObject({ activityKind: "done", phase: "done" });
+		fx.detach();
+	});
+
+	it("syncs proactive message_start, model_wait timeout, and auto_retry recovery", () => {
+		const fx = createBridgeAndSessionFixture();
+		fx.emitEvent("s1", {
+			type: "message_start",
+			message: { role: "assistant", content: [], timestamp: 1 } as never,
+		});
+		expect(fx.toolStages().at(-1)).toMatchObject({ activityKind: "thinking", activityLabel: "深度思考中" });
+		fx.emitEvent("s1", {
+			type: "model_wait",
+			status: "timed-out",
+			lastActivityAt: 1,
+			timeoutMs: 60000,
+		} as SessionEvent);
+		expect(fx.toolStages().at(-1)).toMatchObject({
+			phase: "error",
+			activityKind: "error",
+			activityLabel: "执行出错",
+		});
+		fx.emitEvent("s1", { type: "auto_retry_start", attempt: 1, maxAttempts: 3 } as SessionEvent);
+		expect(fx.toolStages().at(-1)).toMatchObject({
+			phase: "running",
+			activityKind: "thinking",
+			activityLabel: "深度思考中",
+		});
 		fx.detach();
 	});
 });

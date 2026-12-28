@@ -123,7 +123,20 @@ function emitWaitActivityChange(
 	const next = entering
 		? tracker.onWaitingUser(sessionId, requestId)
 		: tracker.onWaitingUserResolved(sessionId, requestId);
-	if (!next || (prev?.kind === next.kind && prev?.label === next.label)) return;
+	if (!next) {
+		if (!entering && prev?.kind === "waiting_user") {
+			emit({
+				type: "tool_stage",
+				sessionId,
+				stage: "已完成",
+				phase: "done",
+				activityKind: "done",
+				activityLabel: "已完成",
+			});
+		}
+		return;
+	}
+	if (prev?.kind === next.kind && prev?.label === next.label) return;
 	emit({
 		type: "tool_stage",
 		sessionId,
@@ -153,13 +166,18 @@ export function subscribeApprovalAndAskBridgeEvents(
 	if (backend.sessions?.onAskRequest)
 		unsubs.push(
 			backend.sessions.onAskRequest((r) =>
-				pushWait({ type: "ask_request", request: mappers.mapAskRequest(r) }, r.sessionId, r.id, true),
+				pushWait(
+					{ type: "ask_request", request: mappers.mapAskRequest(r) },
+					r.sessionId,
+					`ask:${r.id}`,
+					true,
+				),
 			),
 		);
 	if (backend.sessions?.onAskResolved)
 		unsubs.push(
 			backend.sessions.onAskResolved(({ sessionId, requestId }) =>
-				pushWait({ type: "ask_resolved", sessionId, requestId }, sessionId, requestId, false),
+				pushWait({ type: "ask_resolved", sessionId, requestId }, sessionId, `ask:${requestId}`, false),
 			),
 		);
 	if (backend.approvals?.onRequest)
@@ -168,7 +186,7 @@ export function subscribeApprovalAndAskBridgeEvents(
 				pushWait(
 					{ type: "permission_request", request: mappers.mapPermissionRequest(r) },
 					r.sessionId,
-					r.id,
+					`perm:${r.id}`,
 					true,
 				),
 			),
@@ -179,7 +197,7 @@ export function subscribeApprovalAndAskBridgeEvents(
 				pushWait(
 					{ type: "permission_resolved", requestId: r.requestId, decision: mappers.mapResolvedDecision(r) },
 					r.sessionId,
-					r.requestId,
+					`perm:${r.requestId}`,
 					false,
 				),
 			),

@@ -142,6 +142,7 @@ export function sessionManageHandlers(
 			const safeTargetCwd = await workspacePath(ctx, rawCwd);
 			const moved = await view.sessions.moveSessionToProject(meta.sessionId, meta.sessionFile, safeTargetCwd);
 			const nextSessionId = await resolveMovedSessionId(view.sessions, moved?.sessionFile, meta.sessionId);
+			if (nextSessionId !== meta.sessionId) ctx.activityTracker?.clearSession(meta.sessionId);
 			const cached = fresh.get(meta.sessionId);
 			if (cached) {
 				fresh.delete(meta.sessionId);
