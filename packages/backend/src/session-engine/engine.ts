@@ -41,8 +41,25 @@ export class SessionEngine {
 					throw error;
 				});
 		}
-		this.modelRuntime = await this.modelPromise;
-		return this.modelRuntime;
+		const promise = this.modelPromise;
+		const runtime = await promise;
+		if (this.modelPromise === promise) this.modelRuntime = runtime;
+		return runtime;
+	}
+
+	/**
+	 * Retire the shared ModelRuntime on host shutdown (Pi 1.11.0+ #11692): stops new
+	 * background refreshes and waits for in-flight credential writes to settle.
+	 * Never call on single-session disposal; cached refs are cleared so a retired
+	 * instance is never returned to future sessions.
+	 */
+	async disposeModelRuntime(): Promise<void> {
+		const pending = this.modelPromise;
+		const cached = this.modelRuntime;
+		this.modelRuntime = undefined;
+		this.modelPromise = undefined;
+		const runtime = cached ?? (await pending?.catch(() => undefined));
+		await runtime?.dispose();
 	}
 
 	/** Session lifecycle operations stay behind the SDK boundary. */

@@ -34,9 +34,9 @@ concurrency:
 
 env:
   NSH_TOOLCHAIN_REPO: "longbridge/nsh"
-  NSH_TOOLCHAIN_TAG: "v0.11.0"
+  NSH_TOOLCHAIN_TAG: "v0.11.1"
   NSH_MACOS_ARCHIVE: nsh-macos-arm64.tar.gz
-  NSH_MACOS_SHA256: 0a226c02f5fed9f2259394f8aabd0ffb5bbdbdf226711ea4be429639ca91761c
+  NSH_MACOS_SHA256: d9256eac09a4ace10a65efadf1b0251a7bd8da655676c7fa828d42bcad7ecbbd
   NODE_OPTIONS: --max-old-space-size=8192
 
 jobs:

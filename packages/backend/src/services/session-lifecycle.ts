@@ -201,6 +201,7 @@ export async function disposeSessionHost(host: SessionHost): Promise<void> {
 		if (entry.session.sessionFile) forgetInbox(entry.session.sessionFile);
 	}
 	await host.registry.disposeAll((session) => host.sessionEngine.dispose(session));
+	await host.sessionEngine.disposeModelRuntime?.();
 	await hostMcpTransportPool.disposeAll();
 	await disposeSharedLayaPool(host.fastbrain);
 	await host.harness.knowledge.dispose();

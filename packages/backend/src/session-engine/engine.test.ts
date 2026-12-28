@@ -126,4 +126,47 @@ describe("SessionEngine ModelRuntime recovery", () => {
 			createSpy.mockRestore();
 		}
 	});
+
+	it("keeps shared ModelRuntime alive across single-session dispose and retires it only on host shutdown", async () => {
+		const firstRuntime = {
+			getRegisteredProviderIds: vi.fn(() => []),
+			registerNativeProvider: vi.fn(),
+			unregisterProvider: vi.fn(),
+			refresh: vi.fn(async () => ({})),
+			dispose: vi.fn(async () => undefined),
+		} as unknown as ModelRuntime;
+		const secondRuntime = {
+			getRegisteredProviderIds: vi.fn(() => []),
+			registerNativeProvider: vi.fn(),
+			unregisterProvider: vi.fn(),
+			refresh: vi.fn(async () => ({})),
+			dispose: vi.fn(async () => undefined),
+		} as unknown as ModelRuntime;
+		const createSpy = vi
+			.spyOn(ModelRuntime, "create")
+			.mockResolvedValueOnce(firstRuntime)
+			.mockResolvedValueOnce(secondRuntime);
+		const sessionA = {
+			abort: vi.fn(async () => undefined),
+			dispose: vi.fn(),
+		} as unknown as AgentSession;
+		try {
+			const engine = new SessionEngine();
+			const runtimeForA = await engine.getModelRuntime();
+			expect(runtimeForA).toBe(firstRuntime);
+
+			// Disposing session A must NOT retire the shared ModelRuntime; session B keeps using it.
+			await engine.dispose(sessionA);
+			expect(firstRuntime.dispose).not.toHaveBeenCalled();
+			expect(await engine.getModelRuntime()).toBe(firstRuntime);
+
+			// Retiring on host shutdown disposes the shared runtime and never hands it out again.
+			await engine.disposeModelRuntime();
+			expect(firstRuntime.dispose).toHaveBeenCalledOnce();
+			expect(await engine.getModelRuntime()).toBe(secondRuntime);
+			expect(createSpy).toHaveBeenCalledTimes(2);
+		} finally {
+			createSpy.mockRestore();
+		}
+	});
 });

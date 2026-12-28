@@ -58,7 +58,7 @@ test("zero workflows rely on github.event_name == 'workflow_call' (use inputs.ta
 	}
 });
 
-test("release.yml enforces least-privilege permissions, NSH packaging scripts, and SHA-256 verified nsh v0.11.0", () => {
+test("release.yml enforces least-privilege permissions, NSH packaging scripts, and SHA-256 verified nsh v0.11.1", () => {
 	const { raw, parsed } = readWorkflow("release.yml");
 	assert.deepEqual(parsed.permissions, { contents: "read" });
 
@@ -89,14 +89,14 @@ test("release.yml enforces least-privilege permissions, NSH packaging scripts, a
 
 	// Enforce pinned SHA-256 verification for both macOS and Windows official longbridge/nsh toolchain archives.
 	assert.equal(parsed.env?.NSH_TOOLCHAIN_REPO, "longbridge/nsh");
-	assert.equal(parsed.env?.NSH_TOOLCHAIN_TAG, "v0.11.0");
+	assert.equal(parsed.env?.NSH_TOOLCHAIN_TAG, "v0.11.1");
 	assert.equal(
 		parsed.env?.NSH_MACOS_SHA256,
-		"0a226c02f5fed9f2259394f8aabd0ffb5bbdbdf226711ea4be429639ca91761c",
+		"d9256eac09a4ace10a65efadf1b0251a7bd8da655676c7fa828d42bcad7ecbbd",
 	);
 	assert.equal(
 		parsed.env?.NSH_WINDOWS_SHA256,
-		"3872f4cb9644823488c3324f5f98fb683cda577813d0f3163d3d110a228822f6",
+		"1fd76c6694523373cdcc0e7fdc9c9c18d3e8d4e8bd88e7c925d0a51134435be6",
 	);
 	assert.equal(raw.includes("31e5a00"), false, "release.yml must not reference legacy nightly 31e5a00");
 	assertPublicNshInstallStep(parsed, "build-macos", "release.yml build-macos");
@@ -214,13 +214,13 @@ test("release.yml grants post-upload-verify contents: write for draft release do
 	);
 });
 
-test("hot-channel.yml uses official longbridge/nsh v0.11.0 toolchain and inherits the builder shell minimum", () => {
+test("hot-channel.yml uses official longbridge/nsh v0.11.1 toolchain and inherits the builder shell minimum", () => {
 	const { raw, parsed } = readWorkflow("hot-channel.yml");
 	assert.equal(parsed.env?.NSH_TOOLCHAIN_REPO, "longbridge/nsh");
-	assert.equal(parsed.env?.NSH_TOOLCHAIN_TAG, "v0.11.0");
+	assert.equal(parsed.env?.NSH_TOOLCHAIN_TAG, "v0.11.1");
 	assert.equal(
 		parsed.env?.NSH_MACOS_SHA256,
-		"0a226c02f5fed9f2259394f8aabd0ffb5bbdbdf226711ea4be429639ca91761c",
+		"d9256eac09a4ace10a65efadf1b0251a7bd8da655676c7fa828d42bcad7ecbbd",
 	);
 	assert.equal(raw.includes("31e5a00"), false, "hot-channel.yml must not reference legacy nightly 31e5a00");
 	assertPublicNshInstallStep(parsed, "publish-hot-latest", "hot-channel.yml");

@@ -1,8 +1,8 @@
 diff --git a/node_modules/@earendil-works/pi-coding-agent/dist/core/package-manager.js b/node_modules/@earendil-works/pi-coding-agent/dist/core/package-manager.js
-index d4099b8..6acc685 100644
+index 8166af5..cb2e25d 100644
 --- a/node_modules/@earendil-works/pi-coding-agent/dist/core/package-manager.js
 +++ b/node_modules/@earendil-works/pi-coding-agent/dist/core/package-manager.js
-@@ -1628,19 +1628,20 @@ export class DefaultPackageManager {
+@@ -1625,19 +1625,20 @@ export class DefaultPackageManager {
      getGitDependencyInstallArgs() {
          switch (this.getPackageManagerName()) {
              case "bun":
@@ -26,7 +26,7 @@ index d4099b8..6acc685 100644
          }
      }
      runNpmCommandSync(args) {
-@@ -1656,7 +1657,7 @@ export class DefaultPackageManager {
+@@ -1653,7 +1654,7 @@ export class DefaultPackageManager {
          // equivalent bun/pnpm settings) so package managers do not install or solve host-provided
          // @earendil-works/pi-* peers. Stale auto-installed pi peers can otherwise block updates.
          if (packageManagerName === "bun") {
@@ -35,7 +35,7 @@ index d4099b8..6acc685 100644
          }
          if (packageManagerName === "pnpm") {
              return [
-@@ -1664,13 +1665,14 @@ export class DefaultPackageManager {
+@@ -1661,13 +1662,14 @@ export class DefaultPackageManager {
                  ...specs,
                  "--prefix",
                  installRoot,
@@ -51,7 +51,7 @@ index d4099b8..6acc685 100644
      }
      async installNpm(source, scope, temporary) {
          const installRoot = this.getNpmInstallRoot(scope, temporary);
-@@ -1686,10 +1688,10 @@ export class DefaultPackageManager {
+@@ -1683,10 +1685,10 @@ export class DefaultPackageManager {
          const installRoot = realpathSync(root);
          const packageManagerName = this.getPackageManagerName();
          if (packageManagerName === "bun") {
@@ -78,7 +78,7 @@ index a8230b4..8cfe111 100644
      skillsOverride?: (base: {
          skills: Skill[];
 diff --git a/node_modules/@earendil-works/pi-coding-agent/dist/core/resource-loader.js b/node_modules/@earendil-works/pi-coding-agent/dist/core/resource-loader.js
-index 4764559..1f90a2d 100644
+index 60f1ff6..b472c81 100644
 --- a/node_modules/@earendil-works/pi-coding-agent/dist/core/resource-loader.js
 +++ b/node_modules/@earendil-works/pi-coding-agent/dist/core/resource-loader.js
 @@ -234,6 +234,7 @@ export class DefaultResourceLoader {
