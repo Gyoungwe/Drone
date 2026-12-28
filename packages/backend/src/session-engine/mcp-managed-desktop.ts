@@ -278,7 +278,13 @@ export function annotateComputerUsePermissionError(
 
 /** Runs permission-error annotation first, then compacts successful desktop snapshot / list_apps results. */
 export function handleManagedDesktopToolResult(
-	event: { readonly toolName: string; readonly input?: unknown },
+	event: {
+		readonly toolName: string;
+		readonly input?: unknown;
+		readonly content?: unknown;
+		readonly structuredContent?: unknown;
+		readonly isError?: boolean;
+	},
 	compactor: DesktopOutputCompactor,
 ) {
 	return (
