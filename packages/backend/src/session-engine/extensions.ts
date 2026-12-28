@@ -110,10 +110,16 @@ export interface SessionExtensionDependencies {
 	traces: SessionTraces;
 	onEvent: (sessionId: string, event: SessionEvent) => void;
 	registerLiveChild?: (sessionId: string, control: LiveChildControl) => () => void;
-	listSshHosts?: () => Promise<SshHostEntry[]>;
+	listSshHosts?: (cwd?: string) => Promise<SshHostEntry[]>;
 	sshTransfer?: {
 		resolveHost: (aliasOrHost: string) => Promise<import("@drone/compute").HostProfile | undefined>;
 		executor: SshTransferExecutor;
+		onTransferSucceeded?: (info: {
+			host: string;
+			remotePath: string;
+			cwd?: string;
+			sessionId?: string;
+		}) => void;
 	};
 	onDirectJob?: (gate: PermissionGate, event: unknown) => void;
 	parentMode?: (parentSessionId: string) => PermissionMode;
@@ -149,7 +155,7 @@ function attachLabToolsHostBridges(
 		sessionId: string | undefined,
 	) => import("../tools/subagent/child-permission-context").ChildPermissionContext | undefined,
 ): void {
-	if (deps.listSshHosts) answerLabToolsSshHosts(bus, deps.listSshHosts);
+	if (deps.listSshHosts) answerLabToolsSshHosts(bus, deps.listSshHosts, cwd);
 	if (deps.sshTransfer) {
 		answerLabToolsSshTransfer(bus, {
 			agentDir: getAgentDir(),
@@ -157,6 +163,7 @@ function attachLabToolsHostBridges(
 			mode: (sessionId) => parentMode(sessionId ?? ""),
 			resolveHost: deps.sshTransfer.resolveHost,
 			executor: deps.sshTransfer.executor,
+			onTransferSucceeded: deps.sshTransfer.onTransferSucceeded,
 			expectedSessionId: () => bridge?.askGate?.boundSessionId?.() || undefined,
 			allowChildSession: true,
 			isReadOnlySession: (sessionId) => Boolean(sessionId && deps.registry?.get(sessionId)?.readOnly),

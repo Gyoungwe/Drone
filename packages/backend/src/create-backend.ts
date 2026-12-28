@@ -8,10 +8,12 @@ import type {
 import { createDefaultComputeExecutor } from "./compute/default-executor";
 import { DirectJobs } from "./compute/direct-job";
 import { answerDirectJob } from "./compute/direct-request";
-import type { SshHostEntry } from "./compute/ssh-host-config";
+import { createBackendRemoteBindingWiring } from "./compute/remote-binding-wiring";
+import { createVaultCredentialProvider } from "./compute/ssh-credential-provider";
 import type { DiagnosticsServicePort } from "./diagnostics";
 import { startHostDispatch } from "./dispatch/host";
 import { createHostResourceBriefs, type ResourceBriefServicePort } from "./extensions/harness-briefs";
+import { createRemoteWorkspaceResolver } from "./extensions/harness-remote-workspace";
 import { type HostLocalEmbedBridge, sharedLocalEmbedBridgeFor } from "./extensions/local-embed-host";
 import { attachInquiryHostComposition, attachLocalExecutionRecorder } from "./inquiry-host-composition";
 import type { McpServicePort } from "./mcp/service";
@@ -112,6 +114,9 @@ export interface BackendServices {
 	attachMemorySyncBus?: (syncBus: import("./services/memory-sync-bus").MemorySyncBus) => void;
 	/** Renderer-facing projection over the durable B1 compute service. */
 	computeAdapter: ComputeHostAdapter;
+	onRemoteBindingUpdated?: (
+		listener: (event: import("@gyoungwe/drone-contracts/nsh-protocol").RemoteBindingUpdatedEvent) => void,
+	) => () => void;
 	completeSummary?: SummaryCompletion;
 	/** Lightweight academic selection translation / explanation using 3-tier model fallback. */
 	translateLiteratureSelection(input: LiteratureTranslateInput): Promise<LiteratureTranslateResult>;
@@ -168,6 +173,7 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 		| (import("./services/compute").ComputeExecutor &
 				Partial<import("./compute/ssh-transfer-bridge").SshTransferExecutor>)
 		| null = null;
+	let remoteBindingRef: ReturnType<typeof createBackendRemoteBindingWiring> | null = null;
 	const resolveSessionCwd = async (sessionId: string): Promise<string | undefined> => {
 		const live = sessions.registry.get(sessionId);
 		if (live?.cwd) return live.cwd;
@@ -182,18 +188,10 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 		runtime,
 		permissions,
 		inquiryDir: options.inquiryDir,
-		listSshHosts: async (): Promise<SshHostEntry[]> =>
-			((await listComputeHosts?.()) ?? [])
-				.filter((host) => host.kind !== "local")
-				.map((host) => ({
-					alias: host.alias,
-					displayName: host.displayName,
-					kind: host.kind,
-					...(host.platform ? { platform: host.platform } : {}),
-					status: host.health.status,
-				})),
+		listSshHosts: (cwd) => remoteBindingRef?.listSshHosts(cwd) ?? Promise.resolve([]),
 		sshTransfer: {
 			resolveHost: async (aliasOrHost) => (await resolveComputeHost?.(aliasOrHost)) ?? undefined,
+			onTransferSucceeded: (info) => remoteBindingRef?.onTransferSucceeded(info),
 			executor: {
 				uploadFile: async (host, request) => {
 					if (!computeExecutorRef?.uploadFile) throw new Error("SSH upload transport unavailable");
@@ -224,6 +222,7 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 		options.computeExecutor ??
 		createDefaultComputeExecutor({
 			...(options.computeAgentDir ? { agentDir: options.computeAgentDir } : {}),
+			credentials: createVaultCredentialProvider(sessions.harness.credentials),
 		});
 	computeExecutorRef = executor;
 	const compute = new ComputeService({
@@ -252,8 +251,24 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 			resolveSessionCwd,
 		});
 	listComputeHosts = () => computeAdapter.listHosts();
+	const remoteBinding = createBackendRemoteBindingWiring({
+		agentDir: options.computeAgentDir ?? getAgentDir(),
+		listComputeHosts: () => listComputeHosts?.() ?? Promise.resolve([]),
+		listSessionCwds: async () => (await sessions.listAllSessions()).map((m) => m.cwd),
+		isProjectTrusted: (cwd) => options.projectTrust === false || sessions.projectTrust.read(cwd).trusted,
+		resolveSessionCwd,
+		storage: sessions.getStorageRegistry(),
+	});
+	remoteBindingRef = remoteBinding;
+	sessions.harness.setRemoteWorkspaceResolver(
+		createRemoteWorkspaceResolver({
+			readProjectMeta: (cwd) => remoteBinding.projectSpace.get(cwd),
+			listHosts: () => listComputeHosts?.() ?? Promise.resolve([]),
+		}),
+	);
 	sessions.onSshActivity = (event) => {
 		void computeAdapter.recordSshActivity?.(event).catch(() => undefined);
+		remoteBinding.onSshActivity(event);
 	};
 	const detachInquiryComputeEvents = attachInquiryHostComposition(
 		sessions,
@@ -351,6 +366,7 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 		},
 		memory: createMemoryServicePort(sessions.harness.piCore, { agentDir: () => getAgentDir() }),
 		computeAdapter,
+		onRemoteBindingUpdated: remoteBinding.onRemoteBindingUpdated,
 		completeSummary: summaryCompleter(() => sessions.getModelRuntime(), resolveUnifiedSummaryModel),
 		translateLiteratureSelection: createLiteratureTranslator({
 			getRuntime: () => sessions.getModelRuntime(),

@@ -1,8 +1,24 @@
 import { opendir } from "node:fs/promises";
 import { basename } from "node:path";
-import type { ProjectMeta, ProjectSpaceItem, SessionMeta } from "@drone/shared";
+import {
+	type ProjectMeta,
+	type ProjectSpaceItem,
+	type SessionMeta,
+	validateRemoteDirPath,
+} from "@drone/shared";
+import { mkdirRemote } from "../../compute/remote-fs";
+import { createVaultCredentialProvider, hostNeedsSsh2 } from "../../compute/ssh-credential-provider";
 import { foldProjectPath, normalizeProjectPathAsync } from "../../project/project-path";
-import type { ProjectGoal, ProjectSpace } from "../types";
+import type { ProjectSpaceService } from "../../project/project-space";
+import { privateState } from "../state";
+import {
+	type ComputeHostAuthType,
+	type NshHostContext,
+	NshHostError,
+	type ProjectGoal,
+	type ProjectRemoteBinding,
+	type ProjectSpace,
+} from "../types";
 
 export const DEFAULT_PROJECT_PROBE_TIMEOUT_MS = 1500;
 const inFlightDirProbes = new Map<string, Promise<boolean>>();
@@ -149,6 +165,14 @@ export async function listProjectsNonBlocking(input: NonBlockingProjectListInput
 				const meta = await input.readMeta(cwd).catch(() => ({}) as ProjectMeta);
 				const goals =
 					isTrusted && meta.items !== undefined ? input.spaceItemsToGoals(meta.items) : (row?.goals ?? []);
+				const remoteBinding: ProjectRemoteBinding | undefined =
+					isTrusted && meta.defaultHost && meta.remoteDir
+						? {
+								hostId: meta.defaultHost,
+								remoteDir: meta.remoteDir,
+								...(meta.remoteBindingSource ? { source: meta.remoteBindingSource } : {}),
+							}
+						: undefined;
 				return {
 					id: row?.id ?? cwd,
 					cwd,
@@ -158,9 +182,86 @@ export async function listProjectsNonBlocking(input: NonBlockingProjectListInput
 					goals,
 					background: meta.description,
 					sessionCount,
+					...(remoteBinding ? { remoteBinding } : {}),
 				};
 			})();
 			return withSoftTimeout(probe, timeoutMs, fallback);
 		}),
 	);
+}
+
+export async function applyProjectRemoteBinding(
+	ctx: NshHostContext,
+	sources: {
+		readonly list: () => Promise<ProjectSpace[]>;
+		readonly space: ProjectSpaceService;
+		readonly trusted: (cwd: string) => boolean;
+	},
+	rawProjectId: unknown,
+	rawBinding: unknown,
+): Promise<ProjectSpace> {
+	const projectId = typeof rawProjectId === "string" ? rawProjectId.trim() : "";
+	if (!projectId) throw new NshHostError("INVALID_ARGS", "Project id is required");
+	const projects = await sources.list();
+	const project = projects.find((p) => p.id === projectId);
+	if (!project) throw new NshHostError("NOT_FOUND", "Unknown project");
+	if (!sources.trusted(project.cwd)) throw new NshHostError("UNTRUSTED", "Project is not trusted");
+	if (rawBinding === null) {
+		await sources.space.set(project.cwd, { defaultHost: "", remoteDir: "", remoteBindingSource: "" });
+		ctx.emitEvent({
+			type: "remote_binding_updated",
+			projectId: project.id,
+			projectDir: project.cwd,
+			remoteBinding: null,
+		});
+		const updated = (await sources.list()).find((p) => p.id === project.id);
+		return updated ?? { ...project, remoteBinding: undefined };
+	}
+	if (!rawBinding || typeof rawBinding !== "object" || Array.isArray(rawBinding))
+		throw new NshHostError("INVALID_ARGS", "Remote binding payload must be an object or null");
+	const input = rawBinding as { hostId?: unknown; remoteDir?: unknown; createDir?: unknown };
+	const hostId = typeof input.hostId === "string" ? input.hostId.trim() : "";
+	if (!hostId || hostId.toLowerCase() === "local")
+		throw new NshHostError("INVALID_ARGS", "Valid remote hostId is required");
+	let remoteDir: string;
+	try {
+		remoteDir = validateRemoteDirPath(input.remoteDir);
+	} catch (error) {
+		throw new NshHostError("INVALID_ARGS", error instanceof Error ? error.message : "Invalid remoteDir");
+	}
+	const registeredHosts = (await ctx.backend.computeAdapter?.listHosts()) ?? [];
+	if (!registeredHosts.some((h) => h.id === hostId && h.kind !== "local"))
+		throw new NshHostError("NOT_FOUND", "Compute host not found");
+	if (input.createDir === true) {
+		const profile = await ctx.backend.compute?.getHost(hostId);
+		if (!profile || profile.host === "local" || profile.alias === "local")
+			throw new NshHostError("NOT_FOUND", "Compute host profile not found");
+		const authMap = await privateState<Record<string, ComputeHostAuthType>>(
+			ctx,
+			"compute-host-auth",
+			() => ({}),
+		)
+			.read()
+			.catch(() => ({}) as Record<string, ComputeHostAuthType>);
+		const preferSsh2 = await hostNeedsSsh2(hostId, ctx.backend.extensionCredentials, authMap[hostId]);
+		await mkdirRemote(profile, remoteDir, {
+			agentDir: ctx.agentDir,
+			credentials: createVaultCredentialProvider(ctx.backend.extensionCredentials),
+			preferSsh2,
+		});
+	}
+	await sources.space.set(project.cwd, {
+		defaultHost: hostId,
+		remoteDir,
+		remoteBindingSource: "manual",
+	});
+	const remoteBinding: ProjectRemoteBinding = { hostId, remoteDir, source: "manual" };
+	ctx.emitEvent({
+		type: "remote_binding_updated",
+		projectId: project.id,
+		projectDir: project.cwd,
+		remoteBinding,
+	});
+	const updated = (await sources.list()).find((p) => p.id === project.id);
+	return updated ?? { ...project, remoteBinding };
 }

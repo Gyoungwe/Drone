@@ -63,6 +63,7 @@ export * from "./project-id";
 export * from "./project-space";
 export * from "./public-timeline";
 export * from "./quota";
+export * from "./remote-path";
 export * from "./research-access";
 export * from "./resource-briefs";
 export {

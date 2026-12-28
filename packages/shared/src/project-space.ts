@@ -37,6 +37,8 @@ export const ProjectSpaceItemSchema = Type.Object(
 export type ProjectSpaceItem = Static<typeof ProjectSpaceItemSchema>;
 
 const HostIdSchema = Type.String({ minLength: 1, maxLength: 128, pattern: "^[A-Za-z0-9._:-]+$" });
+const RemoteDirSchema = Type.String({ minLength: 1, maxLength: 1024 });
+const RemoteBindingSourceSchema = Type.Union([Type.Literal("auto"), Type.Literal("manual")]);
 const BotIdSchema = Type.String({ minLength: 1, maxLength: 64, pattern: "^[a-z0-9][a-z0-9-]{0,63}$" });
 const StageSchema = Type.String({
 	minLength: 1,
@@ -51,6 +53,8 @@ export const ProjectMetaSchema = Type.Object(
 		description: Type.Optional(DescriptionSchema),
 		stage: Type.Optional(StageSchema),
 		defaultHost: Type.Optional(HostIdSchema),
+		remoteDir: Type.Optional(RemoteDirSchema),
+		remoteBindingSource: Type.Optional(RemoteBindingSourceSchema),
 		botIds: Type.Optional(
 			Type.Array(BotIdSchema, { minItems: 1, maxItems: PROJECT_BOT_IDS_MAX, uniqueItems: true }),
 		),
@@ -69,6 +73,8 @@ export const ProjectMetaPatchSchema = Type.Object(
 		description: Type.Optional(Type.String({ maxLength: PROJECT_DESCRIPTION_MAX })),
 		stage: Type.Optional(Type.String({ maxLength: PROJECT_STAGE_MAX })),
 		defaultHost: Type.Optional(Type.Union([Type.Literal(""), HostIdSchema])),
+		remoteDir: Type.Optional(Type.Union([Type.Literal(""), RemoteDirSchema])),
+		remoteBindingSource: Type.Optional(Type.Union([Type.Literal(""), RemoteBindingSourceSchema])),
 		botIds: Type.Optional(Type.Array(BotIdSchema, { maxItems: PROJECT_BOT_IDS_MAX })),
 		goal: Type.Optional(Type.String({ maxLength: PROJECT_GOAL_MAX })),
 		aliases: Type.Optional(Type.Array(CwdSchema, { maxItems: PROJECT_ALIASES_MAX })),

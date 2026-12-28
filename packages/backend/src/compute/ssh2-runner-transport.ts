@@ -250,6 +250,15 @@ export class Ssh2RunnerTransport implements CollectingTransport {
 		);
 	}
 
+	async withSftp<T>(fn: (sftp: SFTPWrapper) => Promise<T>): Promise<T> {
+		const sftp = await this.sftp();
+		try {
+			return await fn(sftp);
+		} finally {
+			sftp.end();
+		}
+	}
+
 	private async mkdirp(sftp: SFTPWrapper, path: string): Promise<void> {
 		const parts = path.replaceAll("\\", "/").split("/");
 		let current = path.startsWith("/") ? "/" : "";

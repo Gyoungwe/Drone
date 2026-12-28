@@ -5,6 +5,7 @@ import type {
 import { CalendarStore, CalendarStoreError } from "../dispatch/calendar-store";
 import { loadPiBotsStoreSync } from "../extensions/pi-bots-bridge";
 import { createArtifactCommentHandlers } from "./handlers/artifact-comments";
+import { createComputeRemoteHandlers } from "./handlers/compute-remote";
 import { createHarnessConfigHandlers } from "./handlers/harness-config";
 import { createKnowledgeHandlers } from "./handlers/knowledge";
 import { createLiteratureHandlers } from "./handlers/literature";
@@ -170,6 +171,7 @@ export function createNshRouter(ctx: NshHostContext): NshRouter {
 			...createMemoryHandlers(ctx),
 			...createLiteratureHandlers(ctx),
 			...opsHandlers,
+			...createComputeRemoteHandlers(ctx),
 			...createCalendarOps(ctx),
 			...createResearchLedgerHandlers(ctx),
 			...createResearchPlanHandlers(ctx),

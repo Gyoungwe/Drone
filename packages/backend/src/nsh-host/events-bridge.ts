@@ -383,6 +383,7 @@ export function bridgeBackendEvents(
 				emit({ type: "job_updated", job: mapSharedComputeJob(job) }),
 			),
 		);
+	if (backend.onRemoteBindingUpdated) unsubs.push(backend.onRemoteBindingUpdated((event) => emit(event)));
 	subscribeScheduleBridgeEvents(backend, emit, unsubs);
 
 	return () => {

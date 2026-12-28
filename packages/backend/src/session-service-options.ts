@@ -5,11 +5,17 @@ import type { PermissionSettingsService } from "./services/permissions";
 export interface SessionServiceOptions {
 	onDirectJob?: (gate: import("./permissions/gate").PermissionGate, event: unknown) => void;
 	/** 已登记的远程主机目录（由组合根接到计算主机登记表），供 ssh / ssh_hosts 工具使用 */
-	listSshHosts?: () => Promise<import("./compute/ssh-host-config").SshHostEntry[]>;
+	listSshHosts?: (cwd?: string) => Promise<import("./compute/ssh-host-config").SshHostEntry[]>;
 	/** 宿主原生 SSH SFTP/SCP 文件直传桥接（复用 DefaultComputeExecutor 传输层，零 Base64）。 */
 	sshTransfer?: {
 		resolveHost: (aliasOrHost: string) => Promise<import("@drone/compute").HostProfile | undefined>;
 		executor: import("./compute/ssh-transfer-bridge").SshTransferExecutor;
+		onTransferSucceeded?: (info: {
+			host: string;
+			remotePath: string;
+			cwd?: string;
+			sessionId?: string;
+		}) => void;
 	};
 	/** 观察记忆库；缺省不捕获、不注入。 */
 	/** 默认工作目录（createSession 未指定时使用） */

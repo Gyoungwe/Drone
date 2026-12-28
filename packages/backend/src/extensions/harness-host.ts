@@ -13,6 +13,7 @@ import { type BundledExtensionPackage, readBundledExtensions } from "./bundled";
 import type { CapabilityAcquireBridgeDeps } from "./capability-acquire-bridge";
 import { HostCredentialVault } from "./credential-vault";
 import type { HarnessDeps, PendingMemoryProposal } from "./harness";
+import type { ResolveRemoteWorkspaceFn } from "./harness-remote-workspace";
 import { HostEventHub } from "./host-events";
 import { KnowledgeReader } from "./knowledge-reader";
 import type { HostLocalEmbedBridge } from "./local-embed-host";
@@ -162,6 +163,7 @@ export class HarnessHost {
 	private askUserMemory: AskUserAutoApplyDeps | undefined;
 	private pdfRender: PdfRenderBridgeOptions | undefined;
 	private capabilityAcquire: CapabilityAcquireBridgeDeps | undefined;
+	private remoteWorkspaceResolver: ResolveRemoteWorkspaceFn | undefined;
 	private packages: BundledExtensionPackage[] | undefined;
 
 	constructor(private readonly options: HarnessHostOptions) {
@@ -200,6 +202,10 @@ export class HarnessHost {
 
 	setAskUserMemory(askUserMemory: AskUserAutoApplyDeps | undefined): void {
 		this.askUserMemory = askUserMemory;
+	}
+
+	setRemoteWorkspaceResolver(resolver: ResolveRemoteWorkspaceFn | undefined): void {
+		this.remoteWorkspaceResolver = resolver;
 	}
 
 	setMemoryVectorCache(cache: MemoryVectorCache | undefined): void {
@@ -285,6 +291,7 @@ export class HarnessHost {
 			...(this.localEmbed ? { localEmbed: this.localEmbed } : {}),
 			...(this.memorySyncBus ? { memorySyncBus: this.memorySyncBus } : {}),
 			...(this.askUserMemory ? { askUserMemory: this.askUserMemory } : {}),
+			...(this.remoteWorkspaceResolver ? { resolveRemoteWorkspace: this.remoteWorkspaceResolver } : {}),
 			agentDir: this.options.agentDir(),
 			memoryVectorLookup: createMemoryVectorLookup(() => this.getMemoryVectorCache()),
 			recordMemoryAccess: (keys, candidates, sessionCwd) => {

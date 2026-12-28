@@ -17,6 +17,9 @@ export interface SshHostEntry {
 	kind: string;
 	platform?: string;
 	status?: string;
+	workspaceRoot?: string;
+	projectDefault?: boolean;
+	projectRemoteDir?: string;
 }
 
 interface SshConfigValues {

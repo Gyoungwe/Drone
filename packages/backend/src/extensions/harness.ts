@@ -15,6 +15,7 @@ import {
 } from "./ask-user-memory-proposal";
 import { attachCapabilityAcquireBridge, type CapabilityAcquireBridgeDeps } from "./capability-acquire-bridge";
 import type { HostCredentialVault } from "./credential-vault";
+import { applyRemoteWorkspaceSection, type ResolveRemoteWorkspaceFn } from "./harness-remote-workspace";
 import type { EventBus, HostEventHub } from "./host-events";
 import type { HostLocalEmbedBridge } from "./local-embed-host";
 import { attachMemoryHostBridges, type MemoryVectorLookupFn } from "./memory-host-bridges";
@@ -77,6 +78,8 @@ export interface HarnessDeps {
 	readonly agentDir?: string;
 	/** Read-only `memory-vectors.sqlite` lookup injected into Layer 1 semantic recall. */
 	readonly memoryVectorLookup?: MemoryVectorLookupFn;
+	/** Optional resolver returning the project's bound remote compute host & directory. */
+	readonly resolveRemoteWorkspace?: ResolveRemoteWorkspaceFn;
 }
 
 type Payload = Record<string, unknown>;
@@ -337,10 +340,12 @@ export function makeHarnessExtension(deps: HarnessDeps, kind: "main" | "bot"): I
 				for (const tool of deps.tools ?? []) pi.registerTool(tool);
 			}
 			let detach: (() => void)[] = [];
+			let currentSession: Session | undefined;
 			let auditedEntries = 0;
 			const stop = () => {
 				for (const off of detach) off();
 				detach = [];
+				currentSession = undefined;
 			};
 			pi.on("session_start", (_event, ctx: ExtensionContext) => {
 				stop();
@@ -350,11 +355,14 @@ export function makeHarnessExtension(deps: HarnessDeps, kind: "main" | "bot"): I
 					kind,
 					projectTrusted: ctx.isProjectTrusted?.() === true,
 				};
+				currentSession = session;
 				auditedEntries = ctx.sessionManager.getBranch().length;
 				detach = attachSessionBridges(pi.events as EventBus, ctx, pi, deps, session);
 			});
-			pi.on("before_agent_start", () => {
+			pi.on("before_agent_start", async (event) => {
 				deps.memorySyncBus?.pollExternalChanges();
+				if (currentSession)
+					await applyRemoteWorkspaceSection(event, currentSession, deps.resolveRemoteWorkspace);
 			});
 			pi.on("agent_end", (_event, ctx: ExtensionContext) => {
 				const branch = ctx.sessionManager.getBranch();

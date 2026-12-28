@@ -1,3 +1,4 @@
+import type { ProjectRemoteBinding } from "./remote-types.ts";
 import type { TodoItem } from "./shared-types.ts";
 import type { ArtifactCommentRef } from "./types-comments.ts";
 import type { ChatInlineImage } from "./types-inline-media.ts";
@@ -336,4 +337,5 @@ export interface ProjectSpace {
 	background?: string;
 	archived?: boolean;
 	recentBatches?: readonly ProjectRunBatch[];
+	readonly remoteBinding?: ProjectRemoteBinding;
 }
