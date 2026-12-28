@@ -23,6 +23,10 @@ export type McpTransportAuthHook = (context: {
 	readonly cwd: string;
 }) => McpTransportAuthDecision;
 
+export interface McpTransportRedactor {
+	redactString(text: string): string;
+}
+
 export interface HostMcpTransportPoolOptions {
 	/** Underlying transport factory; defaults to Pi's built-in stdio/HTTP transport factory. */
 	readonly baseFactory?: McpTransportFactory;
@@ -30,6 +34,8 @@ export interface HostMcpTransportPoolOptions {
 	readonly idleTtlMs?: number;
 	/** Optional host ownership & grant guard checked before every transport creation. */
 	readonly authorizeTransport?: McpTransportAuthHook;
+	/** Optional redactor applied to transport error messages. */
+	readonly redactor?: McpTransportRedactor;
 }
 
 interface TrackedTransport {
@@ -116,6 +122,7 @@ export class HostMcpTransportPool {
 	private readonly baseFactory: McpTransportFactory;
 	private readonly idleTtlMs: number;
 	private authorizeTransport?: McpTransportAuthHook;
+	private redactor?: McpTransportRedactor;
 	private readonly active = new Set<TrackedTransport>();
 	private totalSpawned = 0;
 
@@ -123,11 +130,17 @@ export class HostMcpTransportPool {
 		this.baseFactory = options.baseFactory ?? piMcpRuntime.createDefaultTransport;
 		this.idleTtlMs = options.idleTtlMs ?? DEFAULT_MCP_IDLE_TTL_MS;
 		this.authorizeTransport = options.authorizeTransport;
+		this.redactor = options.redactor;
 	}
 
 	/** Install or replace the host-level ownership & grant authorization guard. */
 	setAuthorizeTransport(hook: McpTransportAuthHook | undefined): void {
 		this.authorizeTransport = hook;
+	}
+
+	/** Install or replace the host-level secret redactor for transport diagnostics. */
+	setRedactor(redactor: McpTransportRedactor | undefined): void {
+		this.redactor = redactor;
 	}
 
 	/** Number of currently open MCP transports across all scopes. */
@@ -256,9 +269,19 @@ export class HostMcpTransportPool {
 			onMessage(listener) {
 				return raw.onMessage(listener);
 			},
-			onError(listener) {
-				return raw.onError(listener);
-			},
+			onError: (listener) =>
+				raw.onError((err) => {
+					if (this.redactor && err instanceof Error) {
+						const safeMsg = this.redactor.redactString(err.message);
+						if (safeMsg !== err.message) {
+							const sanitized = new Error(safeMsg);
+							sanitized.name = err.name;
+							listener(sanitized);
+							return;
+						}
+					}
+					listener(err);
+				}),
 			onClose(listener) {
 				return raw.onClose(() => {
 					markClosed();

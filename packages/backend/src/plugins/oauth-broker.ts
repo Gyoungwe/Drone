@@ -41,7 +41,7 @@ export interface OAuthBrokerOptions {
 
 const DEFAULT_SESSION_TTL_MS = 10 * 60 * 1000;
 const MAX_PENDING_OAUTH_SESSIONS = 64;
-const LOOPBACK_CALLBACK_RE = /^http:\/\/127\.0\.0\.1:(\d{2,5})\/oauth\/callback$/u;
+const LOOPBACK_CALLBACK_RE = /^http:\/\/127\.0\.0\.1:(\d{2,5})\/oauth\/callback(?:\/[0-9a-f]{16,64})?$/u;
 
 export function generatePkcePair(): PkcePair {
 	const codeVerifier = randomBytes(32).toString("base64url");
@@ -118,13 +118,16 @@ export class OAuthBroker {
 		readonly provider: string;
 		readonly clientId: string;
 		readonly redirectPort: number;
+		readonly redirectUri?: string;
 		readonly scopes?: readonly string[];
 		readonly label?: string;
 	}): OAuthAuthorizationStart {
 		const { canonical, issuer, audience, oauth } = requireOAuthPolicy(input.provider);
 		const clientId = input.clientId.trim();
 		if (!clientId) throw new NshHostError("INVALID_ARGS", "OAuth clientId is required");
-		const redirectUri = validateLoopbackRedirectUri(`http://127.0.0.1:${input.redirectPort}/oauth/callback`);
+		const redirectUri = validateLoopbackRedirectUri(
+			input.redirectUri ?? `http://127.0.0.1:${input.redirectPort}/oauth/callback`,
+		);
 		const nowMs = Date.now();
 		this.prunePending(nowMs);
 		const pkce = generatePkcePair();

@@ -1,0 +1,138 @@
+import type {
+	AccountSummaryDto,
+	AccountsConnectInput,
+	AccountsConnectResult,
+	PluginGrantStatus,
+} from "@gyoungwe/drone-contracts/nsh-protocol";
+import type { GrantService } from "../../plugins/grant-service";
+import type { OAuthBroker } from "../../plugins/oauth-broker";
+import { getTrustedProvider } from "../../plugins/provider-registry";
+import type { PluginSecurityRuntime } from "../../plugins/runtime-wiring";
+import { type NshHostContext, NshHostError } from "../types";
+import { startOAuthLoopbackServer } from "./oauth-loopback";
+
+export interface PluginOAuthFlowDeps {
+	readonly oauthBroker: OAuthBroker;
+	readonly grantService: GrantService;
+	readonly securityRuntime?: PluginSecurityRuntime;
+	readonly getRevision: () => Promise<number>;
+	readonly onChanged: (payload: {
+		readonly scope: "global" | "project";
+		readonly revision: number;
+		readonly provider?: string;
+		readonly accountId?: string;
+		readonly grantId?: string;
+		readonly status?: PluginGrantStatus;
+	}) => void;
+}
+
+function resolveConfiguredOAuthClientId(
+	provider: string,
+	metadata?: Readonly<Record<string, string>>,
+): string {
+	const fromMeta = metadata?.clientId?.trim();
+	if (fromMeta) return fromMeta;
+	const envKey = `DRONE_OAUTH_CLIENT_ID_${provider.toUpperCase().replaceAll(/[^A-Z0-9]+/gu, "_")}`;
+	const fromEnv = process.env[envKey]?.trim();
+	if (fromEnv) return fromEnv;
+	throw new NshHostError(
+		"OAUTH_CLIENT_NOT_CONFIGURED",
+		`OAuth clientId is not configured for provider "${provider}". Set ${envKey} or provide metadata.clientId.`,
+	);
+}
+
+function attachLoopbackCompletion(
+	loopback: Awaited<ReturnType<typeof startOAuthLoopbackServer>>,
+	deps: PluginOAuthFlowDeps,
+	provider: string,
+	policy: NonNullable<ReturnType<typeof getTrustedProvider>>,
+	input: AccountsConnectInput,
+): void {
+	void loopback
+		.waitForCallback()
+		.then(async (callbackUrl) => {
+			const parsed = new URL(callbackUrl);
+			const account = await deps.oauthBroker.handleLoopbackCallback({
+				state: parsed.searchParams.get("state") ?? "",
+				code: parsed.searchParams.get("code") ?? "",
+				redirectUri: loopback.redirectUri,
+			});
+			const grant = input.consumerId?.trim()
+				? await deps.grantService.createGrant({
+						accountId: account.accountId,
+						provider,
+						consumerKind: input.consumerKind ?? "plugin",
+						consumerId: input.consumerId.trim(),
+						scope: input.scope ?? (input.projectCwd ? "project" : "global"),
+						projectCwd: input.projectCwd ?? null,
+						domains: input.domains?.length ? input.domains : policy.allowedDomains,
+						delivery: input.delivery ?? policy.defaultDelivery,
+						envKeys: input.envKeys?.length ? input.envKeys : policy.allowedEnvKeys,
+						revision: input.revision,
+					})
+				: undefined;
+			await deps.securityRuntime?.warmAccount(account.accountId);
+			deps.onChanged({
+				scope: grant?.scope ?? "global",
+				revision: await deps.getRevision(),
+				provider,
+				accountId: account.accountId,
+				...(grant ? { grantId: grant.grantId, status: grant.status } : {}),
+			});
+		})
+		.catch(() => undefined)
+		.finally(() => {
+			void loopback.close();
+		});
+}
+
+/**
+ * Starts a real RFC 8252 one-shot `127.0.0.1` loopback OAuth flow using `oauth-loopback.ts`.
+ * Returns the real authorization URL bound to the ephemeral loopback port and completes
+ * token exchange + Grant creation asynchronously when the browser hits the callback URL.
+ */
+export async function startPluginOAuthLoopbackConnect(
+	ctx: NshHostContext,
+	deps: PluginOAuthFlowDeps,
+	provider: string,
+	input: AccountsConnectInput,
+): Promise<AccountsConnectResult> {
+	const policy = getTrustedProvider(provider);
+	if (policy?.method !== "oauth" || !policy.oauth) {
+		throw new NshHostError("UNSUPPORTED_PROVIDER", `Provider "${provider}" does not support OAuth`);
+	}
+	const clientId = resolveConfiguredOAuthClientId(provider, input.metadata);
+	const timeoutMs = Number(input.metadata?.timeoutMs ?? 0) || undefined;
+	const loopback = await startOAuthLoopbackServer({ timeoutMs });
+
+	let start: ReturnType<OAuthBroker["startAuthorization"]>;
+	try {
+		start = deps.oauthBroker.startAuthorization({
+			provider,
+			clientId,
+			redirectPort: loopback.port,
+			redirectUri: loopback.redirectUri,
+			label: input.label,
+		});
+		loopback.setExpectedState(start.state);
+	} catch (err) {
+		await loopback.close();
+		throw err;
+	}
+
+	ctx.onClose?.(() => {
+		void loopback.close();
+	});
+	attachLoopbackCompletion(loopback, deps, provider, policy, input);
+
+	const account: AccountSummaryDto = {
+		accountId: `pending:${start.state}`,
+		provider,
+		label: input.label?.trim() || provider,
+		maskedHint: "oauth",
+		method: "oauth",
+		...(policy.issuer ? { issuer: policy.issuer } : {}),
+		createdAt: new Date().toISOString(),
+	};
+	return { ok: true, account, authorizationUrl: start.authorizationUrl };
+}

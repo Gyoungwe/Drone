@@ -23,12 +23,14 @@ import {
 	type DronePluginManifest,
 	filterCatalogPacks,
 	getSciencePack,
+	materializeBuiltinPackFiles,
 	PluginInstallTransactionManager,
 	parsePluginManifestFromTree,
 	readPluginSkillDoc,
 	readSafeSourceTree,
 	type SafeSourceFile,
 	SCIENCE_CATALOG_REVISION,
+	type ScienceSkillFetcher,
 	toInstalledSummaryDto,
 	validateSourceTreeEntries,
 } from "../../plugins";
@@ -59,6 +61,7 @@ export interface PluginHandlerDeps {
 	readonly sidecarResolver?: {
 		resolve(pluginKey: string, cwd?: string): Promise<readonly PluginUiViewDto[]>;
 	};
+	readonly sciencePackFetcher?: ScienceSkillFetcher;
 }
 
 const asObj = <T>(raw: unknown): T => (raw && typeof raw === "object" ? raw : {}) as T;
@@ -85,11 +88,29 @@ async function resolvePluginSource(
 	ctx: NshHostContext,
 	source: string,
 	subPackage?: string,
+	deps: PluginHandlerDeps = {},
 ): Promise<{ readonly manifest: DronePluginManifest; readonly files: readonly SafeSourceFile[] }> {
 	const trimmed = source.trim();
 	if (!trimmed) throw new NshHostError("INVALID_ARGS", "Plugin source is required");
 	const builtinPack = getSciencePack(trimmed);
-	if (builtinPack) return { manifest: buildBuiltinPackManifest(builtinPack), files: [] };
+	if (builtinPack) {
+		const materialized = await materializeBuiltinPackFiles(ctx.agentDir, builtinPack, {
+			fetcher: deps.sciencePackFetcher,
+			allowOfflineDegrade: !deps.sciencePackFetcher,
+		});
+		const manifest = buildBuiltinPackManifest(builtinPack);
+		const risks = materialized.degradedReason
+			? [
+					...manifest.risks,
+					{
+						severity: "warn" as const,
+						code: "SCIENCE_SKILLS_OFFLINE",
+						message: materialized.degradedReason,
+					},
+				]
+			: manifest.risks;
+		return { manifest: { ...manifest, risks }, files: materialized.files };
+	}
 
 	if (/^https?:\/\//iu.test(trimmed) || /^[^/\s@]+\/[^/\s@]+@/u.test(trimmed)) {
 		const bundle = await fetchRemoteSkillBundle(trimmed);
@@ -182,14 +203,24 @@ async function getPluginDetail(tx: PluginInstallTransactionManager, deps: Plugin
 	});
 }
 
-async function runInstall(ctx: NshHostContext, tx: PluginInstallTransactionManager, raw: unknown) {
+async function runInstall(
+	ctx: NshHostContext,
+	tx: PluginInstallTransactionManager,
+	deps: PluginHandlerDeps,
+	raw: unknown,
+) {
 	const input = asObj<PluginsInstallInput>(raw);
 	if (!input.previewDigest?.trim()) {
 		throw new NshHostError("INVALID_ARGS", "previewDigest is required for plugins.install");
 	}
 	const scope: PluginScope = input.scope === "project" ? "project" : "global";
 	if (scope === "project") await resolveInstallRoots(ctx, "project", input.projectCwd);
-	const { manifest, files } = await resolvePluginSource(ctx, String(input.source ?? ""), input.subPackage);
+	const { manifest, files } = await resolvePluginSource(
+		ctx,
+		String(input.source ?? ""),
+		input.subPackage,
+		deps,
+	);
 	const res = await tx.install({
 		manifest,
 		files,
@@ -208,12 +239,17 @@ async function runInstall(ctx: NshHostContext, tx: PluginInstallTransactionManag
 	};
 }
 
-async function runUpdate(ctx: NshHostContext, tx: PluginInstallTransactionManager, raw: unknown) {
+async function runUpdate(
+	ctx: NshHostContext,
+	tx: PluginInstallTransactionManager,
+	deps: PluginHandlerDeps,
+	raw: unknown,
+) {
 	const input = asObj<PluginsUpdateInput>(raw);
 	const existing = tx.store.read().plugins.find((p) => p.installId === input.installId);
 	if (!existing) throw new NshHostError("NOT_FOUND", `Installed plugin not found: ${input.installId}`);
 	const src = input.source ?? existing.sourceKey.replace(/^local:/u, "").replace(/^drone-builtin:\/\//u, "");
-	const { manifest, files } = await resolvePluginSource(ctx, src);
+	const { manifest, files } = await resolvePluginSource(ctx, src, undefined, deps);
 	const res = await tx.install({
 		manifest,
 		files,
@@ -261,6 +297,7 @@ export function createPluginHandlers(
 				ctx,
 				String(input.source ?? ""),
 				input.subPackage,
+				deps,
 			);
 			const digest = computePreviewDigest({ manifest, files, scope, projectCwd: input.projectCwd });
 			return buildPluginPreviewResult(
@@ -269,8 +306,8 @@ export function createPluginHandlers(
 				tx.store.read().plugins.find((p) => p.pluginKey === manifest.pluginKey),
 			);
 		},
-		"plugins.install": (raw: unknown) => runInstall(ctx, tx, raw),
-		"plugins.update": (raw: unknown) => runUpdate(ctx, tx, raw),
+		"plugins.install": (raw: unknown) => runInstall(ctx, tx, deps, raw),
+		"plugins.update": (raw: unknown) => runUpdate(ctx, tx, deps, raw),
 		"plugins.remove": async (raw: unknown) => {
 			const input = asObj<PluginsRemoveInput>(raw);
 			const existing = tx.store.read().plugins.find((p) => p.installId === input.installId);

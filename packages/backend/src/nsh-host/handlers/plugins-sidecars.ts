@@ -8,6 +8,7 @@ import type {
 	PluginUiViewDto,
 } from "@gyoungwe/drone-contracts/nsh-protocol";
 import { SidecarSupervisor } from "../../sidecars/supervisor";
+import { registerHostSidecarSupervisor } from "../../sidecars/viewers/session-tools";
 import { type NshHostContext, NshHostError, type RpcHandler } from "../types";
 import type { PluginHandlerDeps } from "./plugins";
 
@@ -70,7 +71,9 @@ export function createPluginSidecarHandlers(
 			},
 		});
 
+	const unregisterHostSupervisor = registerHostSidecarSupervisor(ctx.agentDir, supervisor);
 	ctx.onClose?.(() => {
+		unregisterHostSupervisor();
 		void supervisor.disposeAll();
 	});
 

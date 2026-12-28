@@ -3,6 +3,8 @@ export * from "./component-owners";
 export * from "./install-transaction";
 export * from "./manifest";
 export * from "./registry";
+export * from "./runtime-wiring";
+export * from "./science-fetch";
 export * from "./science-packs";
 export * from "./science-prompts";
 export * from "./science-providers";

@@ -15,6 +15,12 @@ import {
 } from "./component-owners";
 import type { DronePluginManifest } from "./manifest";
 import { type InstalledPluginRecord, PluginRegistryStore } from "./registry";
+import {
+	detectPreExistingUserSkills,
+	projectManagedSkills,
+	removeProjectedSkills,
+	resolveSkillsProjectionRoot,
+} from "./science-fetch";
 import { computeTreeDigest, copyStaticSnapshot, type SafeSourceFile } from "./source-tree";
 
 export interface TransactionJournalEntry {
@@ -96,11 +102,13 @@ export function deriveInstallId(pluginKey: string, scope: PluginScope, projectCw
 }
 
 export class PluginInstallTransactionManager {
+	readonly agentDir: string;
 	readonly store: PluginRegistryStore;
 	readonly stagingRoot: string;
 	readonly journalRoot: string;
 
 	constructor(agentDir: string) {
+		this.agentDir = agentDir;
 		this.store = new PluginRegistryStore(agentDir);
 		this.stagingRoot = join(this.store.rootDir, ".staging");
 		this.journalRoot = join(this.store.rootDir, ".journal");
@@ -206,6 +214,31 @@ export class PluginInstallTransactionManager {
 		return { record, registryRevision: committed.revision };
 	}
 
+	private async commitWithProjection(
+		current: ReturnType<PluginRegistryStore["read"]>,
+		existing: InstalledPluginRecord | undefined,
+		installId: string,
+		revisionDigest: string,
+		input: InstallTransactionInput,
+	): Promise<{ readonly record: InstalledPluginRecord; readonly registryRevision: number }> {
+		const projectionRoot = resolveSkillsProjectionRoot(this.agentDir, input.scope, input.projectCwd);
+		const detectedUserSkills = detectPreExistingUserSkills(
+			projectionRoot,
+			input.manifest.skills.map((s) => s.id),
+			current.componentOwners,
+		);
+		const mergedUserComponents = new Set<ComponentKey>([
+			...(input.preExistingUserComponents ?? []),
+			...detectedUserSkills,
+		]);
+		const result = this.commitRecord(current, existing, installId, revisionDigest, {
+			...input,
+			preExistingUserComponents: mergedUserComponents,
+		});
+		await projectManagedSkills(projectionRoot, input.files, this.store.read().componentOwners);
+		return result;
+	}
+
 	async install(
 		input: InstallTransactionInput,
 		hooks?: { readonly beforeCommit?: () => Promise<void> | void },
@@ -256,7 +289,7 @@ export class PluginInstallTransactionManager {
 				await this.stageRevisionDir(stagingDir, revisionsRoot, targetRevisionDir, input);
 				movedToTarget = true;
 				await hooks?.beforeCommit?.();
-				const { record, registryRevision } = this.commitRecord(
+				const { record, registryRevision } = await this.commitWithProjection(
 					current,
 					existing,
 					installId,
@@ -290,6 +323,8 @@ export class PluginInstallTransactionManager {
 				{ plugins: nextPlugins, componentOwners: plan.nextTable },
 				current.revision,
 			);
+			const projectionRoot = resolveSkillsProjectionRoot(this.agentDir, target.scope, target.projectCwd);
+			await removeProjectedSkills(projectionRoot, plan.removableKeys);
 			await rm(join(this.store.rootDir, installId), { recursive: true, force: true }).catch(() => undefined);
 			return {
 				installId,

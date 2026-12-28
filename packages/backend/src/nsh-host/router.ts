@@ -4,6 +4,8 @@ import type {
 } from "@gyoungwe/drone-contracts/nsh-protocol";
 import { CalendarStore, CalendarStoreError } from "../dispatch/calendar-store";
 import { loadPiBotsStoreSync } from "../extensions/pi-bots-bridge";
+import { wirePluginSecurityRuntime } from "../plugins/runtime-wiring";
+import { hostMcpTransportPool } from "../session-engine/mcp-transport-pool";
 import { createArtifactCommentHandlers } from "./handlers/artifact-comments";
 import { createComputeRemoteHandlers } from "./handlers/compute-remote";
 import { createHarnessConfigHandlers } from "./handlers/harness-config";
@@ -162,7 +164,14 @@ function wireRoutineEvents(ctx: NshHostContext, opsHandlers: Record<string, RpcH
 export function createNshRouter(ctx: NshHostContext): NshRouter {
 	const opsHandlers = createOpsHandlers(ctx);
 	wireRoutineEvents(ctx, opsHandlers);
-	const pluginAccountDeps = createDefaultPluginAccountsDeps(ctx.agentDir);
+	const baseAccountDeps = createDefaultPluginAccountsDeps(ctx.agentDir);
+	const pluginSecurityRuntime = wirePluginSecurityRuntime({
+		accountStore: baseAccountDeps.accountStore,
+		grantService: baseAccountDeps.grantService,
+		pool: hostMcpTransportPool,
+	});
+	ctx.onClose?.(() => pluginSecurityRuntime.dispose());
+	const pluginAccountDeps = { ...baseAccountDeps, securityRuntime: pluginSecurityRuntime };
 	const pluginSidecars = createPluginSidecarHandlers(ctx);
 	const sessionHandlers = createSessionHandlers(ctx);
 	const createSlideSession = async (cwd: string, title?: string): Promise<string> => {

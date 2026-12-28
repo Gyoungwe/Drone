@@ -33,6 +33,7 @@ import type { ChildBatchMemberRegistration, ChildBatchWakeupMeta } from "../serv
 import type { AskGate } from "../session/ask-gate";
 import type { SessionRegistry } from "../session/registry";
 import type { SessionTraces } from "../session/traces";
+import { createScienceViewerTools, getHostSidecarSupervisor } from "../sidecars/viewers/session-tools";
 import {
 	ChildPermissionContextRegistry,
 	childPermissionMode,
@@ -134,8 +135,22 @@ export interface SessionExtensionDependencies {
 }
 
 /** Build host-owned tools once per session (subagent & handoff_candidates are owned by @gyoungwe/pi-bots). */
-export function buildSessionCustomTools(deps: SessionExtensionDependencies): ToolDefinition[] {
-	return [...(deps.customTools ?? [])];
+export function buildSessionCustomTools(
+	deps: SessionExtensionDependencies,
+	scope?: { readonly cwd?: string; readonly getSessionId?: () => string | undefined },
+): ToolDefinition[] {
+	const tools = [...(deps.customTools ?? [])];
+	const supervisor = getHostSidecarSupervisor(getAgentDir());
+	if (supervisor && scope?.cwd) {
+		tools.push(
+			...createScienceViewerTools({
+				supervisor,
+				cwd: scope.cwd,
+				getSessionId: scope.getSessionId ?? (() => undefined),
+			}),
+		);
+	}
+	return tools;
 }
 
 export interface HostEventBusBridge {

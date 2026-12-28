@@ -1,6 +1,5 @@
 import { join } from "node:path";
 import type {
-	AccountSummaryDto,
 	AccountsConnectInput,
 	AccountsConnectResult,
 	AccountsDisconnectProviderInput,
@@ -25,11 +24,13 @@ import { GrantService } from "../../plugins/grant-service";
 import { OAuthBroker } from "../../plugins/oauth-broker";
 import { canonicalizeProviderId, getTrustedProvider } from "../../plugins/provider-registry";
 import { PluginRegistryStore } from "../../plugins/registry";
+import type { PluginSecurityRuntime } from "../../plugins/runtime-wiring";
 import { getSciencePack } from "../../plugins/science-packs";
 import { hostMcpTransportPool } from "../../session-engine/mcp-transport-pool";
 import { localFileKeyProtector } from "../../storage/host-signing-key";
 import { type NshHostContext, NshHostError, type RpcHandler } from "../types";
 import type { PluginHandlerDeps } from "./plugins";
+import { startPluginOAuthLoopbackConnect } from "./plugins-oauth-flow";
 
 export interface PluginAccountsDeps {
 	readonly vault: HostCredentialVault;
@@ -37,6 +38,7 @@ export interface PluginAccountsDeps {
 	readonly grantService: GrantService;
 	readonly oauthBroker: OAuthBroker;
 	readonly migrationService: AccountMigrationService;
+	readonly securityRuntime?: PluginSecurityRuntime;
 }
 
 const asObj = <T>(raw: unknown): T => (raw && typeof raw === "object" ? raw : {}) as T;
@@ -118,22 +120,18 @@ async function handleConnect(
 	const policy = getTrustedProvider(provider);
 
 	if (input.method === "oauth" && !input.secret?.trim()) {
-		const start = deps.oauthBroker.startAuthorization({
+		return startPluginOAuthLoopbackConnect(
+			ctx,
+			{
+				oauthBroker: deps.oauthBroker,
+				grantService: deps.grantService,
+				securityRuntime: deps.securityRuntime,
+				getRevision: () => deps.accountStore.getRevision(),
+				onChanged: (payload) => emitChanged(ctx, payload),
+			},
 			provider,
-			clientId: input.metadata?.clientId ?? `${provider}-drone-client`,
-			redirectPort: Number(input.metadata?.redirectPort ?? 48291),
-			label: input.label,
-		});
-		const account: AccountSummaryDto = {
-			accountId: `pending:${start.state}`,
-			provider,
-			label: input.label?.trim() || provider,
-			maskedHint: "oauth",
-			method: "oauth",
-			...(policy?.issuer ? { issuer: policy.issuer } : {}),
-			createdAt: new Date().toISOString(),
-		};
-		return { ok: true, account, authorizationUrl: start.authorizationUrl };
+			input,
+		);
 	}
 
 	const secretVal = input.method === "email" ? input.email?.trim() : input.secret?.trim();
@@ -165,6 +163,7 @@ async function handleConnect(
 				revision: input.revision,
 			})
 		: undefined;
+	await deps.securityRuntime?.warmAccount(saved.account.accountId);
 	emitChanged(ctx, {
 		scope: grant?.scope ?? "global",
 		revision: saved.revision,
@@ -207,6 +206,7 @@ async function handleDisconnect(
 			affectedConsumers.add(g.consumerId);
 		}
 		revokedGrantIds.push(...(await deps.grantService.revokeGrants({ accountId: acct.accountId })));
+		deps.securityRuntime?.purgeAccount(acct.accountId);
 		if ((await deps.accountStore.deleteAccount(acct.accountId)).removed)
 			removedAccountIds.push(acct.accountId);
 	}
@@ -271,6 +271,7 @@ async function handleSwitch(
 		);
 	}
 	const switched = await deps.grantService.switchAccount(input);
+	await deps.securityRuntime?.warmAccount(switched.grant.accountId);
 	await hostMcpTransportPool.disposeServer(input.consumerId);
 	emitChanged(ctx, {
 		scope: switched.grant.scope,
@@ -316,6 +317,7 @@ export function createPluginAccountHandlers(
 				String(input.expectedDomainsHash ?? ""),
 				input.revision,
 			);
+			await deps.securityRuntime?.warmAccount(grant.accountId);
 			emitChanged(ctx, {
 				scope: grant.scope,
 				revision: deps.grantService.getGeneration(),
