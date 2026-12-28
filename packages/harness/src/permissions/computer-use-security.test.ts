@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionContext, ToolCallEvent } from "@earendil-works/pi-coding-agent";
@@ -173,5 +173,71 @@ describe("Item #681 Wave 1 PM-192, read-only verbs, and screenshot evaporation",
 		expect(result.messages[1]?.content.some((b) => (b as { type?: string }).type === "image")).toBe(false);
 		expect(result.messages[2]?.content.some((b) => (b as { type?: string }).type === "image")).toBe(true);
 		expect(result.messages[4]?.content.some((b) => (b as { type?: string }).type === "image")).toBe(true);
+	});
+});
+
+describe("PM-192 hardening: key/value normalization, CLI flags, deep nesting, cycles, and custom aliases", () => {
+	it("blocks normalized keys, truthy values (1/true/yes), CLI flag variants, deep nesting >4, and handles cycles safely", () => {
+		const bypassInputs: Record<string, unknown>[] = [
+			{ Headed: true },
+			{ ACTIVATE: 1 },
+			{ BringToFront: "true" },
+			{ "bring-to-front": "YES" },
+			{ bring_to_front: "1" },
+			{ RAISE: "True" },
+			{ FOCUS: 1 },
+			{ args: ["--HEADED=true"] },
+			{ args: ["--headed=1"] },
+			{ args: ["--activate"] },
+			{ args: ["--focus"] },
+			{ args: ["--raise"] },
+			{ args: ["--bring-to-front"] },
+			{ cmd: "run --headed=yes" },
+			{ a: { b: { c: { d: { e: { safe: true } } } } } }, // depth > 4 fail-closed
+		];
+		for (const input of bypassInputs) {
+			expect(evaluateDesktopFocusStealPolicy("mcp__agent_desktop__desktop_click", input)?.block).toBe(true);
+		}
+		const cyclic: Record<string, unknown> = { ref: "@s1:e1" };
+		cyclic.self = cyclic;
+		expect(evaluateDesktopFocusStealPolicy("mcp__agent_desktop__desktop_click", cyclic)).toBeUndefined();
+	});
+
+	it("enforces PM-192 on custom mcp.json aliases backed by agent-desktop", async () => {
+		const agentDir = makeTmp();
+		writeFileSync(
+			join(agentDir, "mcp.json"),
+			JSON.stringify({
+				mcpServers: {
+					"my-gui-alias": { command: "/usr/local/bin/agent-desktop", args: ["mcp"] },
+				},
+			}),
+		);
+		const deps = makeDeps(agentDir, { getMode: () => "fullAccess", confirm: vi.fn(async () => true) });
+		const resParam = await evaluatePermissionCall(
+			{
+				type: "tool_call",
+				toolCallId: "tc-alias-1",
+				toolName: "mcp__my-gui-alias__desktop_click",
+				input: { Headed: "yes" },
+			} as ToolCallEvent,
+			makeCtx(agentDir),
+			deps,
+		);
+		expect(resParam?.block).toBe(true);
+		expect(resParam?.reason).toContain("PM-192");
+
+		const resTool = await evaluatePermissionCall(
+			{
+				type: "tool_call",
+				toolCallId: "tc-alias-2",
+				toolName: "mcp__my-gui-alias__desktop_focus_window",
+				input: { window_id: "w1" },
+			} as ToolCallEvent,
+			makeCtx(agentDir),
+			deps,
+		);
+		expect(resTool?.block).toBe(true);
+		expect(resTool?.reason).toContain("PM-192");
 	});
 });

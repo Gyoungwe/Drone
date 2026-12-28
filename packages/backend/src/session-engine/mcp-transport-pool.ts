@@ -1,6 +1,7 @@
 import { createRequire } from "node:module";
 import type { McpTransport, McpTransportSendOptions } from "@earendil-works/pi-mcp";
-import type { McpServerEntry, McpTransportFactory } from "./sdk";
+import { assertManagedDesktopTransportAllowed } from "./mcp-managed-desktop";
+import { getAgentDir, type McpServerEntry, type McpTransportFactory } from "./sdk";
 
 export const DEFAULT_MCP_IDLE_TTL_MS = 5 * 60 * 1000;
 
@@ -36,6 +37,8 @@ export interface HostMcpTransportPoolOptions {
 	readonly authorizeTransport?: McpTransportAuthHook;
 	/** Optional redactor applied to transport error messages. */
 	readonly redactor?: McpTransportRedactor;
+	/** Optional agentDir override for live managed Computer Use toggle checks. */
+	readonly agentDir?: string;
 }
 
 interface TrackedTransport {
@@ -175,6 +178,7 @@ function extractIncomingSettledKeys(message: unknown): string[] {
 export class HostMcpTransportPool {
 	private readonly baseFactory: McpTransportFactory;
 	private readonly idleTtlMs: number;
+	private readonly agentDir?: string;
 	private authorizeTransport?: McpTransportAuthHook;
 	private redactor?: McpTransportRedactor;
 	private readonly active = new Set<TrackedTransport>();
@@ -183,6 +187,7 @@ export class HostMcpTransportPool {
 	constructor(options: HostMcpTransportPoolOptions = {}) {
 		this.baseFactory = options.baseFactory ?? piMcpRuntime.createDefaultTransport;
 		this.idleTtlMs = options.idleTtlMs ?? DEFAULT_MCP_IDLE_TTL_MS;
+		this.agentDir = options.agentDir;
 		this.authorizeTransport = options.authorizeTransport;
 		this.redactor = options.redactor;
 	}
@@ -225,6 +230,7 @@ export class HostMcpTransportPool {
 				}
 				if (decision.entry) resolvedEntry = decision.entry;
 			}
+			assertManagedDesktopTransportAllowed(resolvedEntry, this.agentDir ?? getAgentDir());
 			let raw: McpTransport;
 			try {
 				raw = this.baseFactory(resolvedEntry, cwd, authProvider);

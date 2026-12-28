@@ -17,6 +17,13 @@ import { isMainModule } from "./is-main-module.mjs";
 export const AGENT_DESKTOP_VERSION = "1.4.1";
 export const AGENT_DESKTOP_RELEASE_BASE_URL = `https://github.com/vercel-labs/agent-desktop/releases/download/v${AGENT_DESKTOP_VERSION}`;
 const MAX_ARCHIVE_BYTES = 16 * 1024 * 1024;
+const MAX_REDIRECTS = 5;
+const ALLOWED_DOWNLOAD_HOSTS = new Set([
+	"github.com",
+	"objects.githubusercontent.com",
+	"release-assets.githubusercontent.com",
+]);
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const MAX_UNCOMPRESSED_BYTES = 32 * 1024 * 1024;
 const MAX_TAR_ENTRIES = 64;
 const TAR_BLOCK_SIZE = 512;
@@ -168,6 +175,87 @@ export function extractSingleBinaryFromTarGz(tarGzBytes, expectedBinaryName) {
 	return matched;
 }
 
+export function assertAllowedDownloadUrl(rawUrl, allowLoopbackOrigin = "") {
+	let parsed;
+	try {
+		parsed = new URL(rawUrl);
+	} catch {
+		throw new Error(`Invalid download URL: ${rawUrl}`);
+	}
+	if (parsed.username || parsed.password) throw new Error("Download URL must not contain credentials");
+	if (allowLoopbackOrigin) {
+		const allowed = new URL(allowLoopbackOrigin);
+		if (
+			allowed.protocol === "http:" &&
+			(allowed.hostname === "127.0.0.1" || allowed.hostname === "localhost") &&
+			parsed.origin === allowed.origin
+		) {
+			return parsed;
+		}
+	}
+	if (parsed.protocol !== "https:") throw new Error(`Download URL must use HTTPS: ${parsed.protocol}`);
+	if (parsed.port && parsed.port !== "443") throw new Error(`Disallowed download port: ${parsed.port}`);
+	if (!ALLOWED_DOWNLOAD_HOSTS.has(parsed.hostname.toLowerCase())) {
+		throw new Error(`Download host is not allowlisted: ${parsed.hostname}`);
+	}
+	return parsed;
+}
+
+async function readStreamBounded(res, maxBytes) {
+	const contentLength = Number(res.headers?.get?.("content-length") ?? "");
+	if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+		await res.body?.cancel?.().catch(() => undefined);
+		throw new Error(`Downloaded archive exceeds ${maxBytes} byte limit`);
+	}
+	if (!res.body || typeof res.body.getReader !== "function") {
+		const buf = Buffer.from(await res.arrayBuffer());
+		if (buf.length > maxBytes) throw new Error(`Downloaded archive exceeds ${maxBytes} byte limit`);
+		return buf;
+	}
+	const reader = res.body.getReader();
+	const chunks = [];
+	let total = 0;
+	try {
+		while (true) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			if (!value) continue;
+			total += value.byteLength;
+			if (total > maxBytes) {
+				await reader.cancel().catch(() => undefined);
+				throw new Error(`Downloaded archive exceeds ${maxBytes} byte limit`);
+			}
+			chunks.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength));
+		}
+	} finally {
+		reader.releaseLock?.();
+	}
+	return Buffer.concat(chunks, total);
+}
+
+async function downloadAllowlistedArchive(startUrl, options) {
+	const fetchFn = options.fetchImpl ?? fetch;
+	const loopback = options.allowLoopbackOrigin ?? "";
+	let current = assertAllowedDownloadUrl(startUrl, loopback);
+	for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
+		const res = await fetchFn(current.href, { redirect: "manual" });
+		if (REDIRECT_STATUSES.has(res.status)) {
+			await res.body?.cancel?.().catch(() => undefined);
+			if (hop === MAX_REDIRECTS) throw new Error(`Exceeded maximum ${MAX_REDIRECTS} redirects`);
+			const loc = res.headers?.get?.("location");
+			if (!loc) throw new Error("Redirect response missing Location header");
+			current = assertAllowedDownloadUrl(new URL(loc, current).href, loopback);
+			continue;
+		}
+		if (!res.ok) {
+			await res.body?.cancel?.().catch(() => undefined);
+			throw new Error(`Download failed (${res.status}) for ${current.href}`);
+		}
+		return readStreamBounded(res, options.maxArchiveBytes ?? MAX_ARCHIVE_BYTES);
+	}
+	throw new Error(`Exceeded maximum ${MAX_REDIRECTS} redirects`);
+}
+
 export async function fetchAgentDesktopBinary(options) {
 	const target = getAgentDesktopTarget(options.platform, options.arch);
 	if (!target) throw new Error(`Unsupported platform/arch: ${options.platform}/${options.arch}`);
@@ -185,11 +273,7 @@ export async function fetchAgentDesktopBinary(options) {
 		}
 	}
 	if (!archiveBytes) {
-		const fetchFn = options.fetchImpl ?? fetch;
-		const res = await fetchFn(url, { redirect: "follow" });
-		if (!res.ok) throw new Error(`Download failed (${res.status}) for ${url}`);
-		archiveBytes = Buffer.from(await res.arrayBuffer());
-		if (archiveBytes.length > MAX_ARCHIVE_BYTES) throw new Error("Downloaded archive exceeds 16 MiB limit");
+		archiveBytes = await downloadAllowlistedArchive(url, options);
 		const check = sha256Equal(archiveBytes, expectedSha);
 		if (!check.ok)
 			throw new Error(

@@ -13,6 +13,32 @@ import { droneDir } from "../storage/drone-dir";
 import type { LoadedMcpConfig, McpServerEntry } from "./sdk";
 
 export const MANAGED_COMPUTER_USE_SERVER_NAME = "agent-desktop";
+export const MANAGED_COMPUTER_USE_SOURCE = "drone-managed";
+
+/**
+ * Live transport-spawn guard for busy sessions: if a user toggles `computerUseEnabled = false`
+ * mid-stream (when `reloadMcpSessions` skips busy sessions), refuses spawning/reconnecting the
+ * host-managed `agent-desktop` subprocess without affecting user-configured `mcp.json` servers.
+ */
+export function assertManagedDesktopTransportAllowed(
+	entry: McpServerEntry,
+	agentDir: string,
+	options: AgentDesktopCommandOptions = {},
+): void {
+	const source = (entry as unknown as { readonly source?: unknown }).source;
+	if (source !== MANAGED_COMPUTER_USE_SOURCE) return;
+	if (canonicalMcpServerName(entry.name) !== MANAGED_COMPUTER_USE_SERVER_NAME) return;
+	const persisted = readPersistedComputerUseEnabled(agentDir);
+	if (persisted === false) {
+		throw new Error(
+			"Managed Computer Use is disabled (computerUseEnabled=false); refusing to start agent-desktop.",
+		);
+	}
+	const resolved = resolveManagedAgentDesktopBinary({ ...options, agentDir });
+	if (!resolveEffectiveComputerUseEnabled(persisted, resolved.source) || !resolved.available) {
+		throw new Error("Managed Computer Use is not active; refusing to start agent-desktop.");
+	}
+}
 
 /**
  * Synchronously reads persisted `computerUseEnabled` from `<agentDir>/drone/nsh/settings.json`

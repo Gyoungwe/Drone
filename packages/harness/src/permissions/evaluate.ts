@@ -295,13 +295,17 @@ async function applyDesktopFocusStealGuard(
 	event: ToolCallEvent,
 	ctx: ExtensionContext,
 	deps: PermissionEvalDeps,
+	projectRoot: string | null,
 ): Promise<{ block: boolean; reason: string } | undefined> {
 	const input = (event.input ?? {}) as Record<string, unknown>;
-	const blocked = evaluateDesktopFocusStealPolicy(
+	const effectiveMeta = resolveEffectiveMcpToolMeta(
 		event.toolName,
-		input,
+		deps.agentDir,
+		ctx.cwd,
 		deps.getMcpToolMeta?.(event.toolName),
+		projectRoot,
 	);
+	const blocked = evaluateDesktopFocusStealPolicy(event.toolName, input, effectiveMeta);
 	if (!blocked) return undefined;
 	recordAuditEntry(deps, ctx, event.toolName, "deny", `[pm192:${blocked.kind}] ${JSON.stringify(input)}`);
 	return { block: true, reason: blocked.reason };
@@ -317,7 +321,7 @@ async function runPreRuleGuards(
 		(await guardHarnessConfigToolCall(event, ctx, deps, projectRoot)) ??
 		(await guardBotToolCall(event, ctx, deps.agentDir, projectRoot)) ??
 		(await applyTaintGuard(event, ctx, deps, projectRoot)) ??
-		(await applyDesktopFocusStealGuard(event, ctx, deps)) ??
+		(await applyDesktopFocusStealGuard(event, ctx, deps, projectRoot)) ??
 		(await applyRunDirGuard(event, ctx, deps, projectRoot))
 	);
 }

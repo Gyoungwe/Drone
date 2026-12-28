@@ -1,6 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { McpTransport } from "@earendil-works/pi-mcp";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	managedAgentDesktopBinaryPath,
@@ -15,6 +16,8 @@ import {
 	mergeManagedAgentDesktopServer,
 	resolveEffectiveComputerUseEnabled,
 } from "./mcp-managed-desktop";
+import { HostMcpTransportPool } from "./mcp-transport-pool";
+import type { McpServerEntry } from "./sdk";
 
 const tempDirs: string[] = [];
 function makeTmp(): string {
@@ -189,5 +192,46 @@ describe("Computer Use NSH RPC handlers", () => {
 		expect(testRes.appCount).toBe(2);
 		expect(testRes.windowCount).toBe(2);
 		expect(events.length).toBeGreaterThan(0);
+	});
+});
+
+describe("busy-session live disable transport guard", () => {
+	it("blocks managed agent-desktop transport spawn when disabled mid-stream, without affecting user mcp.json servers", () => {
+		const agentDir = makeTmp();
+		installManagedBin(agentDir);
+		mkdirSync(join(agentDir, "drone", "nsh"), { recursive: true });
+		writeFileSync(
+			join(agentDir, "drone", "nsh", "settings.json"),
+			JSON.stringify({ computerUseEnabled: false }),
+		);
+
+		const fakeTransport = {
+			send: vi.fn(async () => undefined),
+			close: vi.fn(async () => undefined),
+			onMessage: () => () => undefined,
+			onError: () => () => undefined,
+			onClose: () => () => undefined,
+		} as unknown as McpTransport;
+		const baseFactory = vi.fn(() => fakeTransport);
+		const pool = new HostMcpTransportPool({ agentDir, baseFactory });
+		const factory = pool.factoryForScope("busy-session");
+
+		const managedEntry = {
+			name: "agent-desktop",
+			scope: "user",
+			source: "drone-managed",
+			config: { command: "/bin/ad", args: ["mcp"] },
+		} as unknown as McpServerEntry;
+		expect(() => factory(managedEntry, agentDir, undefined)).toThrow(/computerUseEnabled=false/i);
+		expect(baseFactory).not.toHaveBeenCalled();
+
+		const userEntry = {
+			name: "agent-desktop",
+			scope: "user",
+			source: "mcp.json",
+			config: { command: "/custom/ad", args: ["mcp"] },
+		} as unknown as McpServerEntry;
+		expect(() => factory(userEntry, agentDir, undefined)).not.toThrow();
+		expect(baseFactory).toHaveBeenCalledTimes(1);
 	});
 });

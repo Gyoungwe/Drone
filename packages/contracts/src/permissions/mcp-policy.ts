@@ -65,14 +65,10 @@ const READ_ONLY_MCP_TOOL_NAMES: ReadonlySet<string> = new Set([
 ]);
 
 const FOCUS_STEAL_TOOL_VERBS = new Set(["focus_window", "focus", "activate", "raise", "bring_to_front"]);
-const FOCUS_STEAL_PARAM_KEYS = new Set([
-	"headed",
-	"activate",
-	"focus",
-	"raise",
-	"bring_to_front",
-	"bringToFront",
-]);
+const FOCUS_STEAL_PARAM_KEYS = new Set(["headed", "activate", "focus", "raise", "bringtofront"]);
+const FOCUS_STEAL_TRUTHY_STR_RE = /^(?:true|1|yes)$/iu;
+const FOCUS_STEAL_CLI_FLAG_RE =
+	/^--(?:headed(?:=(?:true|1|yes))?|activate|focus|raise|bring[-_]to[-_]front)$/iu;
 
 export interface DesktopFocusStealDecision {
 	readonly block: true;
@@ -312,22 +308,61 @@ export function shouldHardDenyTaintedMcpWrite(
 	return decision?.action === "ask";
 }
 
-function hasFocusStealInputParam(input: unknown, depth = 0): boolean {
-	if (depth > 4 || input == null) return false;
-	if (Array.isArray(input)) {
-		return input.some((item) =>
-			typeof item === "string"
-				? item.trim().toLowerCase() === "--headed"
-				: hasFocusStealInputParam(item, depth + 1),
-		);
+function isTruthyFocusValue(value: unknown): boolean {
+	return (
+		value === true ||
+		value === 1 ||
+		(typeof value === "string" && FOCUS_STEAL_TRUTHY_STR_RE.test(value.trim()))
+	);
+}
+
+function hasFocusStealInputParam(input: unknown, depth = 0, seen = new WeakSet<object>()): boolean {
+	if (depth > 4) return true;
+	if (input == null) return false;
+	if (typeof input === "string") {
+		return input
+			.trim()
+			.split(/\s+/u)
+			.some((token) => FOCUS_STEAL_CLI_FLAG_RE.test(token));
 	}
 	if (typeof input !== "object") return false;
+	if (seen.has(input)) return false;
+	seen.add(input);
+	if (Array.isArray(input)) {
+		return input.some((item) => hasFocusStealInputParam(item, depth + 1, seen));
+	}
 	for (const [key, value] of Object.entries(input as Record<string, unknown>)) {
-		if ((FOCUS_STEAL_PARAM_KEYS.has(key) && value === true) || hasFocusStealInputParam(value, depth + 1)) {
-			return true;
-		}
+		const normKey = key.trim().toLowerCase().replaceAll(/[-_]/gu, "");
+		if (FOCUS_STEAL_PARAM_KEYS.has(normKey) && isTruthyFocusValue(value)) return true;
+		if (hasFocusStealInputParam(value, depth + 1, seen)) return true;
 	}
 	return false;
+}
+
+function resolveDesktopGuardTarget(
+	trimmed: string,
+	meta?: McpToolPolicyMeta,
+): { readonly server: string; readonly tool: string } | undefined {
+	const candidates = parseMcpToolNameCandidates(trimmed);
+	const explicitCanon = meta?.serverName?.trim() ? canonicalMcpServerName(meta.serverName) : undefined;
+	const explicitTool = meta?.toolNameSegment?.trim();
+	if (explicitCanon && (DEFAULT_WRITE_APPROVAL_SET.has(explicitCanon) || meta?.requiresWriteApproval)) {
+		return {
+			server: explicitCanon,
+			tool: explicitTool || candidates.find((c) => c.canonicalServer === explicitCanon)?.tool || "",
+		};
+	}
+	const hit = candidates.find((item) => DEFAULT_WRITE_APPROVAL_SET.has(item.canonicalServer));
+	if (hit) return { server: hit.canonicalServer, tool: explicitTool || hit.tool };
+	const truncated = matchTruncatedWriteApprovalServer(trimmed);
+	if (truncated && DEFAULT_WRITE_APPROVAL_SET.has(truncated)) {
+		return { server: truncated, tool: explicitTool ?? "" };
+	}
+	if (meta?.requiresWriteApproval === true) {
+		const first = candidates[0];
+		return { server: first?.canonicalServer ?? trimmed.slice(5), tool: explicitTool || first?.tool || "" };
+	}
+	return undefined;
 }
 
 /** PM-192 Focus-Steal Guard: hard-blocks foreground focus-stealing params/tools even under `fullAccess`. */
@@ -338,26 +373,7 @@ export function evaluateDesktopFocusStealPolicy(
 ): DesktopFocusStealDecision | undefined {
 	const trimmed = toolName.trim();
 	if (!trimmed.toLowerCase().startsWith("mcp__")) return undefined;
-	const candidates = parseMcpToolNameCandidates(trimmed);
-	const explicitCanon = meta?.serverName?.trim() ? canonicalMcpServerName(meta.serverName) : undefined;
-	const hit =
-		(explicitCanon && DEFAULT_WRITE_APPROVAL_SET.has(explicitCanon)
-			? {
-					server: explicitCanon,
-					tool:
-						meta?.toolNameSegment?.trim() ||
-						candidates.find((c) => c.canonicalServer === explicitCanon)?.tool ||
-						"",
-				}
-			: undefined) ??
-		(() => {
-			const c = candidates.find((item) => DEFAULT_WRITE_APPROVAL_SET.has(item.canonicalServer));
-			if (c) return { server: c.canonicalServer, tool: meta?.toolNameSegment?.trim() || c.tool };
-			const truncated = matchTruncatedWriteApprovalServer(trimmed);
-			return truncated && DEFAULT_WRITE_APPROVAL_SET.has(truncated)
-				? { server: truncated, tool: meta?.toolNameSegment?.trim() ?? "" }
-				: undefined;
-		})();
+	const hit = resolveDesktopGuardTarget(trimmed, meta);
 	if (!hit) return undefined;
 	if (hasFocusStealInputParam(input)) {
 		return {

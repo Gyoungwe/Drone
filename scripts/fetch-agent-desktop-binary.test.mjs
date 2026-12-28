@@ -24,6 +24,7 @@ import {
 import {
 	AGENT_DESKTOP_MANIFEST,
 	AGENT_DESKTOP_VERSION,
+	assertAllowedDownloadUrl,
 	fetchAgentDesktopBinary,
 } from "./fetch-agent-desktop-binary.mjs";
 import { REPO_ROOT } from "./lib/script-utils.mjs";
@@ -113,7 +114,8 @@ test("fetchAgentDesktopBinary rejects tampered SHA-256 with zero residue and ext
 		res.end(serveTampered ? tampered : validArchive);
 	});
 	await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-	const url = `http://127.0.0.1:${server.address().port}/archive.tar.gz`;
+	const origin = `http://127.0.0.1:${server.address().port}`;
+	const url = `${origin}/archive.tar.gz`;
 	const cacheDir = join(dir, "cache");
 	const outPath = join(dir, "bin", "agent-desktop");
 	try {
@@ -124,6 +126,7 @@ test("fetchAgentDesktopBinary rejects tampered SHA-256 with zero residue and ext
 				cacheDir,
 				out: outPath,
 				urlOverride: url,
+				allowLoopbackOrigin: origin,
 				expectedSha256Override: expectedSha,
 			}),
 			/SHA-256 mismatch/,
@@ -138,6 +141,7 @@ test("fetchAgentDesktopBinary rejects tampered SHA-256 with zero residue and ext
 			cacheDir,
 			out: outPath,
 			urlOverride: url,
+			allowLoopbackOrigin: origin,
 			expectedSha256Override: expectedSha,
 		});
 		assert.equal(okRes.outPath, outPath);
@@ -145,6 +149,63 @@ test("fetchAgentDesktopBinary rejects tampered SHA-256 with zero residue and ext
 		if (process.platform !== "win32") assert.equal(statSync(outPath).mode & 0o777, 0o755);
 	} finally {
 		server.close();
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("fetchAgentDesktopBinary enforces HTTPS allowlist per redirect hop, max 5 redirects, and streaming size cap", async () => {
+	assert.throws(() => assertAllowedDownloadUrl("http://github.com/a/b"), /HTTPS/);
+	assert.throws(() => assertAllowedDownloadUrl("https://evil.example.com/a.tar.gz"), /not allowlisted/);
+	assert.ok(assertAllowedDownloadUrl("https://objects.githubusercontent.com/file.tar.gz"));
+
+	const dir = mkdtempSync(join(tmpdir(), "drone-fetch-sec-"));
+	try {
+		await assert.rejects(
+			fetchAgentDesktopBinary({
+				platform: "darwin",
+				arch: "arm64",
+				out: join(dir, "ad"),
+				fetchImpl: async () =>
+					new Response(null, { status: 302, headers: { location: "https://evil.example.com/pwn.tar.gz" } }),
+			}),
+			/not allowlisted/,
+		);
+
+		let hops = 0;
+		await assert.rejects(
+			fetchAgentDesktopBinary({
+				platform: "darwin",
+				arch: "arm64",
+				out: join(dir, "ad"),
+				fetchImpl: async () => {
+					hops += 1;
+					return new Response(null, {
+						status: 302,
+						headers: { location: `https://github.com/hop/${hops}` },
+					});
+				},
+			}),
+			/Exceeded maximum 5 redirects/,
+		);
+
+		const bigStream = new ReadableStream({
+			start(controller) {
+				controller.enqueue(new Uint8Array(600));
+				controller.enqueue(new Uint8Array(600));
+				controller.close();
+			},
+		});
+		await assert.rejects(
+			fetchAgentDesktopBinary({
+				platform: "darwin",
+				arch: "arm64",
+				out: join(dir, "ad"),
+				maxArchiveBytes: 1024,
+				fetchImpl: async () => new Response(bigStream, { status: 200 }),
+			}),
+			/exceeds 1024 byte limit/,
+		);
+	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}
 });
