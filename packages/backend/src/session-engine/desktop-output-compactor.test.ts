@@ -40,28 +40,26 @@ function makeCalculatorSnapshot(snapshotId: string, displayValue: string) {
 			app: "Calculator",
 			window: { id: "win-calc-1", title: "Calculator", bounds: { x: 100, y: 100, w: 320, h: 480 } },
 			tree: {
-				ref: `@${snapshotId}:e1`,
+				ref_id: `@${snapshotId}:e1`,
 				role: "window",
 				title: "Calculator",
-				enabled: true,
+				states: ["enabled", "visible"],
 				bounds: { x: 100, y: 100, w: 320, h: 480 },
 				children: [
 					{
-						ref: `@${snapshotId}:e2`,
+						ref_id: `@${snapshotId}:e2`,
 						role: "static_text",
 						name: "Display",
 						value: displayValue,
-						enabled: true,
+						states: ["enabled", "focused", "visible"],
 						bounds: { x: 110, y: 120, w: 300, h: 60 },
 						children: [],
 					},
 					...buttons.map((b, idx) => ({
-						ref: `@${snapshotId}:e${idx + 3}`,
+						ref_id: `@${snapshotId}:e${idx + 3}`,
 						role: "button",
 						title: b,
-						enabled: true,
-						focused: false,
-						selected: false,
+						states: ["enabled", "focusable", "visible"],
 						bounds: { x: 110 + (idx % 4) * 70, y: 200 + Math.floor(idx / 4) * 55, w: 64, h: 48 },
 						children: [],
 					})),
@@ -73,11 +71,10 @@ function makeCalculatorSnapshot(snapshotId: string, displayValue: string) {
 
 function makeFinderSnapshot(snapshotId: string) {
 	const rows = Array.from({ length: 28 }, (_, idx) => ({
-		ref: `@${snapshotId}:e${idx + 10}`,
+		...(idx === 27 ? { ref: `@${snapshotId}:e${idx + 10}` } : { ref_id: `@${snapshotId}:e${idx + 10}` }),
 		role: "row",
 		title: `experiment-sample-${idx + 1}.csv`,
-		enabled: true,
-		selected: idx === 0,
+		states: idx === 0 ? ["enabled", "selected", "visible", "selectable"] : ["enabled", "visible"],
 		bounds: { x: 240, y: 120 + idx * 24, w: 680, h: 22 },
 		metadata: { axSubrole: "AXOutlineRow", disclosed: false, index: idx },
 		children: [],
@@ -90,10 +87,10 @@ function makeFinderSnapshot(snapshotId: string) {
 			app: "Finder",
 			window: { id: "win-finder-1", title: "Documents" },
 			tree: {
-				ref: `@${snapshotId}:e1`,
+				ref_id: `@${snapshotId}:e1`,
 				role: "window",
 				title: "Documents",
-				enabled: true,
+				states: ["enabled", "visible"],
 				bounds: { x: 40, y: 40, w: 1024, h: 720 },
 				children: rows,
 			},
@@ -129,14 +126,17 @@ it("injects Electron-safe defaults on desktop_snapshot while respecting explicit
 	expect(nonSnapshot).toEqual({ app: "Finder" });
 });
 
-it("filters background Helper/WebKit/XPC processes in desktop_list_apps and shrinks output", () => {
+it("filters background presentation and Helper/WebKit/XPC processes in desktop_list_apps and shrinks output", () => {
 	const compactor = new DesktopOutputCompactor();
 	const rawApps = JSON.stringify({
 		ok: true,
 		command: "list-apps",
 		data: [
-			{ name: "Finder", bundle_id: "com.apple.finder", pid: 401 },
-			{ name: "Calculator", bundle_id: "com.apple.calculator", pid: 512 },
+			{ name: "Finder", bundle_id: "com.apple.finder", pid: 401, presentation: "foreground" },
+			{ name: "Calculator", bundle_id: "com.apple.calculator", pid: 512, presentation: "foreground" },
+			{ name: "Raycast", bundle_id: "com.raycast.macos", pid: 610, presentation: "accessory" },
+			{ name: "WindowServerDaemon", bundle_id: "com.apple.daemon", pid: 901, presentation: "background" },
+			{ name: "SystemAgent", bundle_id: "com.apple.sysagent", pid: 902, presentation: "prohibited" },
 			{ name: "Google Chrome Helper (Renderer)", bundle_id: "com.google.Chrome.helper", pid: 1001 },
 			{ name: "Google Chrome Helper (GPU)", bundle_id: "com.google.Chrome.helper", pid: 1002 },
 			{ name: "Electron Helper (Plugin)", bundle_id: "com.electron.helper", pid: 1003 },
@@ -147,42 +147,54 @@ it("filters background Helper/WebKit/XPC processes in desktop_list_apps and shri
 		],
 	});
 	const parsed = parseAndFilterDesktopApps(rawApps);
-	expect(parsed?.filteredCount).toBe(6);
-	expect(parsed?.apps.map((a) => a.name)).toEqual(["Finder", "Calculator", "Active Helper Window"]);
+	expect(parsed?.filteredCount).toBe(8);
+	expect(parsed?.apps.map((a) => a.name)).toEqual([
+		"Finder",
+		"Calculator",
+		"Raycast",
+		"Active Helper Window",
+	]);
 
 	const res = compactor.compactToolResult("mcp__agent_desktop__desktop_list_apps", {
 		isError: false,
 		content: [{ type: "text", text: rawApps }],
 	});
 	const text = firstText(res);
-	expect(text).toContain("已过滤 6 个后台辅助进程，共 3 个可用应用");
+	expect(text).toContain("已过滤 8 个后台辅助进程，共 4 个可用应用");
 	expect(text).toContain("- Finder (com.apple.finder) [pid=401]");
+	expect(text).not.toContain("WindowServerDaemon");
+	expect(text).not.toContain("SystemAgent");
 	expect(text).not.toContain("Google Chrome Helper");
-	expect(text.length).toBeLessThan(rawApps.length * 0.45);
+	expect(text.length).toBeLessThan(rawApps.length * 0.4);
 });
 
-it("compresses Calculator and Finder snapshots to <= 35% of raw JSON while preserving @snapshotID:eN refs and emitting incremental treeDiff", () => {
+it("compresses real ref_id+states snapshots by >=65% while preserving 100% of @snapshotID:eN refs and emitting incremental treeDiff", () => {
 	const compactor = new DesktopOutputCompactor();
-	const calc1 = makeCalculatorSnapshot("s1", "0");
+	const calc1 = makeCalculatorSnapshot("s3gkg32b4kizxa", "0");
 	const res1 = compactor.compactToolResult(
 		"mcp__agent_desktop__desktop_snapshot",
 		{ isError: false, content: [{ type: "text", text: calc1 }] },
 		{ app: "Calculator" },
 	);
 	const text1 = firstText(res1);
-	expect(Buffer.byteLength(text1, "utf8")).toBeLessThanOrEqual(Buffer.byteLength(calc1, "utf8") * 0.35);
-	expect(text1).toContain('@s1:e7 button "7" [enabled]');
-	expect(text1).toContain('@s1:e2 static_text "Display" val="0" [enabled]');
+	expect(text1.length).toBeLessThanOrEqual(calc1.length * 0.35);
+	for (let i = 1; i <= 21; i += 1) expect(text1).toContain(`@s3gkg32b4kizxa:e${i} `);
+	expect(text1).toContain('@s3gkg32b4kizxa:e7 button "7" [enabled]');
+	expect(text1).toContain('@s3gkg32b4kizxa:e2 static_text "Display" val="0" [enabled,focused]');
+	expect(text1).not.toContain("visible");
+	expect(text1).not.toContain("focusable");
 
-	const calc2 = makeCalculatorSnapshot("s2", "7");
+	const calc2 = makeCalculatorSnapshot("s3gkg32b4kizxb", "7");
 	const res2 = compactor.compactToolResult(
 		"mcp__agent_desktop__desktop_snapshot",
 		{ isError: false, content: [{ type: "text", text: calc2 }] },
 		{ app: "Calculator" },
 	);
 	const text2 = firstText(res2);
-	expect(text2).toContain("snapshot=s2 (diff vs s1: +0 added, ~1 changed, -0 removed)");
-	expect(text2).toContain('~   @s2:e2 static_text "Display" val="7" [enabled]');
+	expect(text2).toContain(
+		"snapshot=s3gkg32b4kizxb (diff vs s3gkg32b4kizxa: +0 added, ~1 changed, -0 removed)",
+	);
+	expect(text2).toContain('~   @s3gkg32b4kizxb:e2 static_text "Display" val="7" [enabled,focused]');
 	expect(text2.length).toBeLessThan(text1.length);
 
 	const finderRaw = makeFinderSnapshot("f1");
@@ -192,9 +204,9 @@ it("compresses Calculator and Finder snapshots to <= 35% of raw JSON while prese
 		{ app: "Finder" },
 	);
 	const finderText = firstText(finderRes);
-	expect(Buffer.byteLength(finderText, "utf8")).toBeLessThanOrEqual(
-		Buffer.byteLength(finderRaw, "utf8") * 0.35,
-	);
+	expect(finderText.length).toBeLessThanOrEqual(finderRaw.length * 0.35);
+	expect(finderText).toContain("@f1:e1 ");
+	for (let i = 10; i <= 37; i += 1) expect(finderText).toContain(`@f1:e${i} `);
 	expect(finderText).toContain('@f1:e10 row "experiment-sample-1.csv" [enabled,selected]');
 
 	compactor.clear();

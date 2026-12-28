@@ -3,6 +3,8 @@
 const DESKTOP_TOOL_RE = /^mcp__(?:agent[-_]desktop|computer[-_]use)__(.+)$/iu;
 const BACKGROUND_HELPER_RE =
 	/\bHelper\b|\(Renderer\)|\(GPU\)|\(Plugin\)|\(Networking\)|com\.apple\.WebKit\.|XPCService/i;
+const BACKGROUND_PRESENTATIONS = new Set(["background", "prohibited"]);
+const NOISE_NODE_STATES = new Set(["visible", "showing", "sensitive", "focusable", "selectable", "opaque"]);
 const SNAPSHOT_PREFIX_RE = /@[^:\s]+:/gu;
 const DEFAULT_SNAPSHOT_TIMEOUT_MS = 12_000;
 const MIN_SNAPSHOT_TIMEOUT_MS = 10_000;
@@ -66,6 +68,12 @@ export function applyDesktopSnapshotDefaults(toolName: string, input: unknown): 
 }
 
 export function isBackgroundHelperApp(raw: Record<string, unknown>): boolean {
+	if (
+		typeof raw.presentation === "string" &&
+		BACKGROUND_PRESENTATIONS.has(raw.presentation.trim().toLowerCase())
+	) {
+		return true;
+	}
 	if (raw.is_active === true || raw.active === true || raw.frontmost === true || raw.has_windows === true)
 		return false;
 	for (const key of ["name", "app_name", "appName", "title", "bundle_id", "bundleId"]) {
@@ -121,8 +129,13 @@ function collectNodeFlags(node: Record<string, unknown>): string[] {
 	else if (node.enabled === false) flags.push("disabled");
 	for (const k of ["focused", "selected", "checked", "expanded"]) if (node[k] === true) flags.push(k);
 	if (Array.isArray(node.states)) {
-		for (const s of node.states)
-			if (typeof s === "string" && s.trim() && !flags.includes(s.trim())) flags.push(s.trim());
+		for (const s of node.states) {
+			if (typeof s !== "string") continue;
+			const trimmed = s.trim();
+			if (trimmed && !NOISE_NODE_STATES.has(trimmed.toLowerCase()) && !flags.includes(trimmed)) {
+				flags.push(trimmed);
+			}
+		}
 	}
 	return flags;
 }
@@ -135,7 +148,8 @@ function flattenAxTree(node: unknown, depth: number, out: string[]): void {
 	const rec = asRecord(node);
 	if (!rec) return;
 	const role = cleanShort(rec.role ?? rec.type ?? rec.tag);
-	const ref = typeof rec.ref === "string" && rec.ref.trim() ? rec.ref.trim() : "";
+	const rawRef = rec.ref_id ?? rec.ref;
+	const ref = typeof rawRef === "string" && rawRef.trim() ? rawRef.trim() : "";
 	const label = cleanShort(rec.title ?? rec.name ?? rec.label ?? rec.description);
 	const val =
 		typeof rec.value === "string"
