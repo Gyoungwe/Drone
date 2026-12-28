@@ -97,10 +97,13 @@ export async function storeBotAvatar(ctx: NshHostContext, bot: BotDetail, rawAva
 	} else {
 		throw new NshHostError("INVALID_ARGS", "Invalid bot avatar");
 	}
+	if (bot.source !== "builtin" && bot.source !== "user") {
+		throw new NshHostError("INVALID_ARGS", "Read-only bot");
+	}
 	const useOverride = bot.source === "builtin" || bot.approval === "pending";
 	if (useOverride) {
 		await preferences(ctx).update((old) => {
-			const next: Record<string, string> = {};
+			const next = Object.create(null) as Record<string, string>;
 			for (const [k, v] of Object.entries(sanitizeAvatarOverrides(old.botAvatarOverrides))) {
 				if (k !== bot.id) next[k] = v;
 			}
@@ -111,12 +114,11 @@ export async function storeBotAvatar(ctx: NshHostContext, bot: BotDetail, rawAva
 		if (verified !== avatar) throw Error("Bot avatar preference verification failed");
 		return;
 	}
-	if (bot.source !== "user") throw new NshHostError("INVALID_ARGS", "Read-only bot");
 	const saved = await saveBot(ctx, { ...bot, avatar: avatar ?? undefined });
 	if ((saved.avatar ?? null) !== avatar) throw Error("Bot avatar verification failed");
 	await preferences(ctx).update((old) => {
 		if (!old.botAvatarOverrides || !Object.hasOwn(old.botAvatarOverrides, bot.id)) return old;
-		const next: Record<string, string> = {};
+		const next = Object.create(null) as Record<string, string>;
 		for (const [k, v] of Object.entries(sanitizeAvatarOverrides(old.botAvatarOverrides))) {
 			if (k !== bot.id) next[k] = v;
 		}

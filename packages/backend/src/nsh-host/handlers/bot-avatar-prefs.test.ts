@@ -10,6 +10,7 @@ import { parseFrontmatter } from "../../session-engine/sdk";
 import { isAllowedMobileRpc } from "../mobile-gateway/policy";
 import { preferences } from "../state";
 import type { BotSquadronMember, DroneSettingsSnapshot, NshHostContext } from "../types";
+import { resolveBotAvatar } from "./bot-models";
 import { createBotOps } from "./bots";
 import { createSettingsHandlers } from "./settings";
 
@@ -84,6 +85,17 @@ function buildInitialBotStore(
 				source: "user",
 				approval: "pending",
 				path: join(botsDir, "pending-bot.md"),
+			}),
+		],
+		[
+			"project-qc",
+			makeBot({
+				id: "project-qc",
+				name: "项目质控",
+				avatar: "butterfly",
+				source: "project",
+				approval: "pending",
+				path: join(botsDir, "project-qc.md"),
 			}),
 		],
 	]);
@@ -181,6 +193,9 @@ it("returns resolved avatar and isBuiltin in ops.listBots (normalizing butterfly
 	expect(byId.get("review")).toMatchObject({ avatar: "mantis", isBuiltin: true });
 	expect(byId.get("knowledge")).toMatchObject({ avatar: "ant", isBuiltin: true });
 	expect(byId.get("custom-lab")).toMatchObject({ avatar: "beetle", isBuiltin: false });
+	expect(byId.get("project-qc")).toMatchObject({ avatar: "dragonfly", isBuiltin: false });
+	expect(resolveBotAvatar(makeBot({ id: "toString" }), {})).toBe("bee");
+	expect(resolveBotAvatar(makeBot({ id: "constructor" }), {})).toBe("bee");
 });
 
 it("stores builtin and pending bot overrides in preferences without touching bundled .md or digest", async () => {
@@ -228,6 +243,9 @@ it("atomically writes and clears YAML frontmatter avatar for user custom bots", 
 	expect(cleared).toMatchObject({ id: "custom-lab", avatar: "bee", isBuiltin: false });
 	const parsedAfterClear = parseFrontmatter(await readFile(customPath, "utf8"));
 	expect(parsedAfterClear.frontmatter.avatar).toBeUndefined();
+	expect(parsedAfterClear.frontmatter.name).toBe("蛋白组学助手");
+	expect(parsedAfterClear.frontmatter.tools).toEqual(["read"]);
+	expect(parsedAfterClear.body.trim()).toBe("You are a proteomics specialist.");
 });
 
 it("fails closed on invalid avatar values, unknown botId, and prototype pollution keys", async () => {
@@ -249,9 +267,21 @@ it("fails closed on invalid avatar values, unknown botId, and prototype pollutio
 		await expect(setAvatar("main", badAvatar)).rejects.toMatchObject({ code: "INVALID_ARGS" });
 	}
 	await expect(setAvatar("non-existent-bot", "bee")).rejects.toMatchObject({ code: "NOT_FOUND" });
-	for (const protoKey of ["__proto__", "constructor", "prototype"]) {
-		await expect(setAvatar(protoKey, "bee")).rejects.toMatchObject({ code: "INVALID_ARGS" });
+	for (const badBotId of [
+		"__proto__",
+		"constructor",
+		"prototype",
+		"",
+		"   ",
+		null,
+		123,
+		["main"],
+		{ toString: () => "main" },
+		Object.create(null),
+	]) {
+		await expect(setAvatar(badBotId, "bee")).rejects.toMatchObject({ code: "INVALID_ARGS" });
 	}
+	await expect(setAvatar("project-qc", "mantis")).rejects.toMatchObject({ code: "INVALID_ARGS" });
 	expect(saveSpy).not.toHaveBeenCalled();
 });
 
@@ -279,9 +309,19 @@ it("persists botAvatarStyle and botAvatarLiveEyes via settings.patch without lea
 	await expect(
 		settingsOps["settings.patch"]?.({ botAvatarOverrides: { main: "ant" } }),
 	).rejects.toMatchObject({ code: "INVALID_ARGS" });
+	for (const badPatch of [null, 123, true, "", [], JSON.parse('{"__proto__":{"botAvatarStyle":"led"}}')]) {
+		await expect(settingsOps["settings.patch"]?.(badPatch)).rejects.toMatchObject({ code: "INVALID_ARGS" });
+	}
+	await expect(
+		settingsOps["settings.patch"]?.({ autoCompact: false, fastBrainEnabled: "yes" }),
+	).rejects.toMatchObject({ code: "INVALID_ARGS" });
 
 	const afterRejected = (await settingsOps["settings.get"]?.()) as DroneSettingsSnapshot;
-	expect(afterRejected).toMatchObject({ botAvatarStyle: "sticker", botAvatarLiveEyes: false });
+	expect(afterRejected).toMatchObject({
+		autoCompact: true,
+		botAvatarStyle: "sticker",
+		botAvatarLiveEyes: false,
+	});
 });
 
 it("blocks ops.setBotAvatar in mobile gateway policy for both readonly and collaborate modes", () => {

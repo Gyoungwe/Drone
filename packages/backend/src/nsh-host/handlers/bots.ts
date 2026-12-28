@@ -258,8 +258,8 @@ async function hydrateMembers(
 function botOperations(ctx: NshHostContext) {
 	const bots = () => botService(ctx);
 	async function detail(id: unknown) {
-		const rawId = String(id).trim();
-		if (rawId === "__proto__" || rawId === "constructor" || rawId === "prototype")
+		const rawId = typeof id === "string" ? id.trim() : "";
+		if (!rawId || rawId === "__proto__" || rawId === "constructor" || rawId === "prototype")
 			throw new NshHostError("INVALID_ARGS", "Invalid bot id");
 		const normalized = normalizeScheduleBotId(rawId);
 		const direct = await bots().get({ id: normalized });
