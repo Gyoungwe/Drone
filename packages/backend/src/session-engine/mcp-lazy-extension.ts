@@ -22,7 +22,11 @@ import {
 	selectWakeTargetsForCommand,
 } from "./mcp-lazy-matching";
 import { McpResourceToolAggregator } from "./mcp-lazy-resources";
-import { annotateComputerUsePermissionError } from "./mcp-managed-desktop";
+import {
+	applyDesktopSnapshotDefaults,
+	DesktopOutputCompactor,
+	handleManagedDesktopToolResult,
+} from "./mcp-managed-desktop";
 import { HostMcpTransportPool, hostMcpTransportPool } from "./mcp-transport-pool";
 import {
 	createMcpExtension,
@@ -39,7 +43,6 @@ import {
 export { isDeferredOnlyMcpServer } from "./mcp-lazy-matching";
 
 export interface LazyMcpExtensionOptions extends McpExtensionOptions {
-	/** Transport pool for idle TTL eviction and deterministic session/host cleanup. */
 	readonly transportPool?: HostMcpTransportPool;
 }
 
@@ -60,6 +63,7 @@ interface LazyMcpState {
 	readonly inFlightActivations: Map<string, Promise<void>>;
 	readonly subInstances: ActivatedSubInstance[];
 	readonly resources: McpResourceToolAggregator;
+	readonly desktopCompactor: DesktopOutputCompactor;
 	readonly eagerServerNames: Set<string>;
 	eagerServerCount: number;
 	projectConfig?: string;
@@ -212,7 +216,6 @@ function wrapMcpCommandHandler(
 		await baseHandler(args, ctx);
 	};
 }
-
 function createMainProxyPi(
 	pi: ExtensionAPI,
 	state: LazyMcpState,
@@ -236,6 +239,7 @@ function createMainProxyPi(
 						return target.on("session_start", async (ev, ctx) => {
 							await disposeAllSubInstances(state);
 							state.resources.unregisterOwner("main");
+							state.desktopCompactor.clear();
 							await pool.disposeScope(state.scopeId);
 							await handler(ev, ctx);
 						});
@@ -300,9 +304,10 @@ function attachLazyHooks(
 	options: LazyMcpExtensionOptions,
 ): void {
 	pi.on("tool_call", async (event, ctx) => {
+		applyDesktopSnapshotDefaults(event.toolName, event.input);
 		await handleLazyToolCall(pi, state, event, ctx, pool, options);
 	});
-	pi.on("tool_result", (event) => annotateComputerUsePermissionError(event.toolName, event));
+	pi.on("tool_result", (event) => handleManagedDesktopToolResult(event, state.desktopCompactor));
 
 	const baseLoadConfig = options.loadConfig;
 	const innerFactory = createMcpExtension({
@@ -364,12 +369,12 @@ function attachLazyHooks(
 	pi.on("session_shutdown", async () => {
 		state.lazyPending.clear();
 		state.inFlightActivations.clear();
+		state.desktopCompactor.clear();
 		await disposeAllSubInstances(state);
 		state.resources.unregisterOwner("main");
 		await pool.disposeScope(state.scopeId);
 	});
 }
-
 /** Lazy MCP wrapper: defers `deferred`-only servers, preserves scope/resources across sub-instances, reaps idle transports. */
 export function createLazyMcpExtension(options: LazyMcpExtensionOptions = {}): ExtensionFactory {
 	const pool =
@@ -385,6 +390,7 @@ export function createLazyMcpExtension(options: LazyMcpExtensionOptions = {}): E
 			inFlightActivations: new Map(),
 			subInstances: [],
 			resources: new McpResourceToolAggregator(pi),
+			desktopCompactor: new DesktopOutputCompactor(),
 			eagerServerNames: new Set(),
 			eagerServerCount: 0,
 		};

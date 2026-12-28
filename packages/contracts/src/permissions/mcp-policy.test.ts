@@ -216,3 +216,28 @@ it("detects agent-desktop path segments & wrapper scripts (P0-1) and fails close
 		sessionOnly: true,
 	});
 });
+
+it("allows the 10 verified read-only agent-desktop v1.4.1 tools while keeping clipboard_get and trace_export ask+taint-denied", () => {
+	const readOnlyV141 = [
+		"desktop_is",
+		"desktop_list_surfaces",
+		"desktop_list_notifications",
+		"desktop_skills_list",
+		"desktop_skills_get",
+		"desktop_skills_path",
+		"desktop_session_list",
+		"desktop_trace_show",
+		"desktop_sandbox_status",
+		"desktop_sandbox_list",
+	];
+	for (const tool of readOnlyV141) {
+		const full = `mcp__agent_desktop__${tool}`;
+		expect(evaluateMcpToolPolicy(full)).toMatchObject({ action: "allow", sessionOnly: false });
+		expect(shouldHardDenyTaintedMcpWrite(full)).toBe(false);
+	}
+	for (const sensitive of ["desktop_clipboard_get", "desktop_trace_export"]) {
+		const full = `mcp__agent_desktop__${sensitive}`;
+		expect(evaluateMcpToolPolicy(full)).toMatchObject({ action: "ask", sessionOnly: true });
+		expect(shouldHardDenyTaintedMcpWrite(full)).toBe(true);
+	}
+});

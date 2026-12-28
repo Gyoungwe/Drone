@@ -19,6 +19,8 @@ export interface RouteHint {
 	named: string[];
 	/** The hint sentence the model received. */
 	text: string;
+	/** Explicit desktop-control intent detected strictly from the raw user prompt. */
+	desktopControlIntent?: boolean;
 }
 
 const SOURCES = new Set<RouteHintSource>(["rule", "jev", "named"]);
@@ -46,7 +48,16 @@ export function decodeRouteHint(details: unknown, text: unknown): RouteHint | un
 		typeof d.engine === "string" && ENGINES.has(d.engine as RouteHintEngine)
 			? (d.engine as RouteHintEngine)
 			: undefined;
-	return { domains, source, ...(engine ? { engine } : {}), confidence, named, text };
+	const desktopControlIntent = d.desktopControlIntent === true;
+	return {
+		domains,
+		source,
+		...(engine ? { engine } : {}),
+		confidence,
+		named,
+		text,
+		...(desktopControlIntent ? { desktopControlIntent: true } : {}),
+	};
 }
 
 /** A transcript row for a hint message, keyed by its timestamp (hints carry no id of their own). */

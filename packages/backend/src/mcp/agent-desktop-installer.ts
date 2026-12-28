@@ -23,6 +23,7 @@ export const AGENT_DESKTOP_META_FILENAME = "agent-desktop.meta.json";
 export const MAX_AGENT_DESKTOP_ARCHIVE_BYTES = 16 * 1024 * 1024;
 const DOWNLOAD_STALL_TIMEOUT_MS = 45_000;
 const DOWNLOAD_TOTAL_TIMEOUT_MS = 60_000;
+const PROGRESS_THROTTLE_MS = 100;
 
 export interface AgentDesktopMeta {
 	readonly schemaVersion: 1;
@@ -49,6 +50,7 @@ export interface InstallAgentDesktopOptions {
 	readonly allowLoopbackBaseUrl?: string;
 	readonly downloadUrlOverride?: string;
 	readonly expectedSha256Override?: string;
+	readonly now?: () => number;
 }
 
 export interface InstallAgentDesktopResult {
@@ -167,7 +169,24 @@ export async function installAgentDesktopBinary(
 
 	const expectedSha256 = (options.expectedSha256Override ?? target.sha256).toLowerCase();
 	const downloadUrl = options.downloadUrlOverride ?? target.url;
-	options.onProgress?.({ state: "downloading", progressPct: 0 });
+	const now = options.now ?? Date.now;
+	let lastState: ComputerUseInstallState | undefined;
+	let lastPct: number | undefined;
+	let lastEmitAt = -Infinity;
+	const emitProgress = (progress: AgentDesktopInstallProgress): void => {
+		const ts = now();
+		const stageChanged = progress.state !== lastState;
+		const pct = progress.progressPct;
+		const boundary = pct === 0 || pct === 100;
+		const pctChangedAfterWindow = pct !== lastPct && ts - lastEmitAt >= PROGRESS_THROTTLE_MS;
+		if (!stageChanged && !boundary && !pctChangedAfterWindow) return;
+		if (!stageChanged && pct === lastPct) return;
+		lastState = progress.state;
+		lastPct = pct;
+		lastEmitAt = ts;
+		options.onProgress?.(progress);
+	};
+	emitProgress({ state: "downloading", progressPct: 0 });
 
 	const archiveBytes = await fetchAllowlistedBytes(downloadUrl, {
 		fetchImpl: options.fetchImpl,
@@ -179,11 +198,11 @@ export async function installAgentDesktopBinary(
 		onProgress: (loaded, total) => {
 			const denom = total && total > 0 ? total : target.sizeBytes;
 			const pct = Math.min(99, Math.max(0, Math.round((loaded / denom) * 100)));
-			options.onProgress?.({ state: "downloading", progressPct: pct });
+			emitProgress({ state: "downloading", progressPct: pct });
 		},
 	});
 
-	options.onProgress?.({ state: "verifying", progressPct: 100 });
+	emitProgress({ state: "verifying", progressPct: 100 });
 	const actualArchiveSha = sha256Hex(archiveBytes);
 	if (!verifySha256Equal(actualArchiveSha, expectedSha256)) {
 		throw new NshHostError(
@@ -202,7 +221,7 @@ export async function installAgentDesktopBinary(
 		archiveSha256: actualArchiveSha,
 		signal: options.signal,
 	});
-	options.onProgress?.({ state: "ready", progressPct: 100 });
+	emitProgress({ state: "ready", progressPct: 100 });
 	return result;
 }
 

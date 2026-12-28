@@ -193,66 +193,87 @@ describe("P0-3 structured computerUseAction across tool_result, toolStep & repla
 	});
 });
 
-describe("P0-1 & P0-4 RPC contract, opSeq race protection & single-entry toggle", () => {
-	it("invokes permissions & list-windows without --json, handles error envelopes and empty arrays, and rejects settings.patch computerUseEnabled", async () => {
-		const agentDir = makeTmp();
-		installManagedBin(agentDir, "darwin");
-		const execFileImpl = vi.fn(async (_cmd: string, args: readonly string[]) => {
-			expect(args).not.toContain("--json");
-			if (args[0] === "permissions") {
-				return {
-					stdout: JSON.stringify({
-						ok: true,
-						command: "permissions",
-						data: { accessibility: { state: "granted" }, screen_recording: { state: "granted" } },
-					}),
-					stderr: "",
-				};
-			}
-			if (args[0] === "list-windows") {
-				return {
-					stdout: JSON.stringify({ ok: true, command: "list-windows", data: [] }),
-					stderr: "",
-				};
-			}
-			return { stdout: "", stderr: "" };
-		});
-		const ctx = makeCtx(agentDir);
-		const handlers = createComputerUseHandlers(ctx, {
-			platform: "darwin",
-			arch: process.arch === "x64" ? "x64" : "arm64",
-			execPath: "/usr/bin/node",
-			execFileImpl,
-		});
-		const emptyOk = (await handlers["settings.testComputerUse"]?.()) as { ok: boolean; windowCount?: number };
-		expect(emptyOk).toMatchObject({ ok: true, windowCount: 0 });
+const GRANTED_PERMS_STDOUT = {
+	stdout: JSON.stringify({
+		ok: true,
+		command: "permissions",
+		data: { accessibility: { state: "granted" }, screen_recording: { state: "granted" } },
+	}),
+	stderr: "",
+};
 
-		const failHandlers = createComputerUseHandlers(ctx, {
-			platform: "darwin",
-			arch: process.arch === "x64" ? "x64" : "arm64",
-			execPath: "/usr/bin/node",
-			execFileImpl: vi.fn(async (_cmd: string, args: readonly string[]) =>
-				args[0] === "permissions"
-					? {
-							stdout: JSON.stringify({
-								ok: true,
-								data: { accessibility: { state: "granted" }, screen_recording: { state: "granted" } },
-							}),
-							stderr: "",
-						}
-					: { stdout: JSON.stringify({ ok: false, error: "failed" }), stderr: "" },
-			),
-		});
-		const errRes = (await failHandlers["settings.testComputerUse"]?.()) as {
-			ok: boolean;
-			errorCode?: string;
-		};
-		expect(errRes).toMatchObject({ ok: false, errorCode: "probe_failed" });
+it("probes via list-apps (avoiding root GUI list-windows PERM_DENIED) and filters Helpers", async () => {
+	const agentDir = makeTmp();
+	installManagedBin(agentDir, "darwin");
+	const execFileImpl = vi.fn(async (_cmd: string, args: readonly string[]) => {
+		expect(args).not.toContain("--json");
+		if (args[0] === "permissions") return GRANTED_PERMS_STDOUT;
+		if (args[0] === "list-windows") {
+			throw new Error("PERM_DENIED (process_identity_permission): easytier-gui root PID");
+		}
+		if (args[0] === "list-apps") {
+			return {
+				stdout: JSON.stringify({
+					ok: true,
+					command: "list-apps",
+					data: [
+						{ name: "Finder", bundle_id: "com.apple.finder", pid: 100 },
+						{ name: "Calculator", bundle_id: "com.apple.calculator", pid: 101 },
+						{ name: "Chrome Helper (Renderer)", bundle_id: "com.google.Chrome.helper", pid: 102 },
+						{ name: "WebKit Networking", bundle_id: "com.apple.WebKit.Networking", pid: 103 },
+					],
+				}),
+				stderr: "",
+			};
+		}
+		return { stdout: "", stderr: "" };
+	});
+	const handlers = createComputerUseHandlers(makeCtx(agentDir), {
+		platform: "darwin",
+		arch: process.arch === "x64" ? "x64" : "arm64",
+		execPath: "/usr/bin/node",
+		execFileImpl,
+	});
+	expect(await handlers["settings.testComputerUse"]?.()).toMatchObject({ ok: true, appCount: 2 });
+});
 
-		const settingsHandlers = createSettingsHandlers(ctx);
-		await expect(settingsHandlers["settings.patch"]?.({ computerUseEnabled: false })).rejects.toMatchObject({
-			code: "INVALID_ARGS",
-		});
+it("sanitizes probe failure paths, reports corrupted effectiveEnabled=false, and rejects settings.patch computerUseEnabled", async () => {
+	const agentDir = makeTmp();
+	installManagedBin(agentDir, "darwin");
+	const ctx = makeCtx(agentDir);
+	const failHandlers = createComputerUseHandlers(ctx, {
+		platform: "darwin",
+		arch: process.arch === "x64" ? "x64" : "arm64",
+		execPath: "/usr/bin/node",
+		execFileImpl: vi.fn(async (_cmd: string, args: readonly string[]) => {
+			if (args[0] === "permissions") return GRANTED_PERMS_STDOUT;
+			throw new Error("Command failed: /Users/secret/.pi/agent/drone/bin/agent-desktop list-apps");
+		}),
+	});
+	const errRes = (await failHandlers["settings.testComputerUse"]?.()) as {
+		ok: boolean;
+		errorCode?: string;
+		message: string;
+	};
+	expect(errRes).toMatchObject({ ok: false, errorCode: "probe_failed" });
+	expect(errRes.message).not.toMatch(/[/\\]/u);
+
+	mkdirSync(join(agentDir, "drone", "nsh"), { recursive: true });
+	writeFileSync(
+		join(agentDir, "drone", "nsh", "settings.json"),
+		JSON.stringify({ computerUseEnabled: true }),
+	);
+	writeFileSync(managedAgentDesktopBinaryPath(agentDir, "darwin"), "tampered-bytes", { mode: 0o755 });
+	expect(resolveEffectiveComputerUseEnabled(true, "corrupted")).toBe(false);
+	expect(resolveEffectiveComputerUseEnabled(undefined, "corrupted")).toBe(false);
+	expect(await failHandlers["settings.getComputerUseStatus"]?.()).toMatchObject({
+		binarySource: "corrupted",
+		effectiveEnabled: false,
+	});
+
+	const settingsHandlers = createSettingsHandlers(ctx);
+	await expect(settingsHandlers["settings.patch"]?.({ computerUseEnabled: false })).rejects.toMatchObject({
+		code: "INVALID_ARGS",
 	});
 });
 

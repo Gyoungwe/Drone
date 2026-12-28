@@ -330,3 +330,45 @@ describe("P0-2 batch PM-192 guard and audit redaction", () => {
 		}
 	});
 });
+
+it("hard-blocks desktop_open_system_surface and assigned focus flags in desktop_batch under default and fullAccess", async () => {
+	const agentDir = makeTmp();
+	const cases: Array<{ toolName: string; input: Record<string, unknown> }> = [
+		{
+			toolName: "mcp__agent_desktop__desktop_open_system_surface",
+			input: { surface: "notification_center" },
+		},
+		{ toolName: "mcp__computer_use__open_system_surface", input: { surface: "control_center" } },
+		{
+			toolName: "mcp__agent_desktop__desktop_batch",
+			input: { commands: [{ cmd: "launch", args: ["--activate=true", "Calculator"] }] },
+		},
+		{
+			toolName: "mcp__agent_desktop__desktop_batch",
+			input: { commands: [{ cmd: "click", args: ["--focus=1"] }] },
+		},
+		{
+			toolName: "mcp__agent_desktop__desktop_batch",
+			input: { commands: [{ cmd: "click", args: ["--raise=yes"] }] },
+		},
+		{
+			toolName: "mcp__agent_desktop__desktop_batch",
+			input: { commands: [{ cmd: "click", args: ["--bring-to-front=true"] }] },
+		},
+	];
+	for (const c of cases) {
+		expect(evaluateDesktopFocusStealPolicy(c.toolName, c.input)?.block).toBe(true);
+		for (const mode of ["default", "fullAccess"] as const) {
+			const confirm = vi.fn(async () => true);
+			const deps = makeDeps(agentDir, { getMode: () => mode, confirm });
+			const res = await evaluatePermissionCall(
+				{ type: "tool_call", toolCallId: "tc-p1-2", toolName: c.toolName, input: c.input } as ToolCallEvent,
+				makeCtx(agentDir),
+				deps,
+			);
+			expect(res?.block).toBe(true);
+			expect(res?.reason).toContain("PM-192");
+			expect(confirm).not.toHaveBeenCalled();
+		}
+	}
+});

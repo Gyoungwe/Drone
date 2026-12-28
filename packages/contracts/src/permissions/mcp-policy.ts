@@ -71,6 +71,16 @@ const READ_ONLY_MCP_TOOL_NAMES: ReadonlySet<string> = new Set([
 	"read_tree",
 	"version",
 	"health",
+	"is",
+	"list_surfaces",
+	"list_notifications",
+	"skills_list",
+	"skills_get",
+	"skills_path",
+	"session_list",
+	"trace_show",
+	"sandbox_status",
+	"sandbox_list",
 ]);
 
 const EXPLICIT_WRITE_MCP_TOOL_NAMES: ReadonlySet<string> = new Set([
@@ -101,6 +111,7 @@ const EXPLICIT_WRITE_MCP_TOOL_NAMES: ReadonlySet<string> = new Set([
 	"activate",
 	"raise",
 	"bring_to_front",
+	"open_system_surface",
 	"batch",
 	"write",
 	"delete",

@@ -225,3 +225,57 @@ describe("agent-desktop-installer happy path", () => {
 		});
 	});
 });
+
+describe("agent-desktop-installer progress throttling", () => {
+	it("throttles high-frequency chunk download progress callbacks (>=100ms + pct change) while preserving start/end states", async () => {
+		const agentDir = makeTmp();
+		const payload = Buffer.alloc(4096, 0x61);
+		const archive = buildTarGz([{ name: "agent-desktop", content: payload }]);
+		const expectedSha = createHash("sha256").update(archive).digest("hex");
+		const chunks: Uint8Array[] = [];
+		const chunkCount = 200;
+		const step = Math.max(1, Math.ceil(archive.length / chunkCount));
+		for (let offset = 0; offset < archive.length; offset += step) {
+			chunks.push(archive.subarray(offset, Math.min(archive.length, offset + step)));
+		}
+		// Pad with 0-byte progress chunks if archive compressed very tightly to ensure 200 pulls
+		while (chunks.length < chunkCount) chunks.push(new Uint8Array(0));
+
+		let fakeNow = 1_000;
+		const fetchImpl = async () => {
+			let idx = 0;
+			const body = new ReadableStream<Uint8Array>({
+				pull(controller) {
+					if (idx >= chunks.length) {
+						controller.close();
+						return;
+					}
+					fakeNow += 5; // 200 chunks * 5ms = 1000ms total (~10 throttled ticks max)
+					controller.enqueue(chunks[idx++] as Uint8Array);
+				},
+			});
+			return new Response(body, {
+				status: 200,
+				headers: { "Content-Length": String(archive.length) },
+			});
+		};
+
+		const events: Array<{ state: string; progressPct?: number }> = [];
+		await installAgentDesktopBinary({
+			agentDir,
+			platform: "darwin",
+			arch: "arm64",
+			allowLoopbackBaseUrl: "http://127.0.0.1:9999",
+			downloadUrlOverride: "http://127.0.0.1:9999/agent-desktop.tar.gz",
+			expectedSha256Override: expectedSha,
+			fetchImpl,
+			now: () => fakeNow,
+			onProgress: (p) => events.push({ state: p.state, progressPct: p.progressPct }),
+		});
+
+		expect(events.length).toBeLessThanOrEqual(25);
+		expect(events[0]).toEqual({ state: "downloading", progressPct: 0 });
+		expect(events.some((e) => e.state === "verifying" && e.progressPct === 100)).toBe(true);
+		expect(events.at(-1)).toEqual({ state: "ready", progressPct: 100 });
+	});
+});
