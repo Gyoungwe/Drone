@@ -2,7 +2,7 @@ import type { RouteHint, SessionMessage, SubagentPanelRun } from "@drone/shared"
 import { CAPABILITY_LOADED_TYPE, capabilityLoadedEntries } from "../session/custom-entries";
 import {
 	extractComputerUseAction,
-	shouldPromptComputerUseInstall,
+	shouldPromptDesktopInstallForRoute,
 } from "../session-engine/mcp-managed-desktop";
 import type { ChatMessage, SubagentHandoffSnapshot as Child, ProcessTraceStep as Step } from "./client-types";
 import { resolveSessionCommentRefs, stripArtifactReviewCommentsBlock } from "./handlers/session-comments";
@@ -224,9 +224,7 @@ export function routing(route: RouteHint & { latencyMs?: number }, agentDir?: st
 		typeof route.latencyMs === "number" && Number.isFinite(route.latencyMs) && route.latencyMs >= 0
 			? Math.round(route.latencyMs)
 			: undefined;
-	const install = Boolean(
-		agentDir && route.domains.includes("external-apps") && shouldPromptComputerUseInstall(agentDir, cwd),
-	);
+	const install = shouldPromptDesktopInstallForRoute(route, agentDir, cwd);
 	return {
 		id: "route",
 		kind: "jev",

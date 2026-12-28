@@ -130,6 +130,21 @@ export function isOverriddenByUserMcpJson(agentDir: string, cwd?: string): boole
 	return false;
 }
 
+const EXPLICIT_DESKTOP_INTENT_RE =
+	/agent[-_ ]?desktop|computer[-_ ]?use|desktop[-_ ]?control|桌面操控|桌面控制|操作桌面|操控桌面|控制桌面|本地桌面|桌面应用|窗口树/iu;
+const EXPLICIT_DESKTOP_NAMED_SET = new Set(["desktop-computer-use", "agent-desktop", "computer-use"]);
+
+/** True only when an `external-apps` route explicitly targets desktop control (not Notion/Linear/browser). */
+export function isExplicitDesktopRouteIntent(route: {
+	readonly domains: readonly string[];
+	readonly named?: readonly string[];
+	readonly text?: string;
+}): boolean {
+	if (!route.domains.includes("external-apps")) return false;
+	if (route.named?.some((n) => EXPLICIT_DESKTOP_NAMED_SET.has(n.trim().toLowerCase()))) return true;
+	return typeof route.text === "string" && EXPLICIT_DESKTOP_INTENT_RE.test(route.text);
+}
+
 /**
  * True when an explicit desktop-control request should surface a structured `computerUseAction: "install"`
  * prompt (0 subprocesses spawned): not explicitly disabled, not overridden in user `mcp.json`, and binary
@@ -145,6 +160,16 @@ export function shouldPromptComputerUseInstall(
 	if (isOverriddenByUserMcpJson(agentDir, cwd)) return false;
 	const resolved = resolveManagedAgentDesktopBinary({ ...options, agentDir });
 	return resolved.source === "missing" || resolved.source === "corrupted";
+}
+
+export function shouldPromptDesktopInstallForRoute(
+	route: { readonly domains: readonly string[]; readonly named?: readonly string[]; readonly text?: string },
+	agentDir?: string,
+	cwd?: string,
+): boolean {
+	return Boolean(
+		agentDir && isExplicitDesktopRouteIntent(route) && shouldPromptComputerUseInstall(agentDir, cwd),
+	);
 }
 
 /**
