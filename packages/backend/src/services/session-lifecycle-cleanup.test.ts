@@ -9,7 +9,7 @@ import { SessionRegistry } from "../session/registry";
 import type { SessionTraces } from "../session/traces";
 import type { EventBus } from "../session-engine/sdk";
 import { ApprovalService } from "./approvals";
-import { closeSessionOnHost } from "./session-composition";
+import { closeSessionOnHost, disposeSessionHost } from "./session-composition";
 import { type SessionConstructionHost, SessionConstructionService } from "./session-construction";
 import { type SessionControlHost, SessionControlService } from "./session-control";
 import type { SessionHost } from "./session-host";
@@ -138,6 +138,69 @@ describe("session cleanup & preflight rollback", () => {
 		expect(fx.activeEventBuses.has(fx.bus)).toBe(false);
 		expect(fx.tracesStop).toHaveBeenCalledWith("sess-fail");
 		expect(fx.engineDispose).toHaveBeenCalledWith(fx.fakeSession);
+	});
+});
+
+function buildDisposeHostFixture(
+	sessionEngine: { dispose: () => Promise<void>; disposeModelRuntime: () => Promise<void> },
+	registry = new SessionRegistry(),
+) {
+	const knowledgeDispose = vi.fn(async () => undefined);
+	const runtimeDispose = vi.fn(async () => undefined);
+	const tracesDisposeAll = vi.fn();
+	const host = {
+		registry,
+		modelWait: { dispose: vi.fn() },
+		sessionEngine,
+		harness: { knowledge: { dispose: knowledgeDispose } },
+		getEventService: () => ({ clear: vi.fn() }),
+		approvals: { dispose: vi.fn() },
+		askGates: new Map<string, Set<AskGate>>(),
+		sessionPermissions: { dispose: vi.fn() },
+		askHandlers: new Map(),
+		trustHandlers: new Map(),
+		askResolvedHandlers: new Map(),
+		loginHandlers: new Map(),
+		activeEventBuses: new Set(),
+		projectTrust: { dispose: vi.fn() },
+		traces: { disposeAll: tracesDisposeAll },
+		runtime: { dispose: runtimeDispose },
+	} as unknown as SessionHost;
+	return { host, knowledgeDispose, runtimeDispose, tracesDisposeAll };
+}
+
+describe("disposeSessionHost ModelRuntime resilience", () => {
+	it("continues remaining host cleanup when disposeModelRuntime throws during disposeSessionHost", async () => {
+		const disposeModelRuntime = vi.fn(async () => {
+			throw new Error("credential settle failed");
+		});
+		const fx = buildDisposeHostFixture({ dispose: vi.fn(async () => undefined), disposeModelRuntime });
+
+		await expect(disposeSessionHost(fx.host)).resolves.toBeUndefined();
+		expect(disposeModelRuntime).toHaveBeenCalledOnce();
+		expect(fx.knowledgeDispose).toHaveBeenCalledOnce();
+		expect(fx.tracesDisposeAll).toHaveBeenCalledOnce();
+		expect(fx.runtimeDispose).toHaveBeenCalledOnce();
+	});
+
+	it("still retires ModelRuntime and finishes host cleanup when registry.disposeAll rejects", async () => {
+		const registry = new SessionRegistry();
+		const session = { sessionId: "sess-err", sessionFile: undefined } as unknown as AgentSession;
+		registry.add({ session, cwd: "/tmp", unsubscribe: vi.fn() });
+		const disposeModelRuntime = vi.fn(async () => undefined);
+		const fx = buildDisposeHostFixture(
+			{
+				dispose: vi.fn(async () => {
+					throw new Error("session dispose boom");
+				}),
+				disposeModelRuntime,
+			},
+			registry,
+		);
+
+		await expect(disposeSessionHost(fx.host)).rejects.toThrow("Session shutdown failed");
+		expect(disposeModelRuntime).toHaveBeenCalledOnce();
+		expect(fx.runtimeDispose).toHaveBeenCalledOnce();
 	});
 });
 

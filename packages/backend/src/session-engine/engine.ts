@@ -26,24 +26,34 @@ export class SessionEngine {
 	private readonly disposals = new WeakMap<AgentSession, Promise<void>>();
 	private modelRuntime: ModelRuntime | undefined;
 	private modelPromise: Promise<ModelRuntime> | undefined;
+	private modelDisposal: Promise<void> | undefined;
 
 	async getModelRuntime(): Promise<ModelRuntime> {
 		if (this.modelRuntime) return this.modelRuntime;
 		if (!this.modelPromise) {
 			const credentials = createAntigravityCompatCredentialStore(createFileAuthCredentialStore());
-			this.modelPromise = ModelRuntime.create({ credentials })
+			const created = ModelRuntime.create({ credentials })
 				.then(async (runtime) => {
-					await registerProviderEntries(runtime, this.providerEntries());
-					return runtime;
+					try {
+						await registerProviderEntries(runtime, this.providerEntries());
+						return runtime;
+					} catch (error) {
+						await runtime.dispose?.().catch(() => undefined);
+						throw error;
+					}
 				})
 				.catch((error: unknown) => {
-					this.modelPromise = undefined;
+					if (this.modelPromise === created) this.modelPromise = undefined;
 					throw error;
 				});
+			this.modelPromise = created;
 		}
 		const promise = this.modelPromise;
 		const runtime = await promise;
-		if (this.modelPromise === promise) this.modelRuntime = runtime;
+		if (this.modelPromise !== promise) {
+			throw new Error("ModelRuntime disposed during initialization");
+		}
+		this.modelRuntime = runtime;
 		return runtime;
 	}
 
@@ -56,10 +66,24 @@ export class SessionEngine {
 	async disposeModelRuntime(): Promise<void> {
 		const pending = this.modelPromise;
 		const cached = this.modelRuntime;
+		if (!pending && !cached) {
+			await this.modelDisposal;
+			return;
+		}
 		this.modelRuntime = undefined;
 		this.modelPromise = undefined;
-		const runtime = cached ?? (await pending?.catch(() => undefined));
-		await runtime?.dispose();
+		const previousDisposal = this.modelDisposal;
+		const disposal = (async () => {
+			await previousDisposal?.catch(() => undefined);
+			const runtime = cached ?? (await pending?.catch(() => undefined));
+			await runtime?.dispose();
+		})();
+		this.modelDisposal = disposal;
+		try {
+			await disposal;
+		} finally {
+			if (this.modelDisposal === disposal) this.modelDisposal = undefined;
+		}
 	}
 
 	/** Session lifecycle operations stay behind the SDK boundary. */
