@@ -15,6 +15,7 @@ import type {
 	PluginsToggleResult,
 } from "@gyoungwe/drone-contracts/nsh-protocol";
 import { expect, it } from "vitest";
+import { getSciencePack, resolveScienceCacheDir } from "../../plugins";
 import { isAllowedMobileRpc } from "../mobile-gateway/policy";
 import { createNshRouter } from "../router";
 import type { NshHostContext } from "../types";
@@ -25,6 +26,13 @@ async function makeCtx(onTestFinished: (fn: () => Promise<void> | void) => void)
 	const cwd = join(root, "project");
 	await mkdir(agentDir, { recursive: true });
 	await mkdir(cwd, { recursive: true });
+	// Seed offline local cache for the builtin literature pack so CI never hits GitHub.
+	const cacheDir = resolveScienceCacheDir(agentDir);
+	for (const skillId of getSciencePack("literature")?.skills ?? []) {
+		const skillDir = join(cacheDir, "skills", skillId);
+		await mkdir(skillDir, { recursive: true });
+		await writeFile(join(skillDir, "SKILL.md"), `---\nname: ${skillId}\n---\n# ${skillId}\n`);
+	}
 	const closeHooks: Array<() => void> = [];
 	onTestFinished(async () => {
 		for (const fn of closeHooks) fn();
