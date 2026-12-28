@@ -15,7 +15,7 @@ import { mapSessionMessages, toolStep } from "../nsh-host/conversation-trace";
 import { createComputerUseHandlers } from "../nsh-host/handlers/computer-use";
 import { createSettingsHandlers } from "../nsh-host/handlers/settings";
 import type { NshHostContext } from "../nsh-host/types";
-import { matchLazyServersForQuery } from "./mcp-lazy-matching";
+import { matchLazyServerForToolName, matchLazyServersForQuery } from "./mcp-lazy-matching";
 import {
 	annotateComputerUsePermissionError,
 	mergeManagedAgentDesktopServer,
@@ -142,6 +142,9 @@ describe("mcp-managed-desktop diskless injection, fail-closed prefs & deduplicat
 		>;
 		expect(matchLazyServersForQuery("", [managed], pi)).toEqual([]);
 		expect(matchLazyServersForQuery("pubmed literature", [managed], pi)).toEqual([]);
+		expect(matchLazyServersForQuery("style guide", [managed], pi)).toEqual([]);
+		expect(matchLazyServerForToolName("list_mcp_resources", [managed], {})).toEqual([]);
+		expect(matchLazyServersForQuery("gui control", [managed], pi)).toEqual([managed]);
 		expect(matchLazyServersForQuery("桌面应用", [managed], pi)).toEqual([managed]);
 		expect(matchLazyServersForQuery("agent-desktop", [managed], pi)).toEqual([managed]);
 	});
@@ -152,7 +155,9 @@ describe("P0-3 structured computerUseAction across tool_result, toolStep & repla
 		expect(
 			annotateComputerUsePermissionError("mcp__agent_desktop__desktop_snapshot", {
 				isError: false,
-				content: [{ type: "text", text: "window text mentioning ax_not_granted" }],
+				content: [
+					{ type: "text", text: "window text mentioning ax_not_granted and COMPUTER_USE_BINARY_MISSING" },
+				],
 			}),
 		).toBeUndefined();
 

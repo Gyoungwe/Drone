@@ -292,6 +292,7 @@ describe("P0-2 batch PM-192 guard and audit redaction", () => {
 		const auditRecord = vi.fn();
 		const badBatches = [
 			{ commands_json: JSON.stringify([{ cmd: "focus-window", secret: "TOP_SECRET_VALUE" }]) },
+			{ commands_json: JSON.stringify([{ cmd: "snapshot", action: "focus-window" }]) },
 			{ commands_json: "{invalid-json" },
 			{ commands_json: "[]" },
 			{ commands: Array.from({ length: 33 }, () => ({ cmd: "snapshot" })) },

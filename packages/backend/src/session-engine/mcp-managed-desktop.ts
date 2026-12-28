@@ -131,6 +131,23 @@ export function isOverriddenByUserMcpJson(agentDir: string, cwd?: string): boole
 }
 
 /**
+ * True when an explicit desktop-control request should surface a structured `computerUseAction: "install"`
+ * prompt (0 subprocesses spawned): not explicitly disabled, not overridden in user `mcp.json`, and binary
+ * is `missing` or `corrupted`.
+ */
+export function shouldPromptComputerUseInstall(
+	agentDir: string,
+	cwd?: string,
+	options: AgentDesktopCommandOptions = {},
+): boolean {
+	if (!agentDir) return false;
+	if (readPersistedComputerUseEnabled(agentDir) === false) return false;
+	if (isOverriddenByUserMcpJson(agentDir, cwd)) return false;
+	const resolved = resolveManagedAgentDesktopBinary({ ...options, agentDir });
+	return resolved.source === "missing" || resolved.source === "corrupted";
+}
+
+/**
  * In-memory managed `agent-desktop` virtual `McpServerEntry` injector.
  * Never writes `mcp.json`; deduplicates against user-configured desktop entries (including `enabled: false`).
  */
@@ -212,7 +229,7 @@ export function annotateComputerUsePermissionError(
 	if (!text) return undefined;
 	let action: ComputerUseAction | null = null;
 	let label = "";
-	if (MISSING_BIN_RE.test(text)) {
+	if (isErr && MISSING_BIN_RE.test(text)) {
 		action = "install";
 		label = "桌面操控引擎尚未安装，请前往「设置 → 外观与桌面 → 桌面操控」一键下载启用，请勿继续重试。";
 	} else if (isErr && AX_DENIED_RE.test(text)) {

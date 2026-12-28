@@ -6,6 +6,7 @@ import type {
 } from "@drone/shared";
 import { extractTodos, newPromptIds, TODO_TOOL_NAME } from "@drone/shared";
 import type { BackendServices } from "../create-backend";
+import { getAgentDir } from "../session-engine/sdk";
 import { attachActivityToTrace, SessionActivityTracker } from "./activity-classifier";
 import {
 	capabilityStep,
@@ -137,8 +138,10 @@ function mapMessageEnd(
 	blockId: number,
 	message: Extract<SessionEvent, { type: "message_end" }>["message"],
 	state: SessionTraceState,
+	agentDir?: string,
+	cwd?: string,
 ): ProcessTraceStep | null {
-	const routeStep = routeHintStep(message);
+	const routeStep = routeHintStep(message, agentDir, cwd);
 	if (routeStep) return routeStep;
 	if (message.role === "assistant" && message.stopReason === "error")
 		return modelErrorStep(message.errorMessage);
@@ -184,6 +187,8 @@ function mapSessionEvent(
 	messageId: string,
 	blockId: number,
 	state: SessionTraceState,
+	agentDir?: string,
+	cwd?: string,
 ): TraceEvent | null {
 	const trace = (steps: ProcessTraceStep[], handoff?: SubagentHandoffSnapshot): TraceEvent =>
 		makeTraceEvent(sessionId, messageId, steps, handoff);
@@ -210,7 +215,7 @@ function mapSessionEvent(
 		return rawChild ? trace([], state.subagents.upsert(sessionId, rawChild)) : null;
 	}
 	if (event.type === "message_end") {
-		const step = mapMessageEnd(sessionId, messageId, blockId, event.message, state);
+		const step = mapMessageEnd(sessionId, messageId, blockId, event.message, state, agentDir, cwd);
 		return step ? trace([step]) : null;
 	}
 	if (event.type === "message_update") {
@@ -308,7 +313,7 @@ function subscribeSessionEvents(
 					: undefined;
 			const rawMapped: TraceEvent | null = isTerminal
 				? state.inlineImages.attachTerminal(state.deliverables.terminalDelta(sessionId, id), sessionId, cwd)
-				: mapSessionEvent(sessionId, event, id, blockId, state);
+				: mapSessionEvent(sessionId, event, id, blockId, state, getAgentDir(), cwd);
 			const mapped = attachActivityToTrace(activityTracker, sessionId, event, rawMapped, isTerminal);
 			persistTurnTiming(backend.sessions, sessionId, state.timing.observe(sessionId, event));
 			if (isTerminal || event.type === "agent_settled") {

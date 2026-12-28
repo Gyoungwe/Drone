@@ -35,7 +35,7 @@ function normalizeToken(value: string): string {
 	return value.toLowerCase().replaceAll(/[^a-z0-9]/gu, "");
 }
 
-const MANAGED_DESKTOP_QUERY_RE = /agent[-_ ]?desktop|computer[-_ ]?use|desktop|桌面|窗口|操控应用|gui/iu;
+const MANAGED_DESKTOP_QUERY_RE = /agent[-_ ]?desktop|computer[-_ ]?use|desktop|桌面|窗口|操控应用|\bgui\b/iu;
 
 function isManagedDesktopEntry(entry: McpServerEntry): boolean {
 	return (entry as unknown as { readonly source?: unknown }).source === "drone-managed";
@@ -109,7 +109,7 @@ export function matchLazyServerForToolName(
 					normalizeToken(mcpNamespace(entry.name)) === normTarget,
 			);
 		}
-		return [...lazyEntries];
+		return lazyEntries.filter((entry) => !isManagedDesktopEntry(entry));
 	}
 	if (!base.startsWith("mcp__")) return [];
 	const rest = base.slice(5);

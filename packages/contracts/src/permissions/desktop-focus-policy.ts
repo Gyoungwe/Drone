@@ -130,12 +130,17 @@ function detectFocusStealField(input: unknown, depth = 0, seen = new WeakSet<obj
 	return null;
 }
 
-function extractSubcommandName(item: Record<string, unknown>): string {
+function extractSubcommandName(item: Record<string, unknown>): {
+	readonly verb: string;
+	readonly ambiguous: boolean;
+} {
+	const found: string[] = [];
 	for (const key of ["cmd", "command", "tool", "action", "name"]) {
 		const val = item[key];
-		if (typeof val === "string" && val.trim()) return val.trim().split(/\s+/u)[0] ?? "";
+		if (typeof val === "string" && val.trim()) found.push(val.trim().split(/\s+/u)[0] ?? "");
 	}
-	return "";
+	if (found.length > 1) return { verb: "", ambiguous: true };
+	return { verb: found[0] ?? "", ambiguous: false };
 }
 
 function evaluateBatchStringSubcommand(
@@ -196,15 +201,17 @@ function evaluateBatchSubcommand(
 		};
 	}
 	const rec = item as Record<string, unknown>;
-	const verb = normalizeBareDesktopVerb(extractSubcommandName(rec));
-	if (!verb || verb === "batch" || FOCUS_STEAL_TOOL_VERBS.has(verb)) {
+	const extracted = extractSubcommandName(rec);
+	const verb = normalizeBareDesktopVerb(extracted.verb);
+	if (extracted.ambiguous || !verb || verb === "batch" || FOCUS_STEAL_TOOL_VERBS.has(verb)) {
 		return {
 			block: true,
 			kind: "batch-unsafe",
 			server,
 			tool,
-			matchedField: verb || "missing-command",
-			reason: "已拦截批量桌面命令（PM-192 护栏）：禁止在 batch 中嵌入窗口激活、嵌套 batch 或未知子命令。",
+			matchedField: extracted.ambiguous ? "ambiguous-command-keys" : verb || "missing-command",
+			reason:
+				"已拦截批量桌面命令（PM-192 护栏）：禁止在 batch 中嵌入窗口激活、嵌套 batch、多义命令键或未知子命令。",
 		};
 	}
 	const focusField = detectFocusStealField(rec);
