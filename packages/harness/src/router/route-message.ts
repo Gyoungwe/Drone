@@ -8,7 +8,7 @@ import { hintText, mcpHintLine, unlockedSkillsHintBlock } from "./render.ts";
 export const HINT_MESSAGE = "drone-route-hint";
 
 const RAW_DESKTOP_CONTROL_INTENT_RE =
-	/agent[-_ ]?desktop|computer[-_ ]?use|desktop[-_ ]?control|桌面操控|桌面控制|操作桌面|操控桌面|控制桌面|本地桌面|桌面应用|后台(?:读取|操作|操控|控制|点击|输入).*窗口|窗口树|无障碍树|\b(?:GraphPad\s*Prism|Origin(?:Pro)?|PyMOL|IGV|Calculator|TextEdit)\b|计算器|文本编辑/iu;
+	/agent[-_ ]?desktop|computer[-_ ]?use|desktop[-_ ]?control|桌面操控|桌面控制|操作桌面|操控桌面|控制桌面|本地桌面|桌面应用|后台(?:读取|操作|操控|控制|点击|输入).*窗口|窗口树|无障碍树|\b(?:GraphPad\s*Prism|Origin(?:Pro)?|PyMOL|IGV|Calculator|TextEdit|Excel|WeChat|Finder)\b|计算器|文本编辑|微信|访达/iu;
 
 /** Strictly checks raw user prompt for explicit desktop GUI control intent (never matches rendered skill hints or Notion/Linear/GitHub/Slack). */
 export function hasExplicitDesktopControlIntent(prompt: string | undefined): boolean {
