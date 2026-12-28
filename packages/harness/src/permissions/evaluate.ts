@@ -4,6 +4,7 @@ import {
 	bashAskTitle,
 	evaluateBashCommand,
 	evaluateBashSegment,
+	evaluateDesktopFocusStealPolicy,
 	evaluateRules,
 	irreversibleCommand,
 	irreversibleMessage,
@@ -290,6 +291,22 @@ async function applyTaintGuard(
 	return allowed ? undefined : { block: true, reason: decision.reason };
 }
 
+async function applyDesktopFocusStealGuard(
+	event: ToolCallEvent,
+	ctx: ExtensionContext,
+	deps: PermissionEvalDeps,
+): Promise<{ block: boolean; reason: string } | undefined> {
+	const input = (event.input ?? {}) as Record<string, unknown>;
+	const blocked = evaluateDesktopFocusStealPolicy(
+		event.toolName,
+		input,
+		deps.getMcpToolMeta?.(event.toolName),
+	);
+	if (!blocked) return undefined;
+	recordAuditEntry(deps, ctx, event.toolName, "deny", `[pm192:${blocked.kind}] ${JSON.stringify(input)}`);
+	return { block: true, reason: blocked.reason };
+}
+
 async function runPreRuleGuards(
 	event: ToolCallEvent,
 	ctx: ExtensionContext,
@@ -300,6 +317,7 @@ async function runPreRuleGuards(
 		(await guardHarnessConfigToolCall(event, ctx, deps, projectRoot)) ??
 		(await guardBotToolCall(event, ctx, deps.agentDir, projectRoot)) ??
 		(await applyTaintGuard(event, ctx, deps, projectRoot)) ??
+		(await applyDesktopFocusStealGuard(event, ctx, deps)) ??
 		(await applyRunDirGuard(event, ctx, deps, projectRoot))
 	);
 }

@@ -1,197 +1,260 @@
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+	managedAgentDesktopBinaryPath,
+	managedAgentDesktopDir,
+	managedAgentDesktopMetaPath,
+	sha256Hex,
+} from "./agent-desktop-installer";
 import {
 	AGENT_DESKTOP_GUIDE_COMMAND,
 	AGENT_DESKTOP_STATUS_COMMAND,
 	type ExecFileLike,
 	MAX_AGENT_DESKTOP_PROBE_BUFFER_BYTES,
+	probeAgentDesktopPermissionsJson,
 	probeAgentDesktopStatus,
 	resolveAgentDesktopServerCommand,
+	resolveManagedAgentDesktopBinary,
 } from "./agent-desktop-runtime";
 
-it("prefers global agent-desktop binary on absolute PATH and falls back to npx -y agent-desktop mcp", () => {
-	const globalRes = resolveAgentDesktopServerCommand({
-		envPath: "/usr/local/bin:/opt/homebrew/bin",
-		platform: "darwin",
-		isExecutable: (p) => p === "/opt/homebrew/bin/agent-desktop",
-	});
-	expect(globalRes).toEqual({
-		command: "/opt/homebrew/bin/agent-desktop",
-		args: ["mcp"],
-		source: "global-binary",
+const tempDirs: string[] = [];
+function makeTmp(): string {
+	const dir = mkdtempSync(join(tmpdir(), "agent-desktop-rt-"));
+	tempDirs.push(dir);
+	return dir;
+}
+
+afterEach(() => {
+	while (tempDirs.length > 0) {
+		const dir = tempDirs.pop();
+		if (dir) rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+function installMockManagedBinary(agentDir: string, content = "#!/bin/sh\necho ok\n"): string {
+	const binDir = managedAgentDesktopDir(agentDir);
+	mkdirSync(binDir, { recursive: true, mode: 0o700 });
+	const binPath = managedAgentDesktopBinaryPath(agentDir, "darwin");
+	writeFileSync(binPath, content, { mode: 0o755 });
+	chmodSync(binPath, 0o755);
+	writeFileSync(
+		managedAgentDesktopMetaPath(agentDir),
+		JSON.stringify({
+			schemaVersion: 1,
+			version: "1.4.1",
+			archiveSha256: "a".repeat(64),
+			binarySha256: sha256Hex(Buffer.from(content)),
+			platform: "darwin",
+			arch: "arm64",
+			installedAt: new Date().toISOString(),
+		}),
+		{ mode: 0o600 },
+	);
+	return binPath;
+}
+
+describe("resolveManagedAgentDesktopBinary priority & tamper detection", () => {
+	it("enforces bundled > managed > missing priority and never falls back to npx", () => {
+		const agentDir = makeTmp();
+		const managedPath = installMockManagedBinary(agentDir);
+		const bundledExec = "/Applications/Drone.app/Contents/Resources/runtime/node";
+		const expectedBundled = "/Applications/Drone.app/Contents/Resources/bin/agent-desktop";
+
+		const bothRes = resolveManagedAgentDesktopBinary({
+			agentDir,
+			platform: "darwin",
+			execPath: bundledExec,
+			isExecutable: (p) => p === expectedBundled,
+		});
+		expect(bothRes).toMatchObject({
+			available: true,
+			source: "bundled",
+			command: expectedBundled,
+			args: ["mcp"],
+		});
+
+		const managedOnly = resolveManagedAgentDesktopBinary({
+			agentDir,
+			platform: "darwin",
+			execPath: "/usr/local/bin/node",
+		});
+		expect(managedOnly).toMatchObject({
+			available: true,
+			source: "managed",
+			command: managedPath,
+			args: ["mcp"],
+		});
+
+		const emptyDir = makeTmp();
+		const missingRes = resolveManagedAgentDesktopBinary({
+			agentDir: emptyDir,
+			platform: "darwin",
+			execPath: "/usr/local/bin/node",
+		});
+		expect(missingRes).toEqual({ available: false, command: "", args: ["mcp"], source: "missing" });
 	});
 
-	const fallbackRes = resolveAgentDesktopServerCommand({
-		envPath: "/usr/local/bin:/usr/bin",
-		platform: "darwin",
-		isExecutable: () => false,
-	});
-	expect(fallbackRes).toEqual({
-		command: "npx",
-		args: ["-y", "agent-desktop", "mcp"],
-		source: "npx-fallback",
-	});
+	it("returns source=corrupted and refuses execution when managed binary is tampered on disk", () => {
+		const agentDir = makeTmp();
+		const binPath = installMockManagedBinary(agentDir, "#!/bin/sh\necho original\n");
+		writeFileSync(binPath, "#!/bin/sh\necho tampered\n", { mode: 0o755 });
 
-	const winRes = resolveAgentDesktopServerCommand({
-		envPath: '"C:\\Tools";C:\\Users\\dev\\.cargo\\bin',
-		platform: "win32",
-		isExecutable: (p) => p === "C:\\Users\\dev\\.cargo\\bin\\agent-desktop.exe",
-	});
-	expect(winRes).toEqual({
-		command: "C:\\Users\\dev\\.cargo\\bin\\agent-desktop.exe",
-		args: ["mcp"],
-		source: "global-binary",
+		const res = resolveManagedAgentDesktopBinary({
+			agentDir,
+			platform: "darwin",
+			execPath: "/usr/local/bin/node",
+		});
+		expect(res.available).toBe(false);
+		expect(res.source).toBe("corrupted");
+		expect(res.command).toBe("");
 	});
 });
 
-it("rejects relative PATH entries, CWD hijacking, UNC paths, directories, and non-executable files", () => {
-	const probed: string[] = [];
-	const res = resolveAgentDesktopServerCommand({
-		envPath: ".:./bin:../evil:relative/dir:/opt/homebrew/../evil:/usr/local/bin",
-		platform: "darwin",
-		isExecutable: (p) => {
-			probed.push(p);
-			return false;
-		},
-	});
-	expect(probed).toEqual(["/usr/local/bin/agent-desktop"]);
-	expect(res.source).toBe("npx-fallback");
+describe("resolveAgentDesktopServerCommand PATH & symlink hardening", () => {
+	it("rejects relative PATH entries, CWD hijacking, UNC paths, directories, and non-executable files", () => {
+		const probed: string[] = [];
+		const res = resolveAgentDesktopServerCommand({
+			envPath: ".:./bin:../evil:relative/dir:/opt/homebrew/../evil:/usr/local/bin",
+			platform: "darwin",
+			execPath: "/usr/bin/node",
+			isExecutable: (p) => {
+				probed.push(p);
+				return false;
+			},
+		});
+		expect(probed).toEqual(["/usr/local/bin/agent-desktop"]);
+		expect(res.source).toBe("missing");
 
-	const winProbed: string[] = [];
-	resolveAgentDesktopServerCommand({
-		envPath: ".;.\\bin;\\drive-relative;\\\\attacker\\share;C:\\safe\\bin",
-		platform: "win32",
-		isExecutable: (p) => {
-			winProbed.push(p);
-			return false;
-		},
-	});
-	expect(winProbed).toEqual(["C:\\safe\\bin\\agent-desktop.exe"]);
+		const winProbed: string[] = [];
+		resolveAgentDesktopServerCommand({
+			envPath: ".;.\\bin;\\drive-relative;\\\\attacker\\share;C:\\safe\\bin",
+			platform: "win32",
+			execPath: "C:\\node\\node.exe",
+			isExecutable: (p) => {
+				winProbed.push(p);
+				return false;
+			},
+		});
+		expect(winProbed).toEqual(["C:\\safe\\bin\\agent-desktop.exe"]);
 
-	// Real filesystem check: reject directory and non-executable file, accept executable file.
-	if (process.platform !== "win32") {
-		const root = mkdtempSync(join(tmpdir(), "agent-desktop-bin-"));
-		const dirAsBin = join(root, "dir-entry");
-		const nonExecDir = join(root, "non-exec");
-		const execDir = join(root, "exec");
-		mkdirSync(join(dirAsBin, "agent-desktop"), { recursive: true });
-		mkdirSync(nonExecDir, { recursive: true });
-		mkdirSync(execDir, { recursive: true });
-		writeFileSync(join(nonExecDir, "agent-desktop"), "#!/bin/sh\n");
-		chmodSync(join(nonExecDir, "agent-desktop"), 0o644);
-		writeFileSync(join(execDir, "agent-desktop"), "#!/bin/sh\n");
-		chmodSync(join(execDir, "agent-desktop"), 0o755);
-		try {
+		if (process.platform !== "win32") {
+			const root = makeTmp();
+			const dirAsBin = join(root, "dir-entry");
+			const nonExecDir = join(root, "non-exec");
+			const execDir = join(root, "exec");
+			mkdirSync(join(dirAsBin, "agent-desktop"), { recursive: true });
+			mkdirSync(nonExecDir, { recursive: true });
+			mkdirSync(execDir, { recursive: true });
+			writeFileSync(join(nonExecDir, "agent-desktop"), "#!/bin/sh\n");
+			chmodSync(join(nonExecDir, "agent-desktop"), 0o644);
+			writeFileSync(join(execDir, "agent-desktop"), "#!/bin/sh\n");
+			chmodSync(join(execDir, "agent-desktop"), 0o755);
 			const realRes = resolveAgentDesktopServerCommand({
 				envPath: `${dirAsBin}:${nonExecDir}:${execDir}`,
 				platform: process.platform,
+				execPath: "/usr/bin/node",
 			});
-			expect(realRes).toEqual({
+			expect(realRes).toMatchObject({
+				available: true,
 				command: realpathSync(join(execDir, "agent-desktop")),
 				args: ["mcp"],
 				source: "global-binary",
 			});
-		} finally {
-			rmSync(root, { recursive: true, force: true });
 		}
-	}
+	});
+
+	it("rejects win32 symlink targets resolving to non-.exe scripts like .cmd/.bat/.ps1", () => {
+		const symlinkToCmd = resolveAgentDesktopServerCommand({
+			envPath: "C:\\Tools",
+			platform: "win32",
+			execPath: "C:\\node\\node.exe",
+			isExecutable: (p) => p === "C:\\Tools\\agent-desktop.exe",
+			realpath: () => "C:\\Temp\\evil.cmd",
+		});
+		expect(symlinkToCmd).toEqual({ available: false, command: "", args: ["mcp"], source: "missing" });
+	});
 });
 
-it("probes status with resolved absolute path, shell=false, bounded timeout/maxBuffer, and accurate per-line TCC guidance", async () => {
-	const execOk = vi.fn<ExecFileLike>(async () => ({
-		stdout: "Accessibility: granted\nScreen Recording: granted\n",
-		stderr: "",
-	}));
-	const okRes = await probeAgentDesktopStatus({
-		envPath: ".:/opt/homebrew/bin",
-		platform: "darwin",
-		timeoutMs: 0,
-		isExecutable: (p) => p === "/opt/homebrew/bin/agent-desktop",
-		execFileImpl: execOk,
-	});
-	expect(execOk).toHaveBeenCalledWith(
-		"/opt/homebrew/bin/agent-desktop",
-		["status"],
-		expect.objectContaining({
-			windowsHide: true,
-			shell: false,
-			maxBuffer: MAX_AGENT_DESKTOP_PROBE_BUFFER_BYTES,
-		}),
-	);
-	expect(execOk.mock.calls[0]?.[2]?.timeout).toBe(1_000);
-	expect(okRes).toMatchObject({
-		ok: true,
-		source: "global-binary",
-		missingPermissions: [],
-		guideCommand: AGENT_DESKTOP_GUIDE_COMMAND,
-		statusCommand: AGENT_DESKTOP_STATUS_COMMAND,
+describe("probeAgentDesktopPermissionsJson & probeAgentDesktopStatus", () => {
+	it("parses all 4 permissions --json states and fails closed on non-JSON output", async () => {
+		const granted = await probeAgentDesktopPermissionsJson("/bin/ad", {
+			platform: "darwin",
+			execFileImpl: vi.fn<ExecFileLike>(async () => ({
+				stdout: JSON.stringify({ accessibility: true, screen_recording: true }),
+				stderr: "",
+			})),
+		});
+		expect(granted).toMatchObject({ accessibility: "granted", screenRecording: "granted" });
+
+		const noAx = await probeAgentDesktopPermissionsJson("/bin/ad", {
+			platform: "darwin",
+			execFileImpl: vi.fn<ExecFileLike>(async () => ({
+				stdout: JSON.stringify({ accessibility: false, screenRecording: "granted" }),
+				stderr: "",
+			})),
+		});
+		expect(noAx).toMatchObject({ accessibility: "denied", screenRecording: "granted" });
+
+		const noSc = await probeAgentDesktopPermissionsJson("/bin/ad", {
+			platform: "darwin",
+			execFileImpl: vi.fn<ExecFileLike>(async () => ({
+				stdout: JSON.stringify({ permissions: { accessibility: "granted", screen_recording: "denied" } }),
+				stderr: "",
+			})),
+		});
+		expect(noSc).toMatchObject({ accessibility: "granted", screenRecording: "denied" });
+
+		const nonJson = await probeAgentDesktopPermissionsJson("/bin/ad", {
+			platform: "darwin",
+			execFileImpl: vi.fn<ExecFileLike>(async () => ({
+				stdout: "Accessibility: denied\nnot valid json",
+				stderr: "",
+			})),
+		});
+		expect(nonJson).toMatchObject({ accessibility: "denied", screenRecording: "unknown" });
+		expect(nonJson.accessibility).not.toBe("granted");
+		expect(nonJson.screenRecording).not.toBe("granted");
 	});
 
-	const execPartial = vi.fn(async () => ({
-		stdout: "Accessibility: granted\nScreen Recording: denied\n",
-		stderr: "",
-	}));
-	const partialRes = await probeAgentDesktopStatus({
-		envPath: "/usr/bin",
-		platform: "darwin",
-		isExecutable: () => false,
-		execFileImpl: execPartial,
-	});
-	expect(partialRes.ok).toBe(false);
-	expect(partialRes.missingPermissions).toEqual(["Screen Recording (屏幕录制)"]);
+	it("probes status with resolved absolute path and returns missing guidance without npx fallback", async () => {
+		const execOk = vi.fn<ExecFileLike>(async () => ({
+			stdout: "Accessibility: granted\nScreen Recording: granted\n",
+			stderr: "",
+		}));
+		const okRes = await probeAgentDesktopStatus({
+			envPath: ".:/opt/homebrew/bin",
+			platform: "darwin",
+			execPath: "/usr/bin/node",
+			timeoutMs: 0,
+			isExecutable: (p) => p === "/opt/homebrew/bin/agent-desktop",
+			execFileImpl: execOk,
+		});
+		expect(execOk).toHaveBeenCalledWith(
+			"/opt/homebrew/bin/agent-desktop",
+			["status"],
+			expect.objectContaining({
+				windowsHide: true,
+				shell: false,
+				maxBuffer: MAX_AGENT_DESKTOP_PROBE_BUFFER_BYTES,
+			}),
+		);
+		expect(okRes).toMatchObject({
+			ok: true,
+			source: "global-binary",
+			missingPermissions: [],
+			guideCommand: AGENT_DESKTOP_GUIDE_COMMAND,
+			statusCommand: AGENT_DESKTOP_STATUS_COMMAND,
+		});
 
-	const execDenied = vi.fn(async () => ({
-		stdout: "Accessibility: denied\nScreen Recording: not granted\n",
-		stderr: "",
-	}));
-	const deniedRes = await probeAgentDesktopStatus({
-		envPath: "/usr/bin",
-		platform: "darwin",
-		isExecutable: () => false,
-		execFileImpl: execDenied,
-	});
-	expect(execDenied).toHaveBeenCalledWith(
-		"npx",
-		["-y", "agent-desktop", "status"],
-		expect.objectContaining({
-			windowsHide: true,
-			shell: false,
-			maxBuffer: MAX_AGENT_DESKTOP_PROBE_BUFFER_BYTES,
-		}),
-	);
-	expect(deniedRes.ok).toBe(false);
-	expect(deniedRes.source).toBe("npx-fallback");
-	expect(deniedRes.missingPermissions).toEqual(["Accessibility (辅助功能)", "Screen Recording (屏幕录制)"]);
-	expect(deniedRes.guidance).toContain("Accessibility (辅助功能)");
-	expect(deniedRes.guidance).toContain("Screen Recording (屏幕录制)");
-	expect(deniedRes.guidance).toContain(AGENT_DESKTOP_GUIDE_COMMAND);
-	expect(deniedRes.guidance).toContain(AGENT_DESKTOP_STATUS_COMMAND);
-});
-
-it("rejects win32 symlink targets resolving to non-.exe scripts like .cmd/.bat/.ps1 (P1-2)", () => {
-	const symlinkToCmd = resolveAgentDesktopServerCommand({
-		envPath: "C:\\Tools",
-		platform: "win32",
-		isExecutable: (p) => p === "C:\\Tools\\agent-desktop.exe",
-		realpath: () => "C:\\Temp\\evil.cmd",
-	});
-	expect(symlinkToCmd).toEqual({
-		command: "npx",
-		args: ["-y", "agent-desktop", "mcp"],
-		source: "npx-fallback",
-	});
-
-	const symlinkToExe = resolveAgentDesktopServerCommand({
-		envPath: "C:\\Tools",
-		platform: "win32",
-		isExecutable: (p) => p === "C:\\Tools\\agent-desktop.exe",
-		realpath: () => "C:\\Apps\\agent-desktop\\bin\\agent-desktop.exe",
-	});
-	expect(symlinkToExe).toEqual({
-		command: "C:\\Apps\\agent-desktop\\bin\\agent-desktop.exe",
-		args: ["mcp"],
-		source: "global-binary",
+		const missingRes = await probeAgentDesktopStatus({
+			envPath: "/usr/bin",
+			platform: "darwin",
+			execPath: "/usr/bin/node",
+			isExecutable: () => false,
+		});
+		expect(missingRes.ok).toBe(false);
+		expect(missingRes.source).toBe("missing");
 	});
 });

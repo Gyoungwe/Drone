@@ -8,6 +8,7 @@ export * from "./types-auth.ts";
 export * from "./types-bots.ts";
 export * from "./types-calendar.ts";
 export * from "./types-comments.ts";
+export * from "./types-computer-use.ts";
 export * from "./types-connectors.ts";
 export * from "./types-harness-config.ts";
 export * from "./types-inline-media.ts";

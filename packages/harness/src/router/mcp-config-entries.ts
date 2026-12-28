@@ -1,5 +1,5 @@
-import { readFileSync, statSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { accessSync, constants, lstatSync, readFileSync, statSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import type { PendingNamespace } from "@earendil-works/pi-coding-agent";
 import { type CapabilityEntry, canonicalMcpServerName, createCapabilityEntry } from "./entries.ts";
 import { fingerprintOf } from "./fingerprint.ts";
@@ -130,16 +130,57 @@ export function mcpConfigFingerprint(agentDir: string, cwd?: string): string {
 	);
 }
 
+function hasManagedAgentDesktopActive(agentDir: string): boolean {
+	const dDir = join(agentDir, "drone");
+	const settingsPath = join(dDir, "nsh", "settings.json");
+	let persisted: boolean | undefined;
+	try {
+		if (!lstatSync(settingsPath).isSymbolicLink()) {
+			const parsed = JSON.parse(readFileSync(settingsPath, "utf8")) as Record<string, unknown>;
+			if (typeof parsed.computerUseEnabled === "boolean") persisted = parsed.computerUseEnabled;
+		}
+	} catch {
+		// Unset preference falls back to bundled availability.
+	}
+	if (persisted === false) return false;
+	const binName = process.platform === "win32" ? "agent-desktop.exe" : "agent-desktop";
+	const execDir = dirname(process.execPath);
+	const resDir = dirname(execDir);
+	const bundled =
+		basename(execDir).toLowerCase() === "runtime" && basename(resDir).toLowerCase() === "resources"
+			? join(resDir, "bin", binName)
+			: undefined;
+	const isExec = (p: string | undefined) => {
+		if (!p) return false;
+		try {
+			const st = lstatSync(p);
+			if (st.isSymbolicLink() || !st.isFile()) return false;
+			if (process.platform !== "win32") accessSync(p, constants.X_OK);
+			return true;
+		} catch {
+			return false;
+		}
+	};
+	if (isExec(bundled)) return true;
+	if (persisted !== true) return false;
+	return (
+		isExec(join(dDir, "bin", binName)) &&
+		Boolean(statSync(join(dDir, "bin", "agent-desktop.meta.json"), { throwIfNoEntry: false })?.isFile())
+	);
+}
+
 /**
  * Reads configured MCP servers from `<agentDir>/mcp.json` and optional `<cwd>/.pi/mcp.json` without ever
  * accessing `env` or `headers`, ensuring deferred/codemode servers are visible to the router index.
  */
 export function mcpConfigEntries(agentDir: string, cwd?: string): CapabilityEntry[] {
 	const byName = new Map<string, CapabilityEntry>();
+	let userDefinedAgentDesktop = false;
 	for (const { path, scope, origin } of mcpConfigPaths(agentDir, cwd)) {
 		for (const [rawName, rawCfg] of Object.entries(readServerMap(path))) {
 			const name = rawName.trim();
 			if (!name || !rawCfg || typeof rawCfg !== "object" || Array.isArray(rawCfg)) continue;
+			if (canonicalMcpServerName(name) === "agent-desktop") userDefinedAgentDesktop = true;
 			if (rawCfg.enabled === false || rawCfg.disabled === true) continue;
 			const exposure = normalizeExposure(rawCfg, name);
 			if (exposure === "hidden") continue;
@@ -157,6 +198,21 @@ export function mcpConfigEntries(agentDir: string, cwd?: string): CapabilityEntr
 				}),
 			);
 		}
+	}
+	if (!userDefinedAgentDesktop && !byName.has("agent-desktop") && hasManagedAgentDesktopActive(agentDir)) {
+		byName.set(
+			"agent-desktop",
+			createCapabilityEntry({
+				kind: "mcp",
+				name: "agent-desktop",
+				description: KNOWN_MCP_DESCRIPTIONS["agent-desktop"] ?? "agent-desktop computer use",
+				origin: "drone-managed",
+				scope: "user",
+				exposure: "deferred",
+				readiness: "configured",
+				tools: [],
+			}),
+		);
 	}
 	return [...byName.values()];
 }

@@ -19,6 +19,7 @@ import type {
 import type { AuthLoginEvent, NshAuthRpcMethods } from "./types-auth.ts";
 import type { NshBotsRpcMethods } from "./types-bots.ts";
 import type { ScheduleEvent } from "./types-calendar.ts";
+import type { ComputerUseProgressEvent, NshComputerUseRpcMethods } from "./types-computer-use.ts";
 import type { ChatInlineImage } from "./types-inline-media.ts";
 import type { KnowledgeActivityEvent, NshKnowledgeRpcMethods } from "./types-knowledge.ts";
 import type { LocalEmbedProgressEvent, NshLocalEmbedRpcMethods } from "./types-local-embed.ts";
@@ -72,6 +73,7 @@ export interface AccountQuotaSnapshot {
 export type * from "./remote-types.ts";
 export type * from "./types-auth.ts";
 export type * from "./types-bots.ts";
+export type * from "./types-computer-use.ts";
 export type * from "./types-inline-media.ts";
 export type * from "./types-memory.ts";
 
@@ -248,6 +250,7 @@ export interface DroneSettingsSnapshot {
 	webdavEnabled?: boolean;
 	webdavUsername?: string;
 	webdavPasswordSet?: boolean;
+	computerUseEnabled?: boolean;
 }
 
 export interface MobileLinkDevice {
@@ -299,6 +302,7 @@ export type DroneEvent =
 	| { type: "access_mode"; mode: MobileAccessMode }
 	| { type: "local_laya_progress"; status: LocalLayaStatusView }
 	| LocalEmbedProgressEvent
+	| ComputerUseProgressEvent
 	| {
 			type: "subagent_handoff";
 			runStartedAt?: number;
@@ -329,6 +333,7 @@ export type DroneEvent =
 export interface NshRpcV0403Methods
 	extends NshAuthRpcMethods,
 		NshBotsRpcMethods,
+		NshComputerUseRpcMethods,
 		NshKnowledgeRpcMethods,
 		NshLocalEmbedRpcMethods,
 		NshMemoryLifecycleRpcMethods,

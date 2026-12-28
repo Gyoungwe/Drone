@@ -17,6 +17,7 @@ import {
 	type SkillCatalogEntry,
 	type StatusBarItem,
 } from "../types";
+import { createComputerUseHandlers } from "./computer-use";
 import { extensionDiscovery, type LocalExtensionRow } from "./extensions-discovery";
 import { pickExtensionFolderPath, updateBuiltinExtensionEntry } from "./extensions-update";
 import { createLocalEmbedHandlers } from "./local-embed";
@@ -260,6 +261,7 @@ const ALLOWED_PREF_KEYS = new Set([
 	"translationModel",
 	"webdavUrl",
 	"webdavEnabled",
+	"computerUseEnabled",
 ]);
 
 function parseSettingsPatchObject(rawPatch: unknown): Partial<DroneSettingsSnapshot> {
@@ -290,6 +292,8 @@ function validateSettingsPatch(patch: Partial<DroneSettingsSnapshot>, fastBrainE
 	}
 	if (patch.autoCompact !== undefined && typeof patch.autoCompact !== "boolean")
 		throw new NshHostError("INVALID_ARGS", "Expected boolean autoCompact");
+	if (patch.computerUseEnabled !== undefined && typeof patch.computerUseEnabled !== "boolean")
+		throw new NshHostError("INVALID_ARGS", "Expected boolean computerUseEnabled");
 	if (patch.permissionMode !== undefined) {
 		if (patch.permissionMode !== "default" && patch.permissionMode !== "full")
 			throw new NshHostError("INVALID_ARGS", "Invalid permission mode");
@@ -368,6 +372,7 @@ export function createSettingsHandlers(ctx: NshHostContext): Record<string, RpcH
 		...webdavHandlers(ctx),
 		...mobileLinkHandlers(ctx),
 		...createLocalEmbedHandlers(ctx),
+		...createComputerUseHandlers(ctx),
 		...quotaSettings(ctx),
 	};
 }

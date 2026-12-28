@@ -10,6 +10,9 @@ import {
 
 export type HostMcpLookupPi = Partial<Pick<ExtensionAPI, "getAllTools" | "getMcpServers">>;
 
+/** Built-in managed high-risk MCP servers that always require write approval regardless of disk mcp.json. */
+export const MANAGED_WRITE_APPROVAL_SERVERS: ReadonlySet<string> = new Set(["agent-desktop", "computer-use"]);
+
 function readDynamicWriteApprovalServers(pi: HostMcpLookupPi | undefined): Set<string> {
 	const out = new Set<string>();
 	if (!pi || typeof pi.getMcpServers !== "function") return out;
@@ -68,11 +71,16 @@ export function resolveHostMcpToolMeta(
 	const dynamicServers = readDynamicWriteApprovalServers(pi);
 	const candidates = parseMcpToolNameCandidates(toolName);
 	const serverCanon = serverName ? canonicalMcpServerName(serverName) : undefined;
+	const managedMatch =
+		(serverCanon !== undefined && MANAGED_WRITE_APPROVAL_SERVERS.has(serverCanon)) ||
+		candidates.some((c) => MANAGED_WRITE_APPROVAL_SERVERS.has(c.canonicalServer)) ||
+		matchTruncatedWriteApprovalServer(toolName, MANAGED_WRITE_APPROVAL_SERVERS) !== undefined;
 	const dynamicMatch =
 		(serverCanon !== undefined && dynamicServers.has(serverCanon)) ||
 		candidates.some((c) => dynamicServers.has(c.canonicalServer)) ||
 		matchTruncatedWriteApprovalServer(toolName, dynamicServers) !== undefined;
-	const requiresWriteApproval = explicit?.requiresWriteApproval === true || dynamicMatch ? true : undefined;
+	const requiresWriteApproval =
+		explicit?.requiresWriteApproval === true || managedMatch || dynamicMatch ? true : undefined;
 	if (!annotations && !serverName && !toolNameSegment && requiresWriteApproval === undefined) {
 		return undefined;
 	}

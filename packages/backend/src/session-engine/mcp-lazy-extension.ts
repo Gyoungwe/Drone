@@ -22,6 +22,7 @@ import {
 	selectWakeTargetsForCommand,
 } from "./mcp-lazy-matching";
 import { McpResourceToolAggregator } from "./mcp-lazy-resources";
+import { annotateComputerUsePermissionError } from "./mcp-managed-desktop";
 import { HostMcpTransportPool, hostMcpTransportPool } from "./mcp-transport-pool";
 import {
 	createMcpExtension,
@@ -301,6 +302,7 @@ function attachLazyHooks(
 	pi.on("tool_call", async (event, ctx) => {
 		await handleLazyToolCall(pi, state, event, ctx, pool, options);
 	});
+	pi.on("tool_result", (event) => annotateComputerUsePermissionError(event.toolName, event));
 
 	const baseLoadConfig = options.loadConfig;
 	const innerFactory = createMcpExtension({

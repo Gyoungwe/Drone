@@ -1,10 +1,4 @@
-/**
- * Fail-closed MCP tool permission grading based on MCP tool annotations
- * (`readOnlyHint`, `destructiveHint`) and server-level `requiresWriteApproval`.
- *
- * Prevents high-risk MCP servers (such as `agent-desktop` Computer Use) or any
- * destructive MCP tool from silently bypassing approval under default `"*": "allow"`.
- */
+/** Fail-closed MCP tool permission grading based on annotations and server-level `requiresWriteApproval`. */
 
 export interface McpToolAnnotations {
 	readonly readOnlyHint?: boolean;
@@ -37,15 +31,11 @@ export interface McpToolPolicyDecision {
 }
 
 /** Canonical MCP server names that always require write approval by default. */
-export const DEFAULT_WRITE_APPROVAL_MCP_SERVERS: readonly string[] = ["agent-desktop"];
+export const DEFAULT_WRITE_APPROVAL_MCP_SERVERS: readonly string[] = ["agent-desktop", "computer-use"];
 
 const DEFAULT_WRITE_APPROVAL_SET: ReadonlySet<string> = new Set(DEFAULT_WRITE_APPROVAL_MCP_SERVERS);
 
-/**
- * Strictly read-only MCP tool verbs allowed when `annotations.readOnlyHint` is omitted
- * and `annotations.destructiveHint` is not `true`.
- * Unknown/ambiguous verbs and all interactive/write verbs fail closed to `ask`.
- */
+/** Strictly read-only MCP tool verbs allowed when `readOnlyHint` is omitted and `destructiveHint !== true`. */
 const READ_ONLY_MCP_TOOL_NAMES: ReadonlySet<string> = new Set([
 	"status",
 	"permissions",
@@ -56,9 +46,12 @@ const READ_ONLY_MCP_TOOL_NAMES: ReadonlySet<string> = new Set([
 	"get_tree",
 	"get_window",
 	"get_app",
+	"get_app_state",
 	"get_bounds",
 	"get_text",
 	"get_element",
+	"get",
+	"wait",
 	"snapshot",
 	"screenshot",
 	"capture_screen",
@@ -70,6 +63,24 @@ const READ_ONLY_MCP_TOOL_NAMES: ReadonlySet<string> = new Set([
 	"version",
 	"health",
 ]);
+
+const FOCUS_STEAL_TOOL_VERBS = new Set(["focus_window", "focus", "activate", "raise", "bring_to_front"]);
+const FOCUS_STEAL_PARAM_KEYS = new Set([
+	"headed",
+	"activate",
+	"focus",
+	"raise",
+	"bring_to_front",
+	"bringToFront",
+]);
+
+export interface DesktopFocusStealDecision {
+	readonly block: true;
+	readonly kind: "focus-param" | "focus-tool";
+	readonly server: string;
+	readonly tool: string;
+	readonly reason: string;
+}
 
 /**
  * Matches `agent-desktop` / `agent_desktop` binary, package, directory path segment
@@ -142,19 +153,24 @@ export function isWriteApprovalMcpServer(
 	return false;
 }
 
-/**
- * Returns true ONLY when an MCP tool is explicitly read-only:
- * - `destructiveHint === true` ALWAYS returns false.
- * - `readOnlyHint === true` returns true.
- * - `readOnlyHint === false` returns false.
- * - Omitted `readOnlyHint` returns true ONLY for exact known read-only verbs (never unknown/mutating verbs).
- */
+/** Returns true ONLY when an MCP tool is explicitly read-only (never if `destructiveHint === true`). */
+function normalizeBareToolVerb(toolSegment: string): string {
+	return toolSegment
+		.trim()
+		.toLowerCase()
+		.replaceAll("-", "_")
+		.replace(/^desktop_/u, "");
+}
+
 export function isExplicitlyReadOnlyMcpTool(toolSegment: string, annotations?: McpToolAnnotations): boolean {
 	if (annotations?.destructiveHint === true) return false;
 	if (annotations?.readOnlyHint === true) return true;
 	if (annotations?.readOnlyHint === false) return false;
 	const normalized = toolSegment.trim().toLowerCase().replaceAll("-", "_");
-	return READ_ONLY_MCP_TOOL_NAMES.has(normalized);
+	return (
+		READ_ONLY_MCP_TOOL_NAMES.has(normalized) ||
+		READ_ONLY_MCP_TOOL_NAMES.has(normalizeBareToolVerb(toolSegment))
+	);
 }
 
 function gradeCandidate(
@@ -180,12 +196,13 @@ function gradeCandidate(
 			reason: `Read-only MCP tool on ${parsed.canonicalServer}.`,
 		};
 	}
+	const launchHint = normalizeBareToolVerb(parsed.tool) === "launch" ? " 启动应用可能会切换前台窗口。" : "";
 	return {
 		action: "ask",
 		sessionOnly: true,
 		server: parsed.canonicalServer,
 		tool: parsed.tool,
-		reason: `MCP server "${parsed.canonicalServer}" requires write approval for non-read-only or unannotated tool "${parsed.tool}" (session-only approval).`,
+		reason: `MCP server "${parsed.canonicalServer}" requires write approval for non-read-only or unannotated tool "${parsed.tool}" (session-only approval).${launchHint}`,
 	};
 }
 
@@ -222,10 +239,7 @@ export function matchTruncatedWriteApprovalServer(
 	return undefined;
 }
 
-/**
- * Grades an MCP tool call under fail-closed write-approval rules.
- * Returns `undefined` for non-MCP tools or ordinary non-destructive MCP servers without `requiresWriteApproval`.
- */
+/** Grades an MCP tool call under fail-closed write-approval rules. */
 export function evaluateMcpToolPolicy(
 	toolName: string,
 	meta?: McpToolPolicyMeta,
@@ -296,4 +310,72 @@ export function shouldHardDenyTaintedMcpWrite(
 ): boolean {
 	const decision = evaluateMcpToolPolicy(toolName, meta, extraWriteApprovalServers);
 	return decision?.action === "ask";
+}
+
+function hasFocusStealInputParam(input: unknown, depth = 0): boolean {
+	if (depth > 4 || input == null) return false;
+	if (Array.isArray(input)) {
+		return input.some((item) =>
+			typeof item === "string"
+				? item.trim().toLowerCase() === "--headed"
+				: hasFocusStealInputParam(item, depth + 1),
+		);
+	}
+	if (typeof input !== "object") return false;
+	for (const [key, value] of Object.entries(input as Record<string, unknown>)) {
+		if ((FOCUS_STEAL_PARAM_KEYS.has(key) && value === true) || hasFocusStealInputParam(value, depth + 1)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/** PM-192 Focus-Steal Guard: hard-blocks foreground focus-stealing params/tools even under `fullAccess`. */
+export function evaluateDesktopFocusStealPolicy(
+	toolName: string,
+	input: Record<string, unknown> | undefined,
+	meta?: McpToolPolicyMeta,
+): DesktopFocusStealDecision | undefined {
+	const trimmed = toolName.trim();
+	if (!trimmed.toLowerCase().startsWith("mcp__")) return undefined;
+	const candidates = parseMcpToolNameCandidates(trimmed);
+	const explicitCanon = meta?.serverName?.trim() ? canonicalMcpServerName(meta.serverName) : undefined;
+	const hit =
+		(explicitCanon && DEFAULT_WRITE_APPROVAL_SET.has(explicitCanon)
+			? {
+					server: explicitCanon,
+					tool:
+						meta?.toolNameSegment?.trim() ||
+						candidates.find((c) => c.canonicalServer === explicitCanon)?.tool ||
+						"",
+				}
+			: undefined) ??
+		(() => {
+			const c = candidates.find((item) => DEFAULT_WRITE_APPROVAL_SET.has(item.canonicalServer));
+			if (c) return { server: c.canonicalServer, tool: meta?.toolNameSegment?.trim() || c.tool };
+			const truncated = matchTruncatedWriteApprovalServer(trimmed);
+			return truncated && DEFAULT_WRITE_APPROVAL_SET.has(truncated)
+				? { server: truncated, tool: meta?.toolNameSegment?.trim() ?? "" }
+				: undefined;
+		})();
+	if (!hit) return undefined;
+	if (hasFocusStealInputParam(input)) {
+		return {
+			block: true,
+			kind: "focus-param",
+			...hit,
+			reason:
+				"已拦截前台抢焦点参数（PM-192 后台零干扰护栏）：禁止使用 headed/activate/focus 抢占用户当前窗口。请改用默认无头后台操作（基于 snapshot ref 或 mouse_click + window_id + window_xy）。如确实必须切换前台窗口，请先向用户说明原因并等待明确指示。",
+		};
+	}
+	if (FOCUS_STEAL_TOOL_VERBS.has(normalizeBareToolVerb(hit.tool))) {
+		return {
+			block: true,
+			kind: "focus-tool",
+			...hit,
+			reason:
+				"已拦截窗口激活工具（PM-192 护栏）：请直接传 window_id 在后台读取或操作目标窗口，不要把目标应用切到前台打断用户。",
+		};
+	}
+	return undefined;
 }
