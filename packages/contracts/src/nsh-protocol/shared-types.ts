@@ -76,3 +76,6 @@ export interface SessionLiveActivity {
 	readonly label: string;
 	readonly updatedAt?: number;
 }
+
+export type BotAvatarStyle = "plush" | "flat" | "sticker" | "led";
+export const BOT_AVATAR_STYLES = ["plush", "flat", "sticker", "led"] as const;

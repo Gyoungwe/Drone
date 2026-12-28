@@ -45,7 +45,9 @@ export function privateState<T>(
 
 /** Only the fallback notice belongs to the UI. Bindings stay in the existing bot services. */
 export function preferences(ctx: NshHostContext) {
-	return privateState<DroneSettingsSnapshot & { fallbackBotIds?: string[] }>(ctx, "settings", () => ({
+	return privateState<
+		DroneSettingsSnapshot & { fallbackBotIds?: string[]; botAvatarOverrides?: Record<string, string> }
+	>(ctx, "settings", () => ({
 		language: "zh",
 		defaultModel: "",
 		autoCompact: true,

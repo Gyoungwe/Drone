@@ -5,6 +5,7 @@ export * from "./remote-types.ts";
 export * from "./research-plan-types.ts";
 export * from "./shared-types.ts";
 export * from "./types-auth.ts";
+export * from "./types-bots.ts";
 export * from "./types-calendar.ts";
 export * from "./types-comments.ts";
 export * from "./types-connectors.ts";

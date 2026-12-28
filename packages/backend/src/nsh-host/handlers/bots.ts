@@ -14,7 +14,7 @@ import {
 	type RpcHandler,
 	type ScheduleEntry,
 } from "../types";
-import { botBindings, modelRef, saveBot, storeBotModel } from "./bot-models";
+import { botBindings, modelRef, saveBot, storeBotAvatar, storeBotModel } from "./bot-models";
 import { formatRhythm, parseRhythm } from "./bots-helpers";
 import {
 	applyRhythm,
@@ -259,6 +259,8 @@ function botOperations(ctx: NshHostContext) {
 	const bots = () => botService(ctx);
 	async function detail(id: unknown) {
 		const rawId = String(id).trim();
+		if (rawId === "__proto__" || rawId === "constructor" || rawId === "prototype")
+			throw new NshHostError("INVALID_ARGS", "Invalid bot id");
 		const normalized = normalizeScheduleBotId(rawId);
 		const direct = await bots().get({ id: normalized });
 		const bot = direct ?? (normalized !== rawId ? await bots().get({ id: rawId }) : null);
@@ -371,6 +373,13 @@ export function createBotOps(ctx: NshHostContext): Record<string, RpcHandler> {
 			)
 				throw new NshHostError("MODEL_NOT_ENABLED", "Select an enabled provider/model in Model Settings");
 			await storeBotModel(ctx, bot, ref);
+		},
+		"ops.setBotAvatar": async (id, avatar) => {
+			const bot = await detail(id);
+			await storeBotAvatar(ctx, bot, avatar);
+			const [updated, roster] = await Promise.all([detail(bot.id), bots().list({})]);
+			const [member] = await hydrateMembers(ctx, [updated], new Map([[updated.id, updated]]), roster);
+			return member;
 		},
 		"ops.updateBotDoc": async (id, kind, text) => {
 			if (kind !== "soul" && kind !== "memory")

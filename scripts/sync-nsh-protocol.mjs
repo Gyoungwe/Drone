@@ -44,6 +44,7 @@ const ORDERED_MODULES = [
 	"types-slides.ts",
 	"types-research-ledger.ts",
 	"types-knowledge.ts",
+	"types-bots.ts",
 	"host-types.ts",
 	"types-mcp.ts",
 	"types-connectors.ts",
