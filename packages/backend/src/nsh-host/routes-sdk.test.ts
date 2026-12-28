@@ -14,14 +14,13 @@ const sandbox = await vi.hoisted(async () => {
 	const { mkdtemp } = await import("node:fs/promises");
 	const { tmpdir } = await import("node:os");
 	const home = await mkdtemp(`${tmpdir()}/nsh-home-`);
-	vi.stubEnv("HOME", home);
-	vi.stubEnv("USERPROFILE", home);
+	for (const k of ["HOME", "USERPROFILE"]) vi.stubEnv(k, home);
 	vi.stubEnv("PI_CODING_AGENT_DIR", `${home}/agent`);
 	return home;
 });
-afterAll(() => {
+afterAll(async () => {
 	vi.unstubAllEnvs();
-	return rm(sandbox, { recursive: true, force: true });
+	await rm(sandbox, { recursive: true, force: true });
 });
 const methods = {
 	sessions:
@@ -34,9 +33,10 @@ const methods = {
 	memory:
 		"list upsert remove listProposals listRecentAccepted resolveProposal groomPreview groomApply listCoreProfile upsertCoreProfile demoteCoreProfile toggleLock listActivity undoActivity listArchive restoreArchive listConflicts resolveConflict getPolicy setPolicy",
 	comments: "list save delete resolve reanchor",
+	compute: "discoverLocalSsh listRemoteDir readRemoteFile pullRemoteFile mkdirRemote",
 	literature:
 		"search list inspect previewUrl pageMetrics outline searchInPaper importPaths importRecord update remove reverify generateSummary saveExcerptToVault translateSelection askAboutPaper institutionStatus toggleInstitutionLogin listAnnotations saveAnnotation deleteAnnotation annotations.list annotations.create annotations.update annotations.delete annotations.exportToVault",
-	ops: "listBots setBotModel updateBotDoc listProjects createProject updateProject archiveProject listHosts addHost updateHost deleteHost testHost prepareDirect reviewDirect getJobResult listJobs cancelJob deleteJob clearFinishedJobs getJobPage getJobLog listSchedules listScheduleTemplates enableScheduleTemplate createSchedule updateSchedule triggerScheduleNow deleteSchedule listCalendarItems createCalendarItem updateCalendarItem deleteCalendarItem approveAction",
+	ops: "listBots setBotModel updateBotDoc listProjects createProject updateProject archiveProject setProjectRemoteBinding listHosts addHost updateHost deleteHost testHost prepareDirect reviewDirect getJobResult listJobs cancelJob deleteJob clearFinishedJobs getJobPage getJobLog listSchedules listScheduleTemplates enableScheduleTemplate createSchedule updateSchedule triggerScheduleNow deleteSchedule listCalendarItems createCalendarItem updateCalendarItem deleteCalendarItem approveAction",
 	researchLedger: "get exportBundle",
 	researchPlans: "list get listGrouped",
 	rsi: "listReports getReport runAuditNow applyProposal dismissProposal",

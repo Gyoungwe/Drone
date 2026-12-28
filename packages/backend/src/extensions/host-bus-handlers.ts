@@ -208,7 +208,8 @@ export function answerPiCoreAsk(bus: EventBus, options: AnswerPiCoreAskOptions):
  */
 export function answerLabToolsSshHosts(
 	bus: EventBus,
-	listSshHosts: () => Promise<SshHostEntry[]>,
+	listSshHosts: (cwd?: string) => Promise<SshHostEntry[]>,
+	cwd?: string,
 ): () => void {
 	return bus.on(LAB_TOOLS_SSH_HOSTS_TOPIC, (raw: unknown) => {
 		if (!raw || typeof raw !== "object") return;
@@ -217,7 +218,7 @@ export function answerLabToolsSshHosts(
 		const claim = payload.claim as () => void;
 		const reply = payload.reply as (hosts: SshHostEntry[]) => void;
 		claim();
-		void listSshHosts().then(
+		void listSshHosts(cwd).then(
 			(hosts) => reply(hosts),
 			() => reply([]),
 		);

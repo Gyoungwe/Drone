@@ -22,7 +22,7 @@ import {
 } from "../types";
 import { pick, requireDirectory, windowsPicker } from "./conversation-files";
 import { ensureManagedProjectDir, expandTilde } from "./project-default-dir";
-import { listProjectsNonBlocking } from "./projects-io";
+import { applyProjectRemoteBinding, listProjectsNonBlocking } from "./projects-io";
 import { publicPath, resolveCanonicalPath, workspacePath } from "./workspace";
 
 const VALID_ITEM_ID = /^[A-Za-z0-9_-]{1,64}$/;
@@ -388,5 +388,7 @@ export function createProjectOps(
 		"ops.archiveProject": async (id) => {
 			await update(id, { archived: true });
 		},
+		"ops.setProjectRemoteBinding": (projectId, binding) =>
+			serialize(() => applyProjectRemoteBinding(ctx, sources, projectId, binding)),
 	};
 }

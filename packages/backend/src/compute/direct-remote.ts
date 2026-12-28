@@ -1,7 +1,9 @@
 import { execFile } from "node:child_process";
 import type { HostProfile } from "@drone/compute";
 import { OpenSshRunnerTransport } from "./process-runner-transports";
+import type { ComputeCredentialProvider } from "./runner-helpers";
 import { isSafeSshToken } from "./ssh-host-config";
+import { Ssh2RunnerTransport } from "./ssh2-runner-transport";
 
 export const directProgram = `
 import os,sys,json,signal,subprocess,time,shutil,stat,re
@@ -193,23 +195,22 @@ export async function runRemote(
 	data: object,
 	agentDir: string,
 	accepted?: string,
+	options?: { readonly credentials?: ComputeCredentialProvider; readonly useSsh2?: boolean },
 ) {
 	if (host.host === "local" && host.alias === "local") return localJob(op, data);
 	if (!isSafeSshToken(host.host) || (host.username && !isSafeSshToken(host.username)))
 		throw Error("Invalid host");
 	const prompt: { fingerprint?: string } = {};
-	const transport = new OpenSshRunnerTransport(
-		host,
-		{
-			onUnknownHostKey: async ({ fingerprint }) => {
-				prompt.fingerprint = fingerprint;
-				return op === "probe" && accepted === fingerprint;
-			},
+	const transportOptions = {
+		...(options?.credentials ? { credentials: options.credentials } : {}),
+		onUnknownHostKey: async ({ fingerprint }: { fingerprint: string }) => {
+			prompt.fingerprint = fingerprint;
+			return op === "probe" && accepted === fingerprint;
 		},
-		agentDir,
-		"",
-		"",
-	);
+	};
+	const transport = options?.useSsh2
+		? new Ssh2RunnerTransport(host, transportOptions, agentDir, "", "")
+		: new OpenSshRunnerTransport(host, transportOptions, agentDir, "", "");
 	try {
 		const result = await transport.exec({
 			argv: ["python3", "-c", directProgram],
@@ -226,9 +227,9 @@ export async function runRemote(
 		if (result.exitCode !== 0) throw Error("Remote operation failed");
 		return JSON.parse(Buffer.from(result.stdout).toString("utf8")) as DirectReply;
 	} catch (error) {
-		if (op === "probe" && error instanceof Error && /Host key .*changed/iu.test(error.message))
-			return { changed: true };
 		if (op === "probe" && prompt.fingerprint && !accepted) return { fingerprint: prompt.fingerprint };
+		if (op === "probe" && error instanceof Error && /Host key .*changed|host verifier/iu.test(error.message))
+			return { changed: true };
 		throw error;
 	} finally {
 		await transport.close();

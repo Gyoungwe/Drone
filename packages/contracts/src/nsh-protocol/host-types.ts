@@ -8,6 +8,7 @@ import type {
 	PermissionRequest,
 	SubagentHandoffSnapshot,
 } from "./client-types.ts";
+import type { NshRemoteRpcMethods, RemoteBindingUpdatedEvent } from "./remote-types.ts";
 import type { ResearchPlanUpdatedEvent } from "./research-plan-types.ts";
 import type { LocalLayaStatusView, LocalLayaUpdateCheckResult, TodoItem } from "./shared-types.ts";
 import type { AuthLoginEvent, NshAuthRpcMethods } from "./types-auth.ts";
@@ -56,6 +57,7 @@ export interface AccountQuotaSnapshot {
 	providers?: readonly AccountQuotaProviderItem[];
 }
 
+export type * from "./remote-types.ts";
 export type * from "./types-auth.ts";
 export type * from "./types-inline-media.ts";
 export type * from "./types-memory.ts";
@@ -76,16 +78,6 @@ export interface LocalExtensionEntry {
 	label: string;
 	enabled: boolean;
 	loadedAt: number;
-}
-
-export interface ComputeHost {
-	id: string;
-	label: string;
-	address: string;
-	scheduler: "slurm" | "ssh";
-	online: boolean;
-	cpuUsage: number;
-	memUsage: number;
 }
 
 export interface ComputeJob {
@@ -375,13 +367,15 @@ export type DroneEvent =
 	| SlideDeckUpdatedEvent
 	| SlideRuntimeProgressEvent
 	| MemoryLedgerChangedEvent
-	| KnowledgeActivityEvent;
+	| KnowledgeActivityEvent
+	| RemoteBindingUpdatedEvent;
 
 export interface NshRpcV0403Methods
 	extends NshAuthRpcMethods,
 		NshKnowledgeRpcMethods,
 		NshLocalEmbedRpcMethods,
 		NshMemoryLifecycleRpcMethods,
+		NshRemoteRpcMethods,
 		NshResearchLedgerRpcMethods,
 		NshSlidesRpcMethods,
 		NshUpdatesRpcMethods {

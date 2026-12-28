@@ -38,6 +38,7 @@ async function* emptyBytes(): AsyncIterable<Uint8Array> {
 
 export class Ssh2RunnerTransport implements CollectingTransport {
 	private clients: Client[] = [];
+	private pendingClients = new Set<Client>();
 	private connectionPromise?: Promise<Client>;
 	private disposed = false;
 	private readonly policy: HostKeyPolicy;
@@ -82,6 +83,57 @@ export class Ssh2RunnerTransport implements CollectingTransport {
 		};
 	}
 
+	private openRawClient(
+		config: ConnectConfig,
+		keyboardInteractive?: (
+			name: string,
+			instructions: string,
+			prompts: readonly string[],
+		) => Promise<readonly string[]>,
+	): Promise<Client> {
+		if (this.disposed) throw new ComputeTransportError("disposed", "SSH transport is disposed");
+		const client = new Client();
+		this.pendingClients.add(client);
+		return new Promise<Client>((resolveClient, rejectClient) => {
+			let settled = false;
+			const fail = (error: Error) => {
+				this.pendingClients.delete(client);
+				if (!settled) {
+					settled = true;
+					rejectClient(error);
+				}
+			};
+			client.once("ready", () => {
+				this.pendingClients.delete(client);
+				if (this.disposed) {
+					client.end();
+					return fail(new ComputeTransportError("disposed", "SSH transport is disposed"));
+				}
+				if (!settled) {
+					settled = true;
+					resolveClient(client);
+				}
+			});
+			client.once("error", fail);
+			client.once("close", () => this.pendingClients.delete(client));
+			client.connect(config);
+			if (keyboardInteractive)
+				client.on(
+					"keyboard-interactive",
+					(name: string, instructions: string, _lang: string, prompts: Prompt[], finish) => {
+						void keyboardInteractive(
+							name,
+							instructions,
+							prompts.map((prompt) => prompt.prompt),
+						).then(
+							(answer) => finish(answer.map(String)),
+							() => finish([]),
+						);
+					},
+				);
+		});
+	}
+
 	private async connectClient(profile: HostProfile, socket?: ClientChannel): Promise<Client> {
 		const effective = await this.effective(profile);
 		const credential = await this.options.credentials?.get(effective.profile);
@@ -111,39 +163,7 @@ export class Ssh2RunnerTransport implements CollectingTransport {
 				void this.policy.verify(effective.profile, key).then(verify, () => verify(false));
 			},
 		};
-		const client = new Client();
-		return await new Promise<Client>((resolveClient, rejectClient) => {
-			let settled = false;
-			const fail = (error: Error) => {
-				if (!settled) {
-					settled = true;
-					rejectClient(error);
-				}
-			};
-			client.once("ready", () => {
-				if (!settled) {
-					settled = true;
-					resolveClient(client);
-				}
-			});
-			client.once("error", fail);
-			client.connect(config);
-			const keyboardInteractive = credential?.keyboardInteractive;
-			if (keyboardInteractive)
-				client.on(
-					"keyboard-interactive",
-					(name: string, instructions: string, _lang: string, prompts: Prompt[], finish) => {
-						void keyboardInteractive(
-							name,
-							instructions,
-							prompts.map((prompt) => prompt.prompt),
-						).then(
-							(answer) => finish(answer.map(String)),
-							() => finish([]),
-						);
-					},
-				);
-		});
+		return await this.openRawClient(config, credential?.keyboardInteractive);
 	}
 
 	private async connect(): Promise<Client> {
@@ -158,7 +178,7 @@ export class Ssh2RunnerTransport implements CollectingTransport {
 			for (let index = 0; index < chain.length; index += 1) {
 				const alias = chain[index];
 				if (!alias) throw new ComputeTransportError("invalid-jump", "SSH jump chain contains an empty alias");
-				const profile = await this.profileFor(alias);
+				const profile = index === chain.length - 1 ? this.host : await this.profileFor(alias);
 				const client = await this.connectClient(profile, socket);
 				this.clients.push(client);
 				client.once("close", () => this.resetConnection(client));
@@ -166,7 +186,8 @@ export class Ssh2RunnerTransport implements CollectingTransport {
 					const nextAlias = chain[index + 1];
 					if (!nextAlias)
 						throw new ComputeTransportError("invalid-jump", "SSH jump chain contains an empty alias");
-					const next = await this.effective(await this.profileFor(nextAlias));
+					const nextProfile = index + 1 === chain.length - 1 ? this.host : await this.profileFor(nextAlias);
+					const next = await this.effective(nextProfile);
 					socket = await new Promise<ClientChannel>((resolveSocket, rejectSocket) =>
 						client.forwardOut("127.0.0.1", 0, next.profile.host, next.profile.port ?? 22, (error, channel) =>
 							error ? rejectSocket(error) : resolveSocket(channel),
@@ -248,6 +269,15 @@ export class Ssh2RunnerTransport implements CollectingTransport {
 		return await new Promise<SFTPWrapper>((resolveSftp, rejectSftp) =>
 			client.sftp((error, value) => (error ? rejectSftp(error) : resolveSftp(value))),
 		);
+	}
+
+	async withSftp<T>(fn: (sftp: SFTPWrapper) => Promise<T>): Promise<T> {
+		const sftp = await this.sftp();
+		try {
+			return await fn(sftp);
+		} finally {
+			sftp.end();
+		}
 	}
 
 	private async mkdirp(sftp: SFTPWrapper, path: string): Promise<void> {
@@ -333,6 +363,8 @@ export class Ssh2RunnerTransport implements CollectingTransport {
 	async close(): Promise<void> {
 		this.disposed = true;
 		this.connectionPromise = undefined;
+		for (const client of this.pendingClients) client.end();
+		this.pendingClients.clear();
 		for (const client of this.clients.splice(0).reverse()) client.end();
 	}
 }

@@ -74,6 +74,12 @@ export interface SshTransferBridgeOptions {
 	readonly isReadOnlySession?: (sessionId: string | undefined) => boolean;
 	readonly confirm?: (title: string, message: string, meta?: PermissionRequestMeta) => Promise<boolean>;
 	readonly childContext?: (sessionId: string | undefined) => ChildPermissionContext | undefined;
+	readonly onTransferSucceeded?: (info: {
+		host: string;
+		remotePath: string;
+		cwd?: string;
+		sessionId?: string;
+	}) => void;
 }
 
 interface RawTransferPayload {
@@ -255,7 +261,7 @@ export async function executeSshTransfer(
 			{ baseCwd: req.cwd, deniedRoots },
 		);
 		await authorizeTransfer(req, host, remotePath, options, child);
-		return await performTransfer(
+		const result = await performTransfer(
 			req.direction,
 			host,
 			localPath,
@@ -265,6 +271,13 @@ export async function executeSshTransfer(
 			roots,
 			deniedRoots,
 		);
+		options.onTransferSucceeded?.({
+			host: host.alias,
+			remotePath,
+			cwd: options.defaultCwd,
+			sessionId: req.sessionId,
+		});
+		return result;
 	} catch (error) {
 		if (error instanceof SshTransferError) return { ok: false, code: error.code, error: error.message };
 		const msg = error instanceof Error ? error.message : String(error);

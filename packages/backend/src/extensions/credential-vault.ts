@@ -21,11 +21,20 @@ const zoteroSchema = Type.Object(
 	},
 	{ additionalProperties: false },
 );
+const sshCredentialSchema = Type.Object(
+	{
+		hostId: Type.String({ minLength: 1, maxLength: 128 }),
+		password: Type.Optional(Type.String({ minLength: 1 })),
+		passphrase: Type.Optional(Type.String({ minLength: 1 })),
+	},
+	{ additionalProperties: false },
+);
 const vaultSchema = Type.Object(
 	{
 		v: Type.Literal(1),
 		webdav: Type.Array(webdavSchema),
 		zotero: Type.Optional(zoteroSchema),
+		ssh: Type.Optional(Type.Array(sshCredentialSchema)),
 		migratedLegacy: Type.Optional(Type.Boolean()),
 	},
 	{ additionalProperties: false },
@@ -33,6 +42,7 @@ const vaultSchema = Type.Object(
 
 export type WebdavCredential = Static<typeof webdavSchema>;
 export type ZoteroCredential = Static<typeof zoteroSchema>;
+export type SshCredential = Static<typeof sshCredentialSchema>;
 type VaultData = Static<typeof vaultSchema>;
 
 const EMPTY: VaultData = { v: 1, webdav: [] };
@@ -114,6 +124,93 @@ export class HostCredentialVault {
 	async saveZotero(value: ZoteroCredential | null): Promise<void> {
 		const { zotero: _old, ...rest } = await this.read();
 		await this.write(value ? { ...rest, zotero: value } : rest);
+	}
+
+	async ssh(hostId: string): Promise<SshCredential | null> {
+		const id = hostId.trim();
+		if (!id) return null;
+		return (await this.read()).ssh?.find((entry) => entry.hostId === id) ?? null;
+	}
+
+	async saveSsh(
+		hostId: string,
+		patch: {
+			readonly password?: string;
+			readonly clearPassword?: boolean;
+			readonly passphrase?: string;
+			readonly clearPassphrase?: boolean;
+		},
+	): Promise<void> {
+		const id = hostId.trim();
+		if (!id) throw new Error("SSH credential hostId is required");
+		const settingSecret = Boolean(patch.password || patch.passphrase);
+		if (!settingSecret && (!this.usable() || !existsSync(this.file))) return;
+		const data = await this.read();
+		const existing = data.ssh?.find((entry) => entry.hostId === id);
+		const nextPassword = patch.clearPassword
+			? undefined
+			: patch.password !== undefined && patch.password.length > 0
+				? patch.password
+				: existing?.password;
+		const nextPassphrase = patch.clearPassphrase
+			? undefined
+			: patch.passphrase !== undefined && patch.passphrase.length > 0
+				? patch.passphrase
+				: existing?.passphrase;
+		const others = (data.ssh ?? []).filter((entry) => entry.hostId !== id);
+		const nextSsh =
+			nextPassword || nextPassphrase
+				? [
+						...others,
+						{
+							hostId: id,
+							...(nextPassword ? { password: nextPassword } : {}),
+							...(nextPassphrase ? { passphrase: nextPassphrase } : {}),
+						},
+					]
+				: others;
+		const { ssh: _old, ...rest } = data;
+		await this.write(nextSsh.length > 0 ? { ...rest, ssh: nextSsh } : rest);
+	}
+
+	async clearSsh(hostId: string): Promise<void> {
+		const id = hostId.trim();
+		if (!id || !this.usable() || !existsSync(this.file)) return;
+		const data = await this.read();
+		const current = data.ssh ?? [];
+		if (!current.some((entry) => entry.hostId === id)) return;
+		const nextSsh = current.filter((entry) => entry.hostId !== id);
+		const { ssh: _old, ...rest } = data;
+		await this.write(nextSsh.length > 0 ? { ...rest, ssh: nextSsh } : rest);
+	}
+
+	async renameSsh(oldHostId: string, newHostId: string): Promise<void> {
+		const fromId = oldHostId.trim();
+		const toId = newHostId.trim();
+		if (!fromId || !toId || fromId === toId || !this.usable() || !existsSync(this.file)) return;
+		const data = await this.read();
+		const current = data.ssh ?? [];
+		const existing = current.find((entry) => entry.hostId === fromId);
+		const hadStaleTarget = current.some((entry) => entry.hostId === toId);
+		if (!existing && !hadStaleTarget) return;
+		const others = current.filter((entry) => entry.hostId !== fromId && entry.hostId !== toId);
+		const nextSsh = existing ? [...others, { ...existing, hostId: toId }] : others;
+		const { ssh: _old, ...rest } = data;
+		await this.write(nextSsh.length > 0 ? { ...rest, ssh: nextSsh } : rest);
+	}
+
+	/** Safe boolean flags per hostId; never exposes password or passphrase values. */
+	async sshFlags(): Promise<Map<string, { readonly passwordSet: boolean; readonly passphraseSet: boolean }>> {
+		const out = new Map<string, { readonly passwordSet: boolean; readonly passphraseSet: boolean }>();
+		if (!this.usable() || !existsSync(this.file)) return out;
+		const data = await this.read();
+		for (const entry of data.ssh ?? []) {
+			out.set(entry.hostId, {
+				passwordSet: Boolean(entry.password),
+				passphraseSet: Boolean(entry.passphrase),
+			});
+		}
+		return out;
 	}
 
 	/** Status for settings pages: which slots are saved, never the secret. */

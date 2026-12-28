@@ -8,6 +8,7 @@ import {
 	type ProjectMetaPatch,
 	ProjectMetaSchema,
 	type ProjectSpaceItem,
+	validateRemoteDirPath,
 } from "@drone/shared";
 import { Check } from "typebox/value";
 import { JsonStore, JsonStoreCorruptedError } from "../json-store";
@@ -18,7 +19,17 @@ import { canonical, realpathAsync } from "./project-roster";
 /** `<项目>/.pi/project-space.json`：Pi 1.7 在项目 .pi/ 下只用 settings.json、skills/prompts/themes/extensions、npm/git、SYSTEM.md 等名字。 */
 export const PROJECT_SPACE_FILE = "project-space.json";
 const VERSION = 1;
-const KNOWN = ["description", "stage", "defaultHost", "botIds", "goal", "aliases", "items"] as const;
+const KNOWN = [
+	"description",
+	"stage",
+	"defaultHost",
+	"remoteDir",
+	"remoteBindingSource",
+	"botIds",
+	"goal",
+	"aliases",
+	"items",
+] as const;
 
 type SpaceFile = Record<string, unknown>;
 
@@ -145,8 +156,16 @@ export function parseProjectSpaceFile(path: string, raw: string): SpaceFile {
 		throw new JsonStoreCorruptedError(path, new Error("project-space.json is not an object"));
 	const file = value as SpaceFile;
 	if (file.v !== VERSION) throw new Error(`课题元数据版本不受支持（v=${String(file.v)}）：${path}`);
-	if (!Check(ProjectMetaSchema, pickMeta(file)))
+	const meta = pickMeta(file);
+	if (!Check(ProjectMetaSchema, meta))
 		throw new JsonStoreCorruptedError(path, new Error("project-space.json has invalid fields"));
+	if (meta.remoteDir !== undefined) {
+		try {
+			validateRemoteDirPath(meta.remoteDir);
+		} catch (error) {
+			throw new JsonStoreCorruptedError(path, error);
+		}
+	}
 	return file;
 }
 
@@ -193,6 +212,12 @@ function applyPatch(file: SpaceFile, patch: ProjectMetaPatch): SpaceFile {
 	assign("description", patch.description?.trim());
 	assign("stage", patch.stage?.trim());
 	assign("defaultHost", patch.defaultHost);
+	if (patch.remoteDir !== undefined) {
+		const trimmed = patch.remoteDir.trim();
+		if (trimmed.length === 0) delete next.remoteDir;
+		else next.remoteDir = validateRemoteDirPath(trimmed);
+	}
+	assign("remoteBindingSource", patch.remoteBindingSource);
 	assign("botIds", patch.botIds && [...new Set(patch.botIds)]);
 	assign("goal", patch.goal?.trim());
 	assign("aliases", patch.aliases && [...new Set(patch.aliases.map(canonical))]);
