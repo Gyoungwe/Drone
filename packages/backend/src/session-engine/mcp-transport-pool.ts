@@ -9,11 +9,27 @@ const piMcpRuntime: { createDefaultTransport: McpTransportFactory } = requirePi(
 	"./extensions/mcp/runtime.js",
 );
 
+export interface McpTransportAuthDecision {
+	readonly allowed: boolean;
+	readonly reason?: string;
+	readonly entry?: McpServerEntry;
+	readonly injectedCount?: number;
+}
+
+export type McpTransportAuthHook = (context: {
+	readonly scopeId: string;
+	readonly serverName: string;
+	readonly entry: McpServerEntry;
+	readonly cwd: string;
+}) => McpTransportAuthDecision;
+
 export interface HostMcpTransportPoolOptions {
 	/** Underlying transport factory; defaults to Pi's built-in stdio/HTTP transport factory. */
 	readonly baseFactory?: McpTransportFactory;
 	/** Idle timeout in ms before an active MCP transport is gracefully closed (default 5 min; <=0 disables). */
 	readonly idleTtlMs?: number;
+	/** Optional host ownership & grant guard checked before every transport creation. */
+	readonly authorizeTransport?: McpTransportAuthHook;
 }
 
 interface TrackedTransport {
@@ -99,12 +115,19 @@ function extractIncomingSettledKeys(message: unknown): string[] {
 export class HostMcpTransportPool {
 	private readonly baseFactory: McpTransportFactory;
 	private readonly idleTtlMs: number;
+	private authorizeTransport?: McpTransportAuthHook;
 	private readonly active = new Set<TrackedTransport>();
 	private totalSpawned = 0;
 
 	constructor(options: HostMcpTransportPoolOptions = {}) {
 		this.baseFactory = options.baseFactory ?? piMcpRuntime.createDefaultTransport;
 		this.idleTtlMs = options.idleTtlMs ?? DEFAULT_MCP_IDLE_TTL_MS;
+		this.authorizeTransport = options.authorizeTransport;
+	}
+
+	/** Install or replace the host-level ownership & grant authorization guard. */
+	setAuthorizeTransport(hook: McpTransportAuthHook | undefined): void {
+		this.authorizeTransport = hook;
 	}
 
 	/** Number of currently open MCP transports across all scopes. */
@@ -125,9 +148,19 @@ export class HostMcpTransportPool {
 	/** Build a Pi-compatible `McpTransportFactory` scoped to a single session. */
 	factoryForScope(scopeId: string): McpTransportFactory {
 		return (entry: McpServerEntry, cwd: string, authProvider) => {
-			const raw = this.baseFactory(entry, cwd, authProvider);
+			let resolvedEntry = entry;
+			if (this.authorizeTransport) {
+				const decision = this.authorizeTransport({ scopeId, serverName: entry.name, entry, cwd });
+				if (!decision.allowed) {
+					throw new Error(
+						`MCP transport denied for "${entry.name}" in scope "${scopeId}": ${decision.reason ?? "grant_unavailable"}`,
+					);
+				}
+				if (decision.entry) resolvedEntry = decision.entry;
+			}
+			const raw = this.baseFactory(resolvedEntry, cwd, authProvider);
 			this.totalSpawned += 1;
-			return this.wrapTransport(scopeId, entry.name, raw);
+			return this.wrapTransport(scopeId, resolvedEntry.name, raw);
 		};
 	}
 
@@ -234,6 +267,14 @@ export class HostMcpTransportPool {
 			},
 		};
 		return wrapped;
+	}
+
+	/** Close every active MCP transport belonging to `serverName` (optionally limited to `scopeId`). */
+	async disposeServer(serverName: string, scopeId?: string): Promise<void> {
+		const targets = [...this.active].filter(
+			(item) => item.serverName === serverName && (scopeId === undefined || item.scopeId === scopeId),
+		);
+		await this.closeRecords(targets);
 	}
 
 	/** Close every active MCP transport belonging to `scopeId` (e.g. on session dispose or archive). */

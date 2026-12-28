@@ -1,10 +1,55 @@
 import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { type Static, Type } from "typebox";
 import { Check } from "typebox/value";
 import { atomicWriteFile } from "../atomic-write";
 import { isLoopbackOrPrivateLanHost } from "../nsh-host/handlers/settings-guards";
 import type { KeyProtector } from "../storage/host-signing-key";
+
+const VAULT_PATH_LOCKS = new Map<string, Promise<unknown>>();
+
+/** Serialize all read-modify-write cycles targeting the same vault or companion file path. */
+export async function withVaultPathLock<T>(filePath: string, fn: () => Promise<T>): Promise<T> {
+	const prev = VAULT_PATH_LOCKS.get(filePath) ?? Promise.resolve();
+	let release!: () => void;
+	const gate = new Promise<void>((res) => {
+		release = res;
+	});
+	const nextChain = prev.then(() => gate);
+	VAULT_PATH_LOCKS.set(filePath, nextChain);
+	await prev;
+	try {
+		return await fn();
+	} finally {
+		release();
+		if (VAULT_PATH_LOCKS.get(filePath) === nextChain) {
+			VAULT_PATH_LOCKS.delete(filePath);
+		}
+	}
+}
+
+/** Return the protector only when encryption is genuinely available (never basic_text/unknown). */
+export function resolveUsableProtector(
+	getProtector: () => KeyProtector | undefined,
+): KeyProtector | undefined {
+	const protector = getProtector();
+	if (!protector?.isEncryptionAvailable()) return undefined;
+	const backend = protector.getSelectedStorageBackend?.();
+	return backend === "basic_text" || backend === "unknown" ? undefined : protector;
+}
+
+/** Atomically write encrypted JSON (`0700` dir / `0600` file) with mandatory read-back verification. */
+export async function writeEncryptedVaultJson(
+	filePath: string,
+	protector: KeyProtector,
+	data: unknown,
+): Promise<void> {
+	const serialized = JSON.stringify(data);
+	await atomicWriteFile(filePath, protector.encryptString(serialized), { mode: 0o600, dirMode: 0o700 });
+	const decrypted = protector.decryptString(await readFile(filePath));
+	if (decrypted !== serialized) throw new Error("Credential vault read-back mismatch");
+}
 
 /** WebDAV secrets match only the normalized origin they were saved for. */
 const webdavSchema = Type.Object(
@@ -71,11 +116,23 @@ export class HostCredentialVault {
 		private readonly protector: () => KeyProtector | undefined,
 	) {}
 
+	/** Path of the primary v1 vault file (strict schema, never altered). */
+	filePath(): string {
+		return this.file;
+	}
+
+	/** Path of a sibling encrypted companion file in the same vault directory. */
+	companionPath(filename: string): string {
+		return join(dirname(this.file), filename);
+	}
+
+	/** Protector resolver shared with sibling companion stores (e.g. multi-account vault). */
+	getProtector(): () => KeyProtector | undefined {
+		return this.protector;
+	}
+
 	private usable(): KeyProtector | undefined {
-		const protector = this.protector();
-		if (!protector?.isEncryptionAvailable()) return undefined;
-		const backend = protector.getSelectedStorageBackend?.();
-		return backend === "basic_text" || backend === "unknown" ? undefined : protector;
+		return resolveUsableProtector(this.protector);
 	}
 
 	async read(): Promise<VaultData> {
@@ -89,12 +146,7 @@ export class HostCredentialVault {
 	private async write(data: VaultData): Promise<void> {
 		const protector = this.usable();
 		if (!protector) throw new Error("No usable system keychain; credentials cannot be saved");
-		await atomicWriteFile(this.file, protector.encryptString(JSON.stringify(data)), {
-			mode: 0o600,
-			dirMode: 0o700,
-		});
-		const back = await this.read();
-		if (JSON.stringify(back) !== JSON.stringify(data)) throw new Error("Credential vault read-back mismatch");
+		await writeEncryptedVaultJson(this.file, protector, data);
 	}
 
 	async webdav(endpoint: string): Promise<WebdavCredential | null> {
@@ -108,22 +160,28 @@ export class HostCredentialVault {
 
 	async saveWebdav(endpoint: string, username: string, password: string): Promise<void> {
 		const origin = normalizeWebdavOrigin(endpoint);
-		const data = await this.read();
-		await this.write({
-			...data,
-			webdav: [...data.webdav.filter((entry) => entry.origin !== origin), { origin, username, password }],
+		await withVaultPathLock(this.file, async () => {
+			const data = await this.read();
+			await this.write({
+				...data,
+				webdav: [...data.webdav.filter((entry) => entry.origin !== origin), { origin, username, password }],
+			});
 		});
 	}
 
 	async clearWebdav(endpoint: string): Promise<void> {
 		const origin = normalizeWebdavOrigin(endpoint);
-		const data = await this.read();
-		await this.write({ ...data, webdav: data.webdav.filter((entry) => entry.origin !== origin) });
+		await withVaultPathLock(this.file, async () => {
+			const data = await this.read();
+			await this.write({ ...data, webdav: data.webdav.filter((entry) => entry.origin !== origin) });
+		});
 	}
 
 	async saveZotero(value: ZoteroCredential | null): Promise<void> {
-		const { zotero: _old, ...rest } = await this.read();
-		await this.write(value ? { ...rest, zotero: value } : rest);
+		await withVaultPathLock(this.file, async () => {
+			const { zotero: _old, ...rest } = await this.read();
+			await this.write(value ? { ...rest, zotero: value } : rest);
+		});
 	}
 
 	async ssh(hostId: string): Promise<SshCredential | null> {
