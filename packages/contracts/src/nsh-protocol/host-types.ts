@@ -2,7 +2,6 @@ import type {
 	AskRequest,
 	ConnectionState,
 	DeliveredArtifact,
-	InsectId,
 	MobileAccessMode,
 	PermissionDecision,
 	PermissionRequest,
@@ -11,13 +10,15 @@ import type {
 import type { NshRemoteRpcMethods, RemoteBindingUpdatedEvent } from "./remote-types.ts";
 import type { ResearchPlanUpdatedEvent } from "./research-plan-types.ts";
 import type {
+	BotAvatarStyle,
 	LocalLayaStatusView,
 	LocalLayaUpdateCheckResult,
 	SessionActivityKind,
 	TodoItem,
 } from "./shared-types.ts";
 import type { AuthLoginEvent, NshAuthRpcMethods } from "./types-auth.ts";
-import type { ScheduleEvent, ScheduleRunRecord } from "./types-calendar.ts";
+import type { NshBotsRpcMethods } from "./types-bots.ts";
+import type { ScheduleEvent } from "./types-calendar.ts";
 import type { ChatInlineImage } from "./types-inline-media.ts";
 import type { KnowledgeActivityEvent, NshKnowledgeRpcMethods } from "./types-knowledge.ts";
 import type { LocalEmbedProgressEvent, NshLocalEmbedRpcMethods } from "./types-local-embed.ts";
@@ -64,6 +65,7 @@ export interface AccountQuotaSnapshot {
 
 export type * from "./remote-types.ts";
 export type * from "./types-auth.ts";
+export type * from "./types-bots.ts";
 export type * from "./types-inline-media.ts";
 export type * from "./types-memory.ts";
 
@@ -99,63 +101,6 @@ export interface ComputeJob {
 	elapsed: string;
 	command?: string;
 	logSnippet?: string;
-}
-
-export interface BotRunRecord {
-	readonly id: string;
-	readonly title: string;
-	readonly taskTitle?: string;
-	readonly status: "running" | "done" | "failed" | "queued" | "skipped";
-	readonly projectDir?: string;
-	readonly startedAt?: string;
-	readonly finishedAt?: string;
-	readonly durationMs?: number;
-	readonly durationText?: string;
-	readonly summary?: string;
-}
-
-export interface BotHandoffRecord {
-	readonly id: string;
-	readonly peerBotId?: string;
-	readonly peerName: string;
-	readonly direction: "in" | "out";
-	readonly title: string;
-	readonly status: string;
-	readonly projectDir?: string;
-	readonly summary?: string;
-	readonly updatedAt?: string;
-	readonly toBotId?: InsectId;
-	readonly at?: string;
-}
-
-export interface BotSquadronMember {
-	model: string | null;
-	modelFallback: boolean;
-	id: InsectId;
-	nameZh: string;
-	nameEn: string;
-	role: string;
-	status: "idle" | "running" | "blocked";
-	progressText: string;
-	handoffSummary?: string;
-	soulContent?: string;
-	memoryContent?: string;
-	recentRuns?: readonly BotRunRecord[];
-	handoffs?: readonly BotHandoffRecord[];
-}
-
-export interface ScheduleEntry {
-	id: string;
-	botId: InsectId;
-	title: string;
-	task?: string;
-	rhythm: string;
-	enabled: boolean;
-	nextRunAt: string;
-	lastRunAt?: string;
-	lastOutcome?: "passed" | "failed" | "running" | "idle" | "skipped";
-	lastError?: string;
-	recentRuns?: readonly ScheduleRunRecord[];
 }
 
 export interface ModelInfo {
@@ -287,6 +232,8 @@ export interface DroneSettingsSnapshot {
 	defaultModel: string;
 	autoCompact: boolean;
 	permissionMode: "default" | "full";
+	botAvatarStyle?: BotAvatarStyle;
+	botAvatarLiveEyes?: boolean;
 	fastBrainEnabled?: boolean;
 	fastBrainModel?: string;
 	fastBrainLatencyMs?: number;
@@ -372,6 +319,7 @@ export type DroneEvent =
 
 export interface NshRpcV0403Methods
 	extends NshAuthRpcMethods,
+		NshBotsRpcMethods,
 		NshKnowledgeRpcMethods,
 		NshLocalEmbedRpcMethods,
 		NshMemoryLifecycleRpcMethods,

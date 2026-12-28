@@ -44,7 +44,8 @@ export const SCHEDULE_TEMPLATES: readonly ScheduleTemplate[] = Object.freeze([
 export function normalizeScheduleBotId(raw: string): string {
 	const trimmed = typeof raw === "string" ? raw.trim() : "";
 	if (!trimmed) return "";
-	return BOT_ID_ALIASES[trimmed.toLowerCase()] ?? trimmed;
+	const lower = trimmed.toLowerCase();
+	return Object.hasOwn(BOT_ID_ALIASES, lower) ? (BOT_ID_ALIASES[lower] ?? trimmed) : trimmed;
 }
 
 export function findScheduleTemplate(templateId: string): ScheduleTemplate | undefined {

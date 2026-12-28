@@ -8,6 +8,7 @@ import { preferences } from "../state";
 import {
 	type AccountQuotaProviderItem,
 	type AccountQuotaSnapshot,
+	BOT_AVATAR_STYLES,
 	type BuiltinExtensionInfo,
 	type DroneSettingsSnapshot,
 	type NshHostContext,
@@ -249,10 +250,67 @@ function writePiAutoCompact(ctx: NshHostContext, enabled: boolean): void {
 	SettingsManager.create(ctx.defaultCwd, ctx.agentDir).setCompactionEnabled(enabled);
 }
 
+const ALLOWED_PREF_KEYS = new Set([
+	"language",
+	"defaultModel",
+	"autoCompact",
+	"permissionMode",
+	"botAvatarStyle",
+	"botAvatarLiveEyes",
+	"translationModel",
+	"webdavUrl",
+	"webdavEnabled",
+]);
+
+function parseSettingsPatchObject(rawPatch: unknown): Partial<DroneSettingsSnapshot> {
+	if (rawPatch === undefined) return {};
+	if (!rawPatch || typeof rawPatch !== "object" || Array.isArray(rawPatch))
+		throw new NshHostError("INVALID_ARGS", "Settings patch must be a plain object");
+	const proto = Object.getPrototypeOf(rawPatch);
+	if (proto !== Object.prototype && proto !== null)
+		throw new NshHostError("INVALID_ARGS", "Settings patch must be a plain object");
+	return rawPatch as Partial<DroneSettingsSnapshot>;
+}
+
+function validateSettingsPatch(patch: Partial<DroneSettingsSnapshot>, fastBrainEnabled: unknown): void {
+	if (Reflect.ownKeys(patch).some((key) => typeof key !== "string" || !ALLOWED_PREF_KEYS.has(key)))
+		throw new NshHostError("INVALID_ARGS", "Unknown preference");
+	if (fastBrainEnabled !== undefined && typeof fastBrainEnabled !== "boolean")
+		throw new NshHostError("INVALID_ARGS", "Expected boolean");
+	if (patch.botAvatarStyle !== undefined) {
+		if (
+			typeof patch.botAvatarStyle !== "string" ||
+			!(BOT_AVATAR_STYLES as readonly string[]).includes(patch.botAvatarStyle)
+		) {
+			throw new NshHostError("INVALID_ARGS", "Invalid botAvatarStyle");
+		}
+	}
+	if (patch.botAvatarLiveEyes !== undefined && typeof patch.botAvatarLiveEyes !== "boolean") {
+		throw new NshHostError("INVALID_ARGS", "Expected boolean botAvatarLiveEyes");
+	}
+	if (patch.autoCompact !== undefined && typeof patch.autoCompact !== "boolean")
+		throw new NshHostError("INVALID_ARGS", "Expected boolean autoCompact");
+	if (patch.permissionMode !== undefined) {
+		if (patch.permissionMode !== "default" && patch.permissionMode !== "full")
+			throw new NshHostError("INVALID_ARGS", "Invalid permission mode");
+	}
+	if (patch.webdavUrl !== undefined) {
+		if (typeof patch.webdavUrl !== "string") {
+			throw new NshHostError("INVALID_ARGS", "Expected string webdavUrl");
+		}
+		const trimmed = patch.webdavUrl.trim();
+		patch.webdavUrl = trimmed ? normalizeWebdavEndpoint(trimmed).endpoint : "";
+	}
+}
+
 function coreSettings(ctx: NshHostContext): Record<string, RpcHandler> {
 	const state = preferences(ctx);
 	const brain = taskAssistance(ctx);
-	const snapshot = async ({ fallbackBotIds: _ids, ...visible }: Awaited<ReturnType<typeof state.read>>) => {
+	const snapshot = async ({
+		fallbackBotIds: _ids,
+		botAvatarOverrides: _avatarOverrides,
+		...visible
+	}: Awaited<ReturnType<typeof state.read>>) => {
 		const fb = await brain.read();
 		const webdavPasswordSet = await isWebdavPasswordSet(ctx, visible.webdavUrl);
 		return {
@@ -275,41 +333,15 @@ function coreSettings(ctx: NshHostContext): Record<string, RpcHandler> {
 			};
 		},
 		"settings.patch": async (rawPatch): Promise<DroneSettingsSnapshot> => {
-			const { fastBrainEnabled, ...patch } = (rawPatch ?? {}) as Partial<DroneSettingsSnapshot>;
-			const allowed = new Set([
-				"language",
-				"defaultModel",
-				"autoCompact",
-				"permissionMode",
-				"translationModel",
-				"webdavUrl",
-				"webdavEnabled",
-			]);
-			if (Object.keys(patch).some((key) => !allowed.has(key)))
-				throw new NshHostError("INVALID_ARGS", "Unknown preference");
-			if (patch.autoCompact !== undefined) {
-				if (typeof patch.autoCompact !== "boolean")
-					throw new NshHostError("INVALID_ARGS", "Expected boolean autoCompact");
-				writePiAutoCompact(ctx, patch.autoCompact);
-			}
-			if (patch.permissionMode !== undefined) {
-				if (patch.permissionMode !== "default" && patch.permissionMode !== "full")
-					throw new NshHostError("INVALID_ARGS", "Invalid permission mode");
-				syncRuntimePermissionMode(ctx, patch.permissionMode);
-			}
+			const { fastBrainEnabled, ...patch } = parseSettingsPatchObject(rawPatch);
+			validateSettingsPatch(patch, fastBrainEnabled);
+			if (patch.autoCompact !== undefined) writePiAutoCompact(ctx, patch.autoCompact);
+			if (patch.permissionMode !== undefined) syncRuntimePermissionMode(ctx, patch.permissionMode);
 			if (fastBrainEnabled !== undefined) {
-				if (typeof fastBrainEnabled !== "boolean") throw new NshHostError("INVALID_ARGS", "Expected boolean");
 				await brain.setMode(fastBrainEnabled ? "local" : null);
 			}
 			if (patch.translationModel !== undefined) {
 				await ctx.backend.models?.setTranslationModel(patch.translationModel || null);
-			}
-			if (patch.webdavUrl !== undefined) {
-				if (typeof patch.webdavUrl !== "string") {
-					throw new NshHostError("INVALID_ARGS", "Expected string webdavUrl");
-				}
-				const trimmed = patch.webdavUrl.trim();
-				patch.webdavUrl = trimmed ? normalizeWebdavEndpoint(trimmed).endpoint : "";
 			}
 			return snapshot(await state.update((old) => ({ ...old, ...patch })));
 		},

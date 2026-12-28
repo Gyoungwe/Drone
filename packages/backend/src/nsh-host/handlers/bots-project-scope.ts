@@ -9,7 +9,7 @@ import type {
 } from "@drone/shared";
 import { filterByProjectDir } from "../../project/project-path";
 import { type BotSquadronMember, NshHostError, type OpsProjectFilter } from "../types";
-import { botSelection } from "./bot-models";
+import { botSelection, resolveBotAvatar } from "./bot-models";
 import {
 	hydrateBotHandoffs,
 	hydrateBotRuns,
@@ -130,6 +130,8 @@ export async function buildBotMemberRow(
 		nameZh: bot.name,
 		nameEn: bot.name,
 		role: bot.description,
+		avatar: resolveBotAvatar(bot, bindings.avatarOverrides),
+		isBuiltin: bot.source === "builtin",
 		status,
 		progressText,
 		...(handoffSummary ? { handoffSummary } : {}),

@@ -28,12 +28,111 @@ export async function saveBot(ctx: NshHostContext, b: BotDetail) {
 
 export const modelRef = (m: ModelInfo) => `${m.provider}/${m.id}`;
 
+export const BUILTIN_BOT_AVATARS: ReadonlySet<string> = new Set([
+	"bee",
+	"dragonfly",
+	"beetle",
+	"mantis",
+	"ant",
+]);
+const FORBIDDEN_RECORD_KEYS: ReadonlySet<string> = new Set(["__proto__", "constructor", "prototype"]);
+const DEFAULT_BOT_AVATAR_BY_ID: Readonly<Record<string, string>> = Object.freeze({
+	main: "bee",
+	bee: "bee",
+	literature: "dragonfly",
+	dragonfly: "dragonfly",
+	butterfly: "dragonfly",
+	analysis: "beetle",
+	beetle: "beetle",
+	review: "mantis",
+	mantis: "mantis",
+	knowledge: "ant",
+	ant: "ant",
+});
+
+function normalizeInsectAvatar(raw: unknown): string | undefined {
+	if (typeof raw !== "string") return undefined;
+	const lower = raw.trim().toLowerCase();
+	if (lower === "butterfly") return "dragonfly";
+	return BUILTIN_BOT_AVATARS.has(lower) ? lower : undefined;
+}
+
+function defaultInsectForBotId(botId: string): string {
+	const lower = botId.trim().toLowerCase();
+	return Object.hasOwn(DEFAULT_BOT_AVATAR_BY_ID, lower) ? (DEFAULT_BOT_AVATAR_BY_ID[lower] ?? "bee") : "bee";
+}
+
+function sanitizeAvatarOverrides(raw: unknown): Record<string, string> {
+	const out = Object.create(null) as Record<string, string>;
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
+	for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+		if (FORBIDDEN_RECORD_KEYS.has(key)) continue;
+		const normalized = normalizeInsectAvatar(value);
+		if (normalized) out[key] = normalized;
+	}
+	return out;
+}
+
+export async function botAvatarOverrides(ctx: NshHostContext): Promise<Record<string, string>> {
+	return sanitizeAvatarOverrides((await preferences(ctx).read()).botAvatarOverrides);
+}
+
+export function resolveBotAvatar(bot: BotSummary, overrides: Readonly<Record<string, string>>): string {
+	const override =
+		!FORBIDDEN_RECORD_KEYS.has(bot.id) && Object.hasOwn(overrides, bot.id)
+			? normalizeInsectAvatar(overrides[bot.id])
+			: undefined;
+	return override ?? normalizeInsectAvatar(bot.avatar) ?? defaultInsectForBotId(bot.id);
+}
+
+// Saving a definition confirms its digest. Keep shipped and unreviewed
+// definitions untouched by using the per-bot preference override.
+export async function storeBotAvatar(ctx: NshHostContext, bot: BotDetail, rawAvatar: unknown): Promise<void> {
+	if (FORBIDDEN_RECORD_KEYS.has(bot.id)) throw new NshHostError("INVALID_ARGS", "Invalid bot id");
+	let avatar: string | null;
+	if (rawAvatar === null) {
+		avatar = null;
+	} else if (typeof rawAvatar === "string" && BUILTIN_BOT_AVATARS.has(rawAvatar)) {
+		avatar = rawAvatar;
+	} else {
+		throw new NshHostError("INVALID_ARGS", "Invalid bot avatar");
+	}
+	if (bot.source !== "builtin" && bot.source !== "user") {
+		throw new NshHostError("INVALID_ARGS", "Read-only bot");
+	}
+	const useOverride = bot.source === "builtin" || bot.approval === "pending";
+	if (useOverride) {
+		await preferences(ctx).update((old) => {
+			const next = Object.create(null) as Record<string, string>;
+			for (const [k, v] of Object.entries(sanitizeAvatarOverrides(old.botAvatarOverrides))) {
+				if (k !== bot.id) next[k] = v;
+			}
+			if (avatar !== null) next[bot.id] = avatar;
+			return { ...old, botAvatarOverrides: next };
+		});
+		const verified = (await botAvatarOverrides(ctx))[bot.id] ?? null;
+		if (verified !== avatar) throw Error("Bot avatar preference verification failed");
+		return;
+	}
+	const saved = await saveBot(ctx, { ...bot, avatar: avatar ?? undefined });
+	if ((saved.avatar ?? null) !== avatar) throw Error("Bot avatar verification failed");
+	await preferences(ctx).update((old) => {
+		if (!old.botAvatarOverrides || !Object.hasOwn(old.botAvatarOverrides, bot.id)) return old;
+		const next = Object.create(null) as Record<string, string>;
+		for (const [k, v] of Object.entries(sanitizeAvatarOverrides(old.botAvatarOverrides))) {
+			if (k !== bot.id) next[k] = v;
+		}
+		return { ...old, botAvatarOverrides: next };
+	});
+}
+
 export async function botBindings(ctx: NshHostContext) {
-	const prefs = await ctx.backend.models?.getPrefs();
+	const [prefs, nshPrefs] = await Promise.all([ctx.backend.models?.getPrefs(), preferences(ctx).read()]);
 	const overrides = prefs?.subagentModels ?? {};
-	const notices = new Set((await preferences(ctx).read()).fallbackBotIds);
+	const notices = new Set(nshPrefs.fallbackBotIds);
+	const avatarOverrides = sanitizeAvatarOverrides(nshPrefs.botAvatarOverrides);
 	const ref = (b: BotSummary) => overrides[b.id] ?? overrides[b.name] ?? b.model;
-	return { ref, notices };
+	return { ref, notices, avatarOverrides };
 }
 
 export function botSelection(

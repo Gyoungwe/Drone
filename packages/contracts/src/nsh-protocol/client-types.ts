@@ -6,7 +6,7 @@ import type { UsageCleanupInput, UsageStatsQuery, UsageStatsReport } from "./typ
 
 export type * from "./types-inline-media.ts";
 
-export type InsectId = "bee" | "ant" | "beetle" | "butterfly" | "mantis" | (string & {});
+export type InsectId = "bee" | "dragonfly" | "beetle" | "mantis" | "ant" | "butterfly" | (string & {});
 
 export type ConnectionState = "connecting" | "connected" | "reconnecting" | "revoked" | "disconnected";
 export type MobileAccessMode = "readonly" | "collaborate";
