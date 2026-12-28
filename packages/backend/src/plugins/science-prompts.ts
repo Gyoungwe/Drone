@@ -1,4 +1,8 @@
-import type { PluginLocalizedText } from "@gyoungwe/drone-contracts/nsh-protocol";
+import type {
+	PluginLocalizedText,
+	PluginPromptDto,
+	PluginViewerKind,
+} from "@gyoungwe/drone-contracts/nsh-protocol";
 
 export const MAX_SUGGESTED_PROMPT_LENGTH = 240;
 
@@ -95,6 +99,24 @@ export const SCIENCE_PACK_PROMPTS: Readonly<Record<string, readonly PluginLocali
 		],
 	],
 };
+
+export const SCIENCE_PACK_PROMPT_VIEWS: Readonly<Record<string, readonly PluginViewerKind[]>> = {
+	literature: ["citations", "citations", "citations"],
+	genomics: ["dataset", "dataset", "dataset"],
+	structure: ["dataset", "dataset", "dataset"],
+	clinical: ["dataset", "dataset", "citations"],
+	workspace: ["citations", "citations", "citations"],
+	compute: ["dataset", "dataset", "dataset"],
+};
+
+export function buildSciencePackPromptItems(packId: string): readonly PluginPromptDto[] {
+	const prompts = SCIENCE_PACK_PROMPTS[packId] ?? [];
+	const views = SCIENCE_PACK_PROMPT_VIEWS[packId] ?? [];
+	return prompts.map((text, idx) => {
+		const viewId = views[idx];
+		return viewId ? { text, viewId } : { text };
+	});
+}
 
 export function sanitizePromptText(raw: string): {
 	readonly text: string | null;

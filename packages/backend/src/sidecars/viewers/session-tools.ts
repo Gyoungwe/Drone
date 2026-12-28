@@ -70,10 +70,20 @@ const CITATION_REF_SCHEMA = Type.Object(
 	},
 	{ additionalProperties: false },
 );
+const CITATION_PAGE_SCHEMA = Type.Object(
+	{
+		page: Type.Integer({ minimum: 1, maximum: 100_000, description: "1-based manuscript page number" }),
+		text: Type.String({ maxLength: 65_536, description: "Extracted plain text of the page" }),
+	},
+	{ additionalProperties: false },
+);
 const CITATIONS_LOAD_AUDIT_SCHEMA = Type.Object(
 	{
 		title: Type.Optional(Type.String({ maxLength: 256, description: "Audit report title" })),
 		manuscriptName: Type.Optional(Type.String({ maxLength: 256 })),
+		manuscriptTitle: Type.Optional(
+			Type.String({ maxLength: 256, description: "Display title of the audited manuscript" }),
+		),
 		artifactId: Type.Optional(Type.String({ maxLength: 256 })),
 		claims: Type.Optional(
 			Type.Array(CITATION_CLAIM_SCHEMA, {
@@ -82,6 +92,12 @@ const CITATIONS_LOAD_AUDIT_SCHEMA = Type.Object(
 			}),
 		),
 		references: Type.Optional(Type.Array(CITATION_REF_SCHEMA, { maxItems: 500 })),
+		pages: Type.Optional(
+			Type.Array(CITATION_PAGE_SCHEMA, {
+				maxItems: 200,
+				description: "Optional manuscript page text for right-pane page locator & <mark> highlight",
+			}),
+		),
 	},
 	{ additionalProperties: false },
 );

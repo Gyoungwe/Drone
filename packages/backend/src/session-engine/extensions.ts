@@ -30,6 +30,7 @@ import { createLogger } from "../log";
 import type { PermissionGate } from "../permissions/gate";
 import { makePermissionGateExtensions } from "../permissions/host-gate";
 import { getHostPluginSecurityContext, resolveSessionSkillEnvSync } from "../plugins/session-skill-env";
+import { redactToolResultEvent } from "../plugins/tool-result-redactor";
 import type { ChildBatchMemberRegistration, ChildBatchWakeupMeta } from "../services/child-batch-barrier";
 import type { AskGate } from "../session/ask-gate";
 import type { SessionRegistry } from "../session/registry";
@@ -332,27 +333,9 @@ export function buildSessionExtensionFactories(
 		const redactor = securityCtx.redactor;
 		factories.push((pi) => {
 			pi.on("tool_result", (event) => {
-				if (!Array.isArray(event.content) || event.content.length === 0) return;
-				let changed = false;
-				const nextContent = event.content.map((item) => {
-					if (
-						item &&
-						typeof item === "object" &&
-						"type" in item &&
-						item.type === "text" &&
-						"text" in item &&
-						typeof item.text === "string"
-					) {
-						const scrubbed = redactor.redactString(item.text);
-						if (scrubbed !== item.text) {
-							changed = true;
-							return { ...item, text: scrubbed };
-						}
-					}
-					return item;
-				});
-				if (changed) return { content: nextContent };
-				return undefined;
+				return redactToolResultEvent(event, redactor) as
+					| { content?: typeof event.content; details?: unknown }
+					| undefined;
 			});
 		});
 	}

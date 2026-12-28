@@ -21,6 +21,12 @@ export interface SessionSkillEnvResult {
 	readonly release: () => void;
 }
 
+interface ConsumerProviderPair {
+	readonly consumerId: string;
+	readonly provider: string;
+}
+
+const EMPTY_RESULT: SessionSkillEnvResult = { env: {}, injectedCount: 0, release: () => undefined };
 const hostSecurityContexts = new Map<string, HostPluginSecurityContext>();
 
 export function registerHostPluginSecurityContext(
@@ -39,27 +45,23 @@ export function getHostPluginSecurityContext(agentDir: string): HostPluginSecuri
 }
 
 function isPluginEnabledInProject(registry: PluginRegistryStore, consumerId: string, cwd: string): boolean {
-	const plugins = registry.read().plugins;
-	const rec = plugins.find((p) => p.pluginKey === consumerId || p.installId === consumerId);
+	const rec = registry.read().plugins.find((p) => p.pluginKey === consumerId || p.installId === consumerId);
 	if (!rec) return true;
-	if (!rec.enabled) return false;
-	if (rec.disabledProjects.includes(cwd)) return false;
-	if (rec.scope === "project" && rec.projectCwd && rec.projectCwd !== cwd) return false;
-	return true;
+	if (!rec.enabled || rec.disabledProjects.includes(cwd)) return false;
+	return !(rec.scope === "project" && rec.projectCwd && rec.projectCwd !== cwd);
 }
 
 function collectCandidateConsumerProviders(
 	grantService: GrantService,
 	registry: PluginRegistryStore,
 	cwd: string,
-): Array<{ readonly consumerId: string; readonly provider: string }> {
+): ConsumerProviderPair[] {
 	const { grants } = grantService.listGrants({ projectCwd: cwd });
 	const seen = new Set<string>();
-	const pairs: Array<{ readonly consumerId: string; readonly provider: string }> = [];
+	const pairs: ConsumerProviderPair[] = [];
 	for (const g of grants) {
-		if (g.consumerKind !== "plugin") continue;
+		if (g.consumerKind !== "plugin" || g.status !== "active") continue;
 		if (g.delivery !== "env" && g.delivery !== "email_param") continue;
-		if (g.status !== "active") continue;
 		if (!isPluginEnabledInProject(registry, g.consumerId, cwd)) continue;
 		const provider = canonicalizeProviderId(g.provider);
 		const key = `${g.consumerId}\0${provider}`;
@@ -70,38 +72,24 @@ function collectCandidateConsumerProviders(
 	return pairs;
 }
 
-/**
- * Resolves all active plugin skill env secrets (`delivery: "env" | "email_param"`) for `cwd`
- * through `SecretInjector`, registering plaintext values in `SecretRedactor`.
- * Frozen (`paused_domain_drift`), revoked, expired, or project-disabled grants inject 0 keys.
- */
-export async function resolveSessionSkillEnv(
-	agentDir: string,
-	cwd: string,
-	overrideCtx?: Partial<HostPluginSecurityContext>,
-): Promise<SessionSkillEnvResult> {
-	const base = getHostPluginSecurityContext(agentDir);
-	const grantService = overrideCtx?.grantService ?? base?.grantService;
-	const injector = overrideCtx?.injector ?? base?.injector;
-	const registry = overrideCtx?.registry ?? base?.registry ?? new PluginRegistryStore(agentDir);
-	if (!grantService || !injector) {
-		return { env: {}, injectedCount: 0, release: () => undefined };
-	}
+interface EnvInjectionOutcome {
+	readonly allowed: boolean;
+	readonly env: Readonly<Record<string, string>>;
+	readonly release: () => void;
+}
 
-	const pairs = collectCandidateConsumerProviders(grantService, registry, cwd);
+function mergeInjectionOutcomes(
+	outcomes: readonly (EnvInjectionOutcome | undefined)[],
+): SessionSkillEnvResult {
 	const merged: Record<string, string> = {};
 	const releases: Array<() => void> = [];
-
-	for (const { consumerId, provider } of pairs) {
-		const res = await injector.resolveForSkillAction({ consumerId, provider, projectCwd: cwd });
-		if (!res.allowed) continue;
+	for (const res of outcomes) {
+		if (!res?.allowed) continue;
 		releases.push(res.release);
 		for (const [k, v] of Object.entries(res.env)) {
-			if (isHijackEnvKey(k) || isBlockedEnvKey(k)) continue;
-			merged[k] = v;
+			if (!isHijackEnvKey(k) && !isBlockedEnvKey(k)) merged[k] = v;
 		}
 	}
-
 	return {
 		env: merged,
 		injectedCount: Object.keys(merged).length,
@@ -112,8 +100,30 @@ export async function resolveSessionSkillEnv(
 }
 
 /**
+ * Resolves all active plugin skill env secrets (`delivery: "env" | "email_param"`) for `cwd`
+ * through `SecretInjector`, registering plaintext values in `SecretRedactor`.
+ */
+export async function resolveSessionSkillEnv(
+	agentDir: string,
+	cwd: string,
+	overrideCtx?: Partial<HostPluginSecurityContext>,
+): Promise<SessionSkillEnvResult> {
+	const base = getHostPluginSecurityContext(agentDir);
+	const grantService = overrideCtx?.grantService ?? base?.grantService;
+	const injector = overrideCtx?.injector ?? base?.injector;
+	if (!grantService || !injector) return EMPTY_RESULT;
+	const registry = overrideCtx?.registry ?? base?.registry ?? new PluginRegistryStore(agentDir);
+	const pairs = collectCandidateConsumerProviders(grantService, registry, cwd);
+	const outcomes = await Promise.all(
+		pairs.map(({ consumerId, provider }) =>
+			injector.resolveForSkillAction({ consumerId, provider, projectCwd: cwd }),
+		),
+	);
+	return mergeInjectionOutcomes(outcomes);
+}
+
+/**
  * Synchronously resolves active plugin skill env secrets for `cwd` (used by Pi's synchronous bash `spawnHook`).
- * Enforces strict isolation via `GrantService.findActiveGrant` and `SecretInjector.buildInjectionFromResolved`.
  */
 export function resolveSessionSkillEnvSync(
 	agentDir: string,
@@ -124,41 +134,21 @@ export function resolveSessionSkillEnvSync(
 	const grantService = overrideCtx?.grantService ?? base?.grantService;
 	const accountStore = overrideCtx?.accountStore ?? base?.accountStore;
 	const injector = overrideCtx?.injector ?? base?.injector;
+	if (!grantService || !accountStore || !injector) return EMPTY_RESULT;
 	const registry = overrideCtx?.registry ?? base?.registry ?? new PluginRegistryStore(agentDir);
-	if (!grantService || !accountStore || !injector) {
-		return { env: {}, injectedCount: 0, release: () => undefined };
-	}
-
 	const pairs = collectCandidateConsumerProviders(grantService, registry, cwd);
-	const merged: Record<string, string> = {};
-	const releases: Array<() => void> = [];
-
-	for (const { consumerId, provider } of pairs) {
+	const outcomes = pairs.map(({ consumerId, provider }) => {
 		const activeGrant = grantService.findActiveGrant({
 			consumerKind: "plugin",
 			consumerId,
 			provider,
 			projectCwd: cwd,
 		});
-		if (!activeGrant) continue;
+		if (!activeGrant) return undefined;
 		const resolvedSecret = accountStore.resolveSecretSync(activeGrant.accountId);
-		if (!resolvedSecret) continue;
-		const res = injector.buildInjectionFromResolved(activeGrant, resolvedSecret);
-		if (!res.allowed) continue;
-		releases.push(res.release);
-		for (const [k, v] of Object.entries(res.env)) {
-			if (isHijackEnvKey(k) || isBlockedEnvKey(k)) continue;
-			merged[k] = v;
-		}
-	}
-
-	return {
-		env: merged,
-		injectedCount: Object.keys(merged).length,
-		release: () => {
-			for (const fn of releases) fn();
-		},
-	};
+		return resolvedSecret ? injector.buildInjectionFromResolved(activeGrant, resolvedSecret) : undefined;
+	});
+	return mergeInjectionOutcomes(outcomes);
 }
 
 /** Build a sanitized child-process environment combining safe base env vars with granted skill secrets. */

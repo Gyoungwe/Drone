@@ -1,10 +1,11 @@
 import type {
 	PluginCommandDto,
 	PluginLocalizedText,
+	PluginPromptDto,
 	PluginProviderRequirementDto,
 	PluginViewerKind,
 } from "@gyoungwe/drone-contracts/nsh-protocol";
-import { SCIENCE_PACK_PROMPTS } from "./science-prompts";
+import { buildSciencePackPromptItems, SCIENCE_PACK_PROMPTS } from "./science-prompts";
 import { GOOGLE_DRIVE_OFFICIAL_MCP_URL, listScienceProviders } from "./science-providers";
 
 export const SCIENCE_SKILLS_REPO = "google-deepmind/science-skills";
@@ -47,9 +48,12 @@ export interface SciencePackDefinition {
 	readonly category: PluginLocalizedText;
 	readonly description: PluginLocalizedText;
 	readonly sourcesSummary: string;
+	readonly sourceDisplay: string;
+	readonly requiresAccount?: boolean;
 	readonly version: string;
 	readonly license: string;
 	readonly prompts: readonly PluginLocalizedText[];
+	readonly promptItems: readonly PluginPromptDto[];
 	readonly commands: readonly PluginCommandDto[];
 	readonly skills: readonly string[];
 	readonly providerIds: readonly string[];
@@ -82,13 +86,18 @@ const DATASET_MCP: SciencePackMcpDef = {
 };
 
 function makePack(
-	raw: Omit<SciencePackDefinition, "pluginKey" | "sourceKey" | "prompts" | "providers">,
+	raw: Omit<
+		SciencePackDefinition,
+		"pluginKey" | "sourceKey" | "prompts" | "promptItems" | "providers" | "sourceDisplay"
+	> & { readonly sourceDisplay?: string },
 ): SciencePackDefinition {
 	return {
 		...raw,
 		pluginKey: `builtin:${raw.packId}`,
 		sourceKey: `drone-builtin://${raw.packId}`,
+		sourceDisplay: raw.sourceDisplay ?? `science-skills @ ${SCIENCE_SKILLS_COMMIT}`,
 		prompts: SCIENCE_PACK_PROMPTS[raw.packId] ?? [],
+		promptItems: buildSciencePackPromptItems(raw.packId),
 		providers: listScienceProviders(raw.providerIds),
 	};
 }
@@ -256,6 +265,8 @@ export const SCIENCE_PACKS: readonly SciencePackDefinition[] = [
 			"Connect personal reference libraries, code releases, and notes with provenance.",
 		],
 		sourcesSummary: "Zotero · GitHub · Google Drive · Notion",
+		sourceDisplay: "MIT · Zotero / GitHub / Drive / Notion",
+		requiresAccount: true,
 		version: "1.0.0",
 		license: "MIT / Remote OAuth",
 		commands: [
