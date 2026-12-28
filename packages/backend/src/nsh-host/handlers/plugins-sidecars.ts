@@ -80,12 +80,14 @@ export function createPluginSidecarHandlers(
 			if (!input.pluginKey?.trim() || !input.viewId?.trim()) {
 				throw new NshHostError("INVALID_ARGS", "pluginKey and viewId are required");
 			}
-			return supervisor.open({
+			const opened = await supervisor.open({
 				pluginKey: input.pluginKey.trim(),
 				viewId: input.viewId,
 				cwd: input.cwd ?? ctx.defaultCwd,
 				...(input.sessionId ? { sessionId: input.sessionId } : {}),
 			});
+			const issued = supervisor.issueBootstrapTicket(opened.instanceId);
+			return { ...opened, bootstrapTicket: issued.ticket, csrfToken: issued.csrfToken };
 		},
 		"plugins.stopSidecar": async (raw?: unknown) => {
 			const input = asObj<PluginsStopSidecarInput>(raw);
