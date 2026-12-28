@@ -29,6 +29,7 @@ import { attachPiBotsHostListeners } from "../extensions/pi-bots-host";
 import { createLogger } from "../log";
 import type { PermissionGate } from "../permissions/gate";
 import { makePermissionGateExtensions } from "../permissions/host-gate";
+import { expandPluginSlashCommand } from "../plugins/plugin-slash-commands";
 import { getHostPluginSecurityContext, resolveSessionSkillEnvSync } from "../plugins/session-skill-env";
 import { redactToolResultEvent } from "../plugins/tool-result-redactor";
 import type { ChildBatchMemberRegistration, ChildBatchWakeupMeta } from "../services/child-batch-barrier";
@@ -328,7 +329,16 @@ export function buildSessionExtensionFactories(
 			: undefined;
 	if (permission) factories.push(permission.gate);
 	if (permission) factories.push(permission.finalCheck);
-	const securityCtx = getHostPluginSecurityContext(getAgentDir());
+	const agentDir = getAgentDir();
+	factories.push((pi) => {
+		pi.on("input", (event) => {
+			if (event.source === "extension" || !event.text.trimStart().startsWith("/")) return undefined;
+			const reserved = new Set(pi.getCommands().map((c) => c.name.toLowerCase()));
+			const expanded = expandPluginSlashCommand(agentDir, cwd, event.text, reserved);
+			return expanded ? { action: "transform" as const, text: expanded } : undefined;
+		});
+	});
+	const securityCtx = getHostPluginSecurityContext(agentDir);
 	if (securityCtx) {
 		const redactor = securityCtx.redactor;
 		factories.push((pi) => {

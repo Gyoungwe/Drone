@@ -3,6 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DroneEvent } from "@gyoungwe/drone-contracts/nsh-protocol";
 import { afterEach, expect, it } from "vitest";
+import { buildBuiltinPackManifest } from "../../plugins/command-index";
+import { PluginRegistryStore } from "../../plugins/registry";
+import { getSciencePack } from "../../plugins/science-packs";
 import { buildSidecarThemeTokens, renderPreloadScript } from "../../sidecars/preload-bridge";
 import { createScienceViewerTools } from "../../sidecars/viewers/session-tools";
 import { renderViewerHtml } from "../../sidecars/viewers/viewer-html";
@@ -18,6 +21,28 @@ function makeTmpDir(prefix: string): string {
 }
 
 function makeCtx(agentDir: string, cwd: string, events: DroneEvent[]): NshHostContext {
+	const reg = new PluginRegistryStore(agentDir);
+	const packs = ["literature", "compute"]
+		.map((id) => getSciencePack(id))
+		.filter((p): p is NonNullable<typeof p> => Boolean(p));
+	reg.writeLocked({
+		plugins: packs.map((pack, idx) => ({
+			installId: `inst-${idx + 1}`,
+			pluginKey: pack.pluginKey,
+			sourceKey: pack.sourceKey,
+			sourceKind: "builtin_pack" as const,
+			revision: "r1",
+			activeRevision: "r1",
+			scope: "global" as const,
+			enabled: true,
+			disabledProjects: [],
+			disabledSkillIds: [],
+			installedAt: new Date().toISOString(),
+			updatedAt: new Date().toISOString(),
+			manifest: buildBuiltinPackManifest(pack),
+		})),
+		componentOwners: {},
+	});
 	return {
 		agentDir,
 		defaultCwd: cwd,

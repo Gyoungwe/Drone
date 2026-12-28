@@ -126,11 +126,26 @@ const DATASET_STATUS_SCHEMA = Type.Union([
 	Type.Literal("completed"),
 	Type.Literal("failed"),
 ]);
+const DATASET_COLUMN_SCHEMA = Type.Union([
+	Type.String({ maxLength: 128 }),
+	Type.Object(
+		{
+			key: Type.String({ maxLength: 128 }),
+			label: Type.Optional(Type.String({ maxLength: 128 })),
+		},
+		{ additionalProperties: false },
+	),
+]);
 const DATASET_OPEN_RUN_SCHEMA = Type.Object(
 	{
 		runId: Type.Optional(Type.String({ maxLength: 128 })),
 		title: Type.Optional(Type.String({ maxLength: 256 })),
-		columns: Type.Optional(Type.Array(Type.String({ maxLength: 128 }), { maxItems: 128 })),
+		columns: Type.Optional(Type.Array(DATASET_COLUMN_SCHEMA, { maxItems: 128 })),
+		columnLabels: Type.Optional(
+			Type.Record(Type.String({ maxLength: 128 }), Type.String({ maxLength: 128 }), {
+				description: "Optional human-readable display labels for column keys",
+			}),
+		),
 		rows: Type.Optional(Type.Array(DATASET_ROW_SCHEMA, { maxItems: 2_000 })),
 		total: Type.Optional(Type.Integer({ minimum: 0, maximum: 100_000 })),
 		completed: Type.Optional(Type.Integer({ minimum: 0, maximum: 100_000 })),

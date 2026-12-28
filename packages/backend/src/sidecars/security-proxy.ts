@@ -249,6 +249,10 @@ export class SidecarSecurityProxy {
 	private async handleMutate(req: IncomingMessage, res: ServerResponse, pathname: string): Promise<void> {
 		const originErr = this.verifyOrigin(req, true);
 		if (originErr) return this.sendJson(res, 403, { error: originErr });
+		const contentType = typeof req.headers["content-type"] === "string" ? req.headers["content-type"] : "";
+		if (!/^application\/json(?:\s*;|$)/iu.test(contentType.trim())) {
+			return this.sendJson(res, 415, { error: "Content-Type must be application/json" });
+		}
 		const session = this.ticketStore.verifySessionCookie(req.headers.cookie);
 		if (!session) return this.sendJson(res, 401, { error: "Missing or invalid instance session cookie" });
 		const csrf = typeof req.headers["x-drone-csrf"] === "string" ? req.headers["x-drone-csrf"] : undefined;

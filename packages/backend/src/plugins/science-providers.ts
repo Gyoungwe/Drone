@@ -118,6 +118,7 @@ export const SCIENCE_PROVIDERS: Readonly<Record<string, ScienceProviderSpec>> = 
 		delivery: "bearer",
 		envKeys: [],
 		required: false,
+		tokenFallback: "integration_token",
 		keyGuideUrl: "https://www.notion.so",
 		privacyNote: "使用独立 OAuth 2.1 授权指定工作区页面，默认只读检索。",
 	},

@@ -303,7 +303,7 @@ async function initializeDaemon(
 		detachTelemetry();
 		telemetry.dispose();
 	});
-	const detach = bridgeBackendEvents(backend, hooks.emitEvent, messageIds, activityTracker);
+	const detach = bridgeBackendEvents(backend, hooks.emitEvent, messageIds, activityTracker, agentDir);
 	scheduleDaemonBackground(options, ctx, hooks);
 	return { routes, backend, detach, agentDir };
 }

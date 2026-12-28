@@ -15,9 +15,10 @@ export const CITATIONS_VIEWER_STYLES = `
 .cit-list{max-height:calc(100vh - 180px);overflow:auto;padding:10px}
 .cit-card{border:1px solid var(--canvas-border,#E4DFD5);border-radius:10px;padding:10px 12px;margin-bottom:8px;cursor:pointer;background:var(--canvas-surface,#FFFFFF);transition:border-color .15s}
 .cit-card.active{border-color:var(--agys-primary,#2F6655);box-shadow:0 0 0 2px var(--agys-primary-soft,#E8F1EE)}
-.cit-chips{display:flex;flex-wrap:wrap;gap:6px}
+.cit-chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .cit-chip{font-size:11px;padding:3px 8px;border-radius:999px;cursor:pointer;border:1px solid var(--canvas-border,#E4DFD5);background:var(--canvas-surface,#FFFFFF)}
 .cit-chip.active{background:var(--agys-primary,#2F6655);color:#fff;border-color:transparent}
+.cit-page-pill{white-space:nowrap}
 .cit-page-body{padding:14px 16px;max-height:calc(100vh - 180px);overflow:auto;white-space:pre-wrap;word-break:break-word;line-height:1.72}
 .cit-fallback{padding:14px 16px}
 .cit-quote{margin:10px 0;padding:10px 12px;border-left:3px solid var(--agys-primary,#2F6655);background:var(--canvas-bg,#FAF8F3);border-radius:0 8px 8px 0}
@@ -28,10 +29,13 @@ mark.ev-mark{background:#FDE68A;color:#1F2421;padding:1px 3px;border-radius:3px}
 .cit-verdict-unverified{background:#EFECE6;color:#5F6661}
 .cit-meta{font-size:11px;color:var(--canvas-muted,#5F6661);margin-top:4px}
 .cit-actions{display:flex;gap:6px;align-items:center;margin-top:8px}
+button.btn-ghost{background:transparent;color:var(--agys-primary,#2F6655);border-color:var(--canvas-border,#E4DFD5);padding:4px 8px;font-size:12px}
+button.btn-ghost:hover{background:var(--agys-primary-soft,#E8F1EE);border-color:var(--agys-primary,#2F6655)}
 `;
 
 const CITATIONS_SCRIPT_BODY = `
   var DEFAULT_EMPTY='选择当前项目的核验记录';
+  var VERDICT_LABELS={supported:'支持',partial:'部分',contradicted:'相悖',unverified:'待查'};
   var root=document.getElementById('app-root');
   var titleEl=document.getElementById('viewer-title');
   var metaEl=document.getElementById('viewer-meta');
@@ -41,6 +45,7 @@ const CITATIONS_SCRIPT_BODY = `
   var searchQuery='';
   var activePage=1;
   var fontSize=13;
+  var shell=null;
   function el(tag,cls,txt){var n=document.createElement(tag);if(cls)n.className=cls;if(txt!==undefined)n.textContent=String(txt);return n;}
   function parseClaimPage(c){
     if(!c)return 1;
@@ -48,6 +53,12 @@ const CITATIONS_SCRIPT_BODY = `
     var m=/p\\.?\\s*(\\d+)/i.exec(String(c.locator||''));
     return m?Math.max(1,parseInt(m[1],10)):1;
   }
+  function formatLocator(c){
+    if(typeof c.page==='number'&&c.page>0)return '第 '+c.page+' 页';
+    var m=/^p\\.?\\s*(\\d+)$/i.exec(String(c.locator||'').trim());
+    return m?('第 '+m[1]+' 页'):String(c.locator||'');
+  }
+  function verdictLabel(v){return VERDICT_LABELS[v]||String(v||'待查');}
   function sendToChat(c){
     if(!c||!window.__droneSidecarBridge)return;
     window.__droneSidecarBridge.sendReview({
@@ -75,14 +86,51 @@ const CITATIONS_SCRIPT_BODY = `
     if(idx+q.length<src.length)container.appendChild(document.createTextNode(src.slice(idx+q.length)));
     return mk;
   }
-  function render(){
+  function ensureShell(){
+    if(shell)return shell;
+    root.textContent='';
+    var layout=el('div','cit-layout');
+    var left=el('section','cit-pane');
+    var leftHead=el('div','cit-pane-head');
+    var chips=el('div','cit-chips');
+    var chipBtns=[];
+    [['','全部'],['supported','支持'],['partial','部分'],['contradicted','相悖'],['unverified','待查']].forEach(function(pair){
+      var b=el('button','cit-chip',pair[1]);
+      b.type='button';
+      b.dataset.verdict=pair[0];
+      b.addEventListener('click',function(){filterVerdict=pair[0];renderDynamic();});
+      chips.appendChild(b);
+      chipBtns.push(b);
+    });
+    var search=el('input');
+    search.type='search';
+    search.placeholder='筛选论断 / 引文…';
+    search.addEventListener('input',function(){searchQuery=search.value;renderDynamic();});
+    leftHead.appendChild(chips);
+    leftHead.appendChild(search);
+    left.appendChild(leftHead);
+    var list=el('div','cit-list');
+    left.appendChild(list);
+    var right=el('section','cit-pane');
+    layout.appendChild(left);
+    layout.appendChild(right);
+    root.appendChild(layout);
+    shell={chipBtns:chipBtns,search:search,list:list,right:right};
+    return shell;
+  }
+  function renderDynamic(){
     if(!state||state.empty){
+      shell=null;
       root.textContent='';
       root.appendChild(el('div','empty',(state&&state.emptyPrompt)||DEFAULT_EMPTY));
       return;
     }
-    titleEl.textContent=state.title||'Citations Viewer';
-    metaEl.textContent='Rev '+state.revision+' · '+state.summary.supported+'/'+state.summary.total+' supported';
+    titleEl.textContent=state.title||'引文核验台';
+    metaEl.textContent='版本 '+state.revision+' · '+state.summary.supported+'/'+state.summary.total+' 已支持';
+    var ui=ensureShell();
+    ui.chipBtns.forEach(function(b){
+      b.className='cit-chip'+(filterVerdict===b.dataset.verdict?' active':'');
+    });
     var claims=(state.claims||[]).filter(function(c){
       if(filterVerdict&&c.verdict!==filterVerdict)return false;
       if(!searchQuery)return true;
@@ -96,47 +144,27 @@ const CITATIONS_SCRIPT_BODY = `
       if(claims[0])activePage=parseClaimPage(claims[0]);
     }
     var activeClaim=claims.find(function(c){return c.id===selectedId;})||null;
-    root.textContent='';
-    var layout=el('div','cit-layout');
-    var left=el('section','cit-pane');
-    var leftHead=el('div','cit-pane-head');
-    var chips=el('div','cit-chips');
-    [['','全部'],['supported','支持'],['partial','部分'],['contradicted','相悖'],['unverified','待查']].forEach(function(pair){
-      var b=el('button','cit-chip'+(filterVerdict===pair[0]?' active':''),pair[1]);
-      b.type='button';
-      b.addEventListener('click',function(){filterVerdict=pair[0];render();});
-      chips.appendChild(b);
-    });
-    var search=el('input');
-    search.type='search';
-    search.placeholder='筛选论断 / 引文…';
-    search.value=searchQuery;
-    search.addEventListener('input',function(){searchQuery=search.value;render();});
-    leftHead.appendChild(chips);
-    leftHead.appendChild(search);
-    left.appendChild(leftHead);
-    var list=el('div','cit-list');
-    if(!claims.length){list.appendChild(el('div','empty','无匹配论断'));}
+    ui.list.textContent='';
+    if(!claims.length){ui.list.appendChild(el('div','empty','无匹配论断'));}
     claims.forEach(function(c){
       var card=el('div','cit-card'+(c.id===selectedId?' active':''));
       card.addEventListener('click',function(){
         selectedId=c.id;
         activePage=parseClaimPage(c);
-        render();
+        renderDynamic();
       });
-      card.appendChild(el('span','badge cit-verdict-'+c.verdict,c.verdict+' · '+c.locator));
+      card.appendChild(el('span','badge cit-verdict-'+c.verdict,verdictLabel(c.verdict)+' · '+formatLocator(c)));
       card.appendChild(el('p','',c.claimText));
       if(c.citationKey)card.appendChild(el('div','cit-meta',c.citationKey+(c.sourceTitle?' · '+c.sourceTitle:'')));
       var actions=el('div','cit-actions');
-      var btn=el('button','primary','← 带回讨论');
+      var btn=el('button','btn-ghost','← 带回讨论');
       btn.type='button';
       btn.addEventListener('click',function(ev){ev.stopPropagation();sendToChat(c);});
       actions.appendChild(btn);
       card.appendChild(actions);
-      list.appendChild(card);
+      ui.list.appendChild(card);
     });
-    left.appendChild(list);
-    var right=el('section','cit-pane');
+    ui.right.textContent='';
     var rightHead=el('div','cit-pane-head');
     var pages=state.pages||[];
     var msTitle=state.manuscriptTitle||state.manuscriptName||'原文定位面板';
@@ -148,18 +176,18 @@ const CITATIONS_SCRIPT_BODY = `
       var prevBtn=el('button','','‹ 上一页');
       prevBtn.type='button';
       prevBtn.disabled=idx<=0;
-      prevBtn.addEventListener('click',function(){if(idx>0){activePage=pages[idx-1].page;render();}});
-      var pageInd=el('span','badge','p.'+pages[idx].page+' / '+pages.length);
+      prevBtn.addEventListener('click',function(){if(idx>0){activePage=pages[idx-1].page;renderDynamic();}});
+      var pageInd=el('span','badge cit-page-pill','第 '+pages[idx].page+' / '+pages.length+' 页');
       var nextBtn=el('button','','下一页 ›');
       nextBtn.type='button';
       nextBtn.disabled=idx>=pages.length-1;
-      nextBtn.addEventListener('click',function(){if(idx<pages.length-1){activePage=pages[idx+1].page;render();}});
+      nextBtn.addEventListener('click',function(){if(idx<pages.length-1){activePage=pages[idx+1].page;renderDynamic();}});
       nav.appendChild(prevBtn);nav.appendChild(pageInd);nav.appendChild(nextBtn);
     }
     var zOut=el('button','','A-');zOut.type='button';
-    zOut.addEventListener('click',function(){fontSize=Math.max(11,fontSize-1);render();});
+    zOut.addEventListener('click',function(){fontSize=Math.max(11,fontSize-1);renderDynamic();});
     var zIn=el('button','','A+');zIn.type='button';
-    zIn.addEventListener('click',function(){fontSize=Math.min(20,fontSize+1);render();});
+    zIn.addEventListener('click',function(){fontSize=Math.min(20,fontSize+1);renderDynamic();});
     nav.appendChild(zOut);nav.appendChild(zIn);
     if(activeClaim){
       var sendBtn=el('button','primary','← 带回讨论');
@@ -168,21 +196,21 @@ const CITATIONS_SCRIPT_BODY = `
       nav.appendChild(sendBtn);
     }
     rightHead.appendChild(nav);
-    right.appendChild(rightHead);
+    ui.right.appendChild(rightHead);
     if(pages.length){
       var pageObj=pages.find(function(p){return p.page===activePage;})||pages[0];
       var body=el('div','cit-page-body');
       body.style.fontSize=fontSize+'px';
       var needle=(activeClaim&&activeClaim.evidenceQuote)||(activeClaim&&activeClaim.claimText)||'';
       var markEl=appendHighlighted(body,pageObj.text,needle);
-      right.appendChild(body);
+      ui.right.appendChild(body);
       if(markEl&&typeof markEl.scrollIntoView==='function'){
         setTimeout(function(){markEl.scrollIntoView({block:'center',behavior:'smooth'});},0);
       }
     }else if(activeClaim){
       var fb=el('div','cit-fallback');
       fb.style.fontSize=fontSize+'px';
-      fb.appendChild(el('span','badge cit-verdict-'+activeClaim.verdict,activeClaim.verdict+' · '+activeClaim.locator));
+      fb.appendChild(el('span','badge cit-verdict-'+activeClaim.verdict,verdictLabel(activeClaim.verdict)+' · '+formatLocator(activeClaim)));
       fb.appendChild(el('p','',activeClaim.claimText));
       if(activeClaim.evidenceQuote){
         var qBox=el('div','cit-quote');
@@ -190,18 +218,15 @@ const CITATIONS_SCRIPT_BODY = `
         fb.appendChild(qBox);
       }
       if(activeClaim.notes)fb.appendChild(el('div','cit-meta','备注：'+activeClaim.notes));
-      right.appendChild(fb);
+      ui.right.appendChild(fb);
     }else{
-      right.appendChild(el('div','empty','点击左侧论断查看原文定位与证据高亮'));
+      ui.right.appendChild(el('div','empty','点击左侧论断查看原文定位与证据高亮'));
     }
-    layout.appendChild(left);
-    layout.appendChild(right);
-    root.appendChild(layout);
   }
   function refresh(){
     fetch('/api/state',{credentials:'same-origin',headers:{'X-Drone-Instance':INSTANCE_ID}})
       .then(function(r){return r.json();})
-      .then(function(st){state=st;render();})
+      .then(function(st){state=st;renderDynamic();})
       .catch(function(){});
   }
   refresh();
@@ -211,7 +236,7 @@ const CITATIONS_SCRIPT_BODY = `
   }
 `;
 
-/** Offline same-origin dual-pane Citations Viewer client script (strict textNode/createElement DOM rendering). */
+/** Offline same-origin dual-pane Citations Viewer client script (persistent toolbar, localized UI, strict DOM safety). */
 export function buildCitationsClientScript(instanceId: string, csrfToken?: string): string {
 	const csrfInit = csrfToken
 		? `if(window.__droneSidecarBridge&&typeof window.__droneSidecarBridge.setCsrfToken==='function'){window.__droneSidecarBridge.setCsrfToken(${safeScriptJson(csrfToken)});}`

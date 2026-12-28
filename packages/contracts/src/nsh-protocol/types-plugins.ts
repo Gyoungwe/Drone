@@ -30,6 +30,7 @@ export interface PluginProviderRequirementDto {
 	readonly delivery: PluginSecretDelivery;
 	readonly envKeys: readonly string[];
 	readonly required: boolean;
+	readonly tokenFallback?: "pat" | "integration_token";
 	readonly keyGuideUrl?: string;
 	readonly privacyNote?: string;
 }

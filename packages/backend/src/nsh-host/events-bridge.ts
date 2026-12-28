@@ -94,13 +94,13 @@ interface SessionTraceState {
 	readonly inlineImages: TurnInlineImagesTracker;
 }
 
-function createSessionTraceState(): SessionTraceState {
+function createSessionTraceState(agentDir?: string): SessionTraceState {
 	return {
 		toolArgsBySession: new Map(),
 		thinking: createThinkingTraceState(),
 		subagents: new SubagentSnapshotTracker(),
 		timing: new TurnTimingTracker(),
-		heartbeat: new SessionHeartbeatTracker(),
+		heartbeat: new SessionHeartbeatTracker(agentDir ? { agentDir } : undefined),
 		deliverables: new TurnDeliverablesTracker(),
 		inlineImages: new TurnInlineImagesTracker(),
 	};
@@ -268,10 +268,11 @@ function subscribeSessionEvents(
 	messageIds: Map<string, string>,
 	unsubs: Array<() => void>,
 	activityTracker: SessionActivityTracker,
+	agentDir?: string,
 ) {
 	const blocks = new Map<string, number>();
 	const active = new Set<string>();
-	const state = createSessionTraceState();
+	const state = createSessionTraceState(agentDir);
 	const knowledgeActivity = new KnowledgeActivityBridge();
 	if (!backend.sessions?.onEvent) return;
 	unsubs.push(
@@ -340,9 +341,10 @@ export function bridgeBackendEvents(
 	emit: (event: DroneEvent) => void,
 	messageIds = new Map<string, string>(),
 	activityTracker = new SessionActivityTracker(),
+	agentDir?: string,
 ): () => void {
 	const unsubs: Array<() => void> = [];
-	subscribeSessionEvents(backend, emit, messageIds, unsubs, activityTracker);
+	subscribeSessionEvents(backend, emit, messageIds, unsubs, activityTracker, agentDir);
 	if (backend.sessions?.onTrustRequest)
 		unsubs.push(
 			backend.sessions.onTrustRequest((req) =>

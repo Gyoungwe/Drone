@@ -21,6 +21,7 @@ import type { KeyProtector } from "../../storage/host-signing-key";
 import type { NshHostContext } from "../types";
 import { createPluginHandlers } from "./plugins";
 import { createPluginAccountHandlers, type PluginAccountsDeps } from "./plugins-accounts";
+import { seedEnabledBuiltinPacks } from "./plugins-sidecar-test-helper";
 import { createPluginSidecarHandlers } from "./plugins-sidecars";
 import { normalizeRemotePluginSource, resolvePluginSource } from "./plugins-source";
 
@@ -106,6 +107,7 @@ it("P0-1 adversarial: escapes </script> in viewer HTML, hardens preload bridge &
 	expect(preload).toContain("ev.origin!==window.location.origin");
 
 	const root = makeTmpDir("drone-p01-adv-");
+	seedEnabledBuiltinPacks(join(root, "agent"), ["literature"]);
 	const sidecars = createPluginSidecarHandlers(makeCtx(join(root, "agent"), join(root, "proj")));
 	try {
 		const instA = (await sidecars.handlers["plugins.openSidecar"]?.({

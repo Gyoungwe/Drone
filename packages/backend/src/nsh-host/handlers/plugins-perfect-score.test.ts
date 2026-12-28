@@ -204,7 +204,7 @@ it("redactToolResultEvent scrubs content, nested cyclic details, and truncated f
 	const redactor = new SecretRedactor();
 	redactor.register(secret, "alphagenome");
 
-	const spillFile = join(dir, "bash-full-output.txt");
+	const spillFile = join(dir, "pi-bash-full-output.txt");
 	await writeFile(spillFile, `header\nKEY=${secret}\nfooter`, "utf8");
 	const linkFile = join(dir, "symlink-spill.txt");
 	await symlink(spillFile, linkFile);

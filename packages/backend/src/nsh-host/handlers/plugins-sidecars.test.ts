@@ -8,6 +8,9 @@ import type {
 	PluginsSidecarStatusDto,
 } from "@gyoungwe/drone-contracts/nsh-protocol";
 import { describe, expect, it } from "vitest";
+import { buildBuiltinPackManifest } from "../../plugins/command-index";
+import { PluginRegistryStore } from "../../plugins/registry";
+import { getSciencePack } from "../../plugins/science-packs";
 import type { NshHostContext } from "../types";
 import { createPluginSidecarHandlers } from "./plugins-sidecars";
 
@@ -50,6 +53,28 @@ async function setupSidecarBundle(onTestFinished: (fn: () => Promise<void> | voi
 	const cwd = join(root, "project");
 	await mkdir(agentDir, { recursive: true });
 	await mkdir(cwd, { recursive: true });
+	const reg = new PluginRegistryStore(agentDir);
+	const packs = ["literature", "compute"]
+		.map((id) => getSciencePack(id))
+		.filter((p): p is NonNullable<typeof p> => Boolean(p));
+	reg.writeLocked({
+		plugins: packs.map((pack, idx) => ({
+			installId: `inst-${idx + 1}`,
+			pluginKey: pack.pluginKey,
+			sourceKey: pack.sourceKey,
+			sourceKind: "builtin_pack" as const,
+			revision: "r1",
+			activeRevision: "r1",
+			scope: "global" as const,
+			enabled: true,
+			disabledProjects: [],
+			disabledSkillIds: [],
+			installedAt: new Date().toISOString(),
+			updatedAt: new Date().toISOString(),
+			manifest: buildBuiltinPackManifest(pack),
+		})),
+		componentOwners: {},
+	});
 	const events: DroneEvent[] = [];
 	const ctx: NshHostContext = {
 		backend: {},

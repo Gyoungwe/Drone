@@ -7,7 +7,8 @@ import type {
 	PluginsStopSidecarInput,
 	PluginUiViewDto,
 } from "@gyoungwe/drone-contracts/nsh-protocol";
-import { SidecarSupervisor } from "../../sidecars/supervisor";
+import { computePluginAvailability, PluginRegistryStore } from "../../plugins/registry";
+import { resolveSidecarOwnerPluginKey, SidecarSupervisor } from "../../sidecars/supervisor";
 import { registerHostSidecarSupervisor } from "../../sidecars/viewers/session-tools";
 import { type NshHostContext, NshHostError, type RpcHandler } from "../types";
 import type { PluginHandlerDeps } from "./plugins";
@@ -85,10 +86,25 @@ export function createPluginSidecarHandlers(
 			if (!input.pluginKey?.trim() || !input.viewId?.trim()) {
 				throw new NshHostError("INVALID_ARGS", "pluginKey and viewId are required");
 			}
+			const requestedKey = input.pluginKey.trim();
+			const targetCwd = input.cwd ?? ctx.defaultCwd;
+			const ownerKey = resolveSidecarOwnerPluginKey(requestedKey, input.viewId);
+			const installed = new PluginRegistryStore(ctx.agentDir).read().plugins;
+			const enabled = installed.some(
+				(rec) =>
+					(rec.pluginKey === ownerKey || rec.pluginKey === requestedKey) &&
+					computePluginAvailability(rec, { cwd: targetCwd }).enabledInProject,
+			);
+			if (!enabled) {
+				throw new NshHostError(
+					"PLUGIN_NOT_ENABLED",
+					`Plugin ${requestedKey} (owner ${ownerKey}) is not installed or enabled in this project`,
+				);
+			}
 			const opened = await supervisor.open({
-				pluginKey: input.pluginKey.trim(),
+				pluginKey: requestedKey,
 				viewId: input.viewId,
-				cwd: input.cwd ?? ctx.defaultCwd,
+				cwd: targetCwd,
 				...(input.sessionId ? { sessionId: input.sessionId } : {}),
 				...(input.themeMode ? { themeMode: input.themeMode } : {}),
 			});

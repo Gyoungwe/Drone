@@ -312,10 +312,13 @@ export class CitationsViewerEngine {
 			throw new Error("Cross-project or cross-session audit clear is forbidden");
 		}
 		this.loaded = false;
+		this.title = "Citations Audit";
+		this.manuscriptName = undefined;
+		this.manuscriptTitle = undefined;
+		this.artifactId = undefined;
 		this.claims = [];
 		this.references = [];
 		this.pages = [];
-		this.manuscriptTitle = undefined;
 		this.selectedClaimId = undefined;
 		this.filterVerdict = undefined;
 		this.filterQuery = "";
