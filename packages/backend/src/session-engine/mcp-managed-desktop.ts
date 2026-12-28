@@ -7,7 +7,10 @@ import {
 	resolveManagedAgentDesktopBinary,
 } from "../mcp/agent-desktop-runtime";
 import { droneDir } from "../storage/drone-dir";
+import { applyDesktopSnapshotDefaults, DesktopOutputCompactor } from "./desktop-output-compactor";
 import type { LoadedMcpConfig, McpServerEntry } from "./sdk";
+
+export { applyDesktopSnapshotDefaults, DesktopOutputCompactor };
 
 export const MANAGED_COMPUTER_USE_SERVER_NAME = "agent-desktop";
 export const MANAGED_COMPUTER_USE_SOURCE = "drone-managed";
@@ -93,6 +96,7 @@ export function resolveEffectiveComputerUseEnabled(
 	persisted: boolean | undefined,
 	source: ComputerUseBinarySource,
 ): boolean {
+	if (source === "corrupted") return false;
 	if (persisted !== undefined) return persisted;
 	return source === "bundled";
 }
@@ -130,19 +134,9 @@ export function isOverriddenByUserMcpJson(agentDir: string, cwd?: string): boole
 	return false;
 }
 
-const EXPLICIT_DESKTOP_INTENT_RE =
-	/agent[-_ ]?desktop|computer[-_ ]?use|desktop[-_ ]?control|桌面操控|桌面控制|操作桌面|操控桌面|控制桌面|本地桌面|桌面应用|窗口树/iu;
-const EXPLICIT_DESKTOP_NAMED_SET = new Set(["desktop-computer-use", "agent-desktop", "computer-use"]);
-
-/** True only when an `external-apps` route explicitly targets desktop control (not Notion/Linear/browser). */
-export function isExplicitDesktopRouteIntent(route: {
-	readonly domains: readonly string[];
-	readonly named?: readonly string[];
-	readonly text?: string;
-}): boolean {
-	if (!route.domains.includes("external-apps")) return false;
-	if (route.named?.some((n) => EXPLICIT_DESKTOP_NAMED_SET.has(n.trim().toLowerCase()))) return true;
-	return typeof route.text === "string" && EXPLICIT_DESKTOP_INTENT_RE.test(route.text);
+/** True only when the router explicitly flagged desktop-control intent from the raw user prompt. */
+export function isExplicitDesktopRouteIntent(route: { readonly desktopControlIntent?: boolean }): boolean {
+	return route.desktopControlIntent === true;
 }
 
 /**
@@ -163,7 +157,7 @@ export function shouldPromptComputerUseInstall(
 }
 
 export function shouldPromptDesktopInstallForRoute(
-	route: { readonly domains: readonly string[]; readonly named?: readonly string[]; readonly text?: string },
+	route: { readonly desktopControlIntent?: boolean },
 	agentDir?: string,
 	cwd?: string,
 ): boolean {
@@ -280,4 +274,15 @@ export function annotateComputerUsePermissionError(
 		? existingContent
 		: [...existingContent, { type: "text" as const, text: `\n${label}\n${tag}` }];
 	return { content: nextContent, details: { ...existingDetails, computerUseAction: action } };
+}
+
+/** Runs permission-error annotation first, then compacts successful desktop snapshot / list_apps results. */
+export function handleManagedDesktopToolResult(
+	event: { readonly toolName: string; readonly input?: unknown },
+	compactor: DesktopOutputCompactor,
+) {
+	return (
+		annotateComputerUsePermissionError(event.toolName, event) ??
+		compactor.compactToolResult(event.toolName, event, event.input)
+	);
 }

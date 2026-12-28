@@ -17,6 +17,7 @@ import {
 	probeAgentDesktopPermissionsJson,
 	resolveManagedAgentDesktopBinary,
 } from "../../mcp/agent-desktop-runtime";
+import { parseAndFilterDesktopApps } from "../../session-engine/desktop-output-compactor";
 import {
 	isOverriddenByUserMcpJson,
 	MANAGED_COMPUTER_USE_SERVER_NAME,
@@ -99,40 +100,12 @@ function resolveInstallState(
 	return "missing";
 }
 
-function parseWindowProbeCounts(
-	stdout: string,
-): { readonly appCount: number; readonly windowCount: number } | null {
-	try {
-		const parsed = JSON.parse(stdout.trim()) as unknown;
-		let list: unknown[] | null = null;
-		if (Array.isArray(parsed)) {
-			list = parsed;
-		} else if (parsed && typeof parsed === "object") {
-			const rec = parsed as Record<string, unknown>;
-			if (rec.ok !== true) return null;
-			if (Array.isArray(rec.data)) {
-				list = rec.data;
-			} else if (
-				rec.data &&
-				typeof rec.data === "object" &&
-				Array.isArray((rec.data as { windows?: unknown }).windows)
-			) {
-				list = (rec.data as { windows: unknown[] }).windows;
-			}
-		}
-		if (!list) return null;
-		const apps = new Set<string>();
-		for (const item of list) {
-			if (item && typeof item === "object") {
-				const rec = item as Record<string, unknown>;
-				const app = rec.app ?? rec.app_name ?? rec.appName ?? rec.owner;
-				if (typeof app === "string" && app.trim()) apps.add(app.trim());
-			}
-		}
-		return { windowCount: list.length, appCount: apps.size };
-	} catch {
-		return null;
-	}
+const SAFE_PROBE_FAILED_MESSAGE = "桌面操控引擎探测失败，请检查系统权限或重新安装引擎。";
+const SAFE_BINARY_MISSING_MESSAGE = "桌面操控引擎尚未安装或已损坏，请先启用并重新下载。";
+
+function sanitizeProbeMessage(raw: string | undefined, fallback: string): string {
+	if (!raw?.trim() || /[/\\]/u.test(raw)) return fallback;
+	return raw.trim();
 }
 
 async function runComputerUseConnectivityTest(
@@ -157,7 +130,7 @@ async function runComputerUseConnectivityTest(
 		return failTest(
 			defaultPermissionsForPlatform(platform),
 			"binary_missing",
-			resolved.error ?? "桌面操控引擎尚未安装，请先启用并下载。",
+			sanitizeProbeMessage(resolved.error, SAFE_BINARY_MISSING_MESSAGE),
 		);
 	}
 	const permissions = await probeAgentDesktopPermissionsJson(resolved.command, {
@@ -177,23 +150,24 @@ async function runComputerUseConnectivityTest(
 		return failTest(permissions, "probe_failed", "无法确认 macOS 桌面操控权限状态，请重试或检查系统权限。");
 	}
 	try {
-		const { stdout } = await runExec(resolved.command, ["list-windows"], {
+		const { stdout } = await runExec(resolved.command, ["list-apps"], {
 			timeout: 5_000,
 			windowsHide: true,
 			shell: false,
-			maxBuffer: 256 * 1024,
+			maxBuffer: 512 * 1024,
 		});
-		const counts = parseWindowProbeCounts(stdout);
+		const parsed = parseAndFilterDesktopApps(stdout);
 		const latencyMs = Date.now() - start;
-		if (!counts)
-			return failTest(
-				permissions,
-				"probe_failed",
-				"agent-desktop list-windows 返回无效响应，连通性检查失败。",
-			);
-		return { ok: true, latencyMs, ...counts, permissions, message: `已连通 · ${latencyMs}ms` };
-	} catch (error) {
-		return failTest(permissions, "probe_failed", error instanceof Error ? error.message : String(error));
+		if (!parsed) return failTest(permissions, "probe_failed", SAFE_PROBE_FAILED_MESSAGE);
+		return {
+			ok: true,
+			latencyMs,
+			appCount: parsed.apps.length,
+			permissions,
+			message: `已连通 · ${latencyMs}ms`,
+		};
+	} catch {
+		return failTest(permissions, "probe_failed", SAFE_PROBE_FAILED_MESSAGE);
 	}
 }
 

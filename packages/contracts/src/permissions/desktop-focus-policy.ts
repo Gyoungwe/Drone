@@ -12,13 +12,20 @@ export interface DesktopFocusStealDecision {
 	readonly reason: string;
 }
 
-const FOCUS_STEAL_TOOL_VERBS = new Set(["focus_window", "focus", "activate", "raise", "bring_to_front"]);
+const FOCUS_STEAL_TOOL_VERBS = new Set([
+	"focus_window",
+	"focus",
+	"activate",
+	"raise",
+	"bring_to_front",
+	"open_system_surface",
+]);
 const FOCUS_STEAL_PARAM_KEYS = new Set(["headed", "activate", "focus", "raise", "bringtofront"]);
 const PERMISSION_PROMPT_KEYS = new Set(["request", "guide"]);
 const SCREENSHOT_WRITE_PATH_KEYS = new Set(["outputpath", "path", "file", "filepath", "out", "output"]);
 const FOCUS_STEAL_TRUTHY_STR_RE = /^(?:true|1|yes)$/iu;
 const FOCUS_STEAL_CLI_FLAG_RE =
-	/^--(?:headed(?:=(?:true|1|yes))?|activate|focus|raise|bring[-_]to[-_]front)$/iu;
+	/^--(?:headed|activate|focus|raise|bring[-_]to[-_]front)(?:=(?:true|1|yes))?$/iu;
 const PERMISSION_CLI_FLAG_RE = /^--(?:request|guide)(?:=(?:true|1|yes))?$/iu;
 
 const MAX_BATCH_JSON_BYTES = 64 * 1024;

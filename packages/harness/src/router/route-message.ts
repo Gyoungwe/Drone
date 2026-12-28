@@ -7,6 +7,14 @@ import { hintText, mcpHintLine, unlockedSkillsHintBlock } from "./render.ts";
 
 export const HINT_MESSAGE = "drone-route-hint";
 
+const RAW_DESKTOP_CONTROL_INTENT_RE =
+	/agent[-_ ]?desktop|computer[-_ ]?use|desktop[-_ ]?control|桌面操控|桌面控制|操作桌面|操控桌面|控制桌面|本地桌面|桌面应用|后台(?:读取|操作|操控|控制|点击|输入).*窗口|窗口树|无障碍树|\b(?:GraphPad\s*Prism|Origin(?:Pro)?|PyMOL|IGV|Calculator|TextEdit)\b|计算器|文本编辑/iu;
+
+/** Strictly checks raw user prompt for explicit desktop GUI control intent (never matches rendered skill hints or Notion/Linear/GitHub/Slack). */
+export function hasExplicitDesktopControlIntent(prompt: string | undefined): boolean {
+	return typeof prompt === "string" && RAW_DESKTOP_CONTROL_INTENT_RE.test(prompt);
+}
+
 export interface TurnRoute {
 	namedNames: Set<string>;
 	hint?: {
@@ -36,6 +44,7 @@ export interface RoutingHint {
 	selectedEngine?: string;
 	reason?: string;
 	readonly explicitSkills?: readonly string[];
+	readonly desktopControlIntent?: boolean;
 }
 
 export function routeDetails(
@@ -61,6 +70,7 @@ export function routeDetails(
 		named: [...namedNames],
 		...(hint.explicitSkills?.length ? { explicitSkills: [...hint.explicitSkills] } : {}),
 		...(explicitCapabilityRequest ? { explicitCapabilityRequest: true } : {}),
+		...(hint.desktopControlIntent ? { desktopControlIntent: true } : {}),
 	};
 }
 
@@ -118,6 +128,8 @@ export function buildPreTurnMessage(
 	planGuidance?: string,
 ): BeforeAgentStartEventResult | undefined {
 	const explicitReview = prompt ? explicitReviewDispatchSuggestion(prompt, canDelegate) : undefined;
+	const desktopControlIntent =
+		hasExplicitDesktopControlIntent(prompt) || turn.hint?.details.desktopControlIntent === true;
 	if (!turn.hint && !recall?.contextBlock && !explicitReview && !planGuidance) return undefined;
 	const parts: string[] = [];
 	if (turn.hint && turn.hint.details.source !== "meta" && turn.hint.domains.length > 0) {
@@ -145,6 +157,7 @@ export function buildPreTurnMessage(
 		const botSuggestion = botDispatchSuggestion(turn.hint.domains, confidence, { prompt, canDelegate });
 		const hintBlock = [baseContent, skillsDelta, mcpLine, botSuggestion].filter(Boolean).join("\n");
 		if (hintBlock) parts.push(hintBlock);
+		else if (desktopControlIntent) parts.push(hintText(domainsOf(turn.hint.domains), true, provider));
 	} else if (explicitReview) {
 		parts.push(explicitReview);
 	}
@@ -152,7 +165,11 @@ export function buildPreTurnMessage(
 	if (recall?.contextBlock) parts.push(recall.contextBlock);
 	if (parts.length === 0) return undefined;
 	const details = turn.hint
-		? { ...turn.hint.details, ...(recall?.projectTags ? { projectTags: recall.projectTags } : {}) }
+		? {
+				...turn.hint.details,
+				...(desktopControlIntent ? { desktopControlIntent: true } : {}),
+				...(recall?.projectTags ? { projectTags: recall.projectTags } : {}),
+			}
 		: {
 				v: 1,
 				...(planGuidance ? { domains: ["research-planning"], source: "plan-command" } : {}),
