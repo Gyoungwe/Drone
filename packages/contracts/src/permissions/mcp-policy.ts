@@ -1,10 +1,13 @@
-/**
- * Fail-closed MCP tool permission grading based on MCP tool annotations
- * (`readOnlyHint`, `destructiveHint`) and server-level `requiresWriteApproval`.
- *
- * Prevents high-risk MCP servers (such as `agent-desktop` Computer Use) or any
- * destructive MCP tool from silently bypassing approval under default `"*": "allow"`.
- */
+import {
+	type DesktopFocusStealDecision,
+	evaluateDesktopGuardCore,
+	hasMutatingDesktopInput,
+	normalizeBareDesktopVerb,
+} from "./desktop-focus-policy.ts";
+
+export type { DesktopFocusStealDecision };
+
+/** Fail-closed MCP tool permission grading based on annotations and server-level `requiresWriteApproval`. */
 
 export interface McpToolAnnotations {
 	readonly readOnlyHint?: boolean;
@@ -37,15 +40,11 @@ export interface McpToolPolicyDecision {
 }
 
 /** Canonical MCP server names that always require write approval by default. */
-export const DEFAULT_WRITE_APPROVAL_MCP_SERVERS: readonly string[] = ["agent-desktop"];
+export const DEFAULT_WRITE_APPROVAL_MCP_SERVERS: readonly string[] = ["agent-desktop", "computer-use"];
 
 const DEFAULT_WRITE_APPROVAL_SET: ReadonlySet<string> = new Set(DEFAULT_WRITE_APPROVAL_MCP_SERVERS);
 
-/**
- * Strictly read-only MCP tool verbs allowed when `annotations.readOnlyHint` is omitted
- * and `annotations.destructiveHint` is not `true`.
- * Unknown/ambiguous verbs and all interactive/write verbs fail closed to `ask`.
- */
+/** Strictly read-only MCP tool verbs allowed when `readOnlyHint` is omitted and `destructiveHint !== true`. */
 const READ_ONLY_MCP_TOOL_NAMES: ReadonlySet<string> = new Set([
 	"status",
 	"permissions",
@@ -56,9 +55,12 @@ const READ_ONLY_MCP_TOOL_NAMES: ReadonlySet<string> = new Set([
 	"get_tree",
 	"get_window",
 	"get_app",
+	"get_app_state",
 	"get_bounds",
 	"get_text",
 	"get_element",
+	"get",
+	"wait",
 	"snapshot",
 	"screenshot",
 	"capture_screen",
@@ -69,6 +71,44 @@ const READ_ONLY_MCP_TOOL_NAMES: ReadonlySet<string> = new Set([
 	"read_tree",
 	"version",
 	"health",
+]);
+
+const EXPLICIT_WRITE_MCP_TOOL_NAMES: ReadonlySet<string> = new Set([
+	"click",
+	"double_click",
+	"right_click",
+	"mouse_click",
+	"mouse_move",
+	"mouse_down",
+	"mouse_up",
+	"type",
+	"key",
+	"hotkey",
+	"press",
+	"scroll",
+	"drag",
+	"drop",
+	"set_value",
+	"paste",
+	"cut",
+	"launch",
+	"open",
+	"close",
+	"quit",
+	"kill",
+	"focus",
+	"focus_window",
+	"activate",
+	"raise",
+	"bring_to_front",
+	"batch",
+	"write",
+	"delete",
+	"remove",
+	"create",
+	"update",
+	"exec",
+	"run",
 ]);
 
 /**
@@ -142,25 +182,29 @@ export function isWriteApprovalMcpServer(
 	return false;
 }
 
-/**
- * Returns true ONLY when an MCP tool is explicitly read-only:
- * - `destructiveHint === true` ALWAYS returns false.
- * - `readOnlyHint === true` returns true.
- * - `readOnlyHint === false` returns false.
- * - Omitted `readOnlyHint` returns true ONLY for exact known read-only verbs (never unknown/mutating verbs).
- */
-export function isExplicitlyReadOnlyMcpTool(toolSegment: string, annotations?: McpToolAnnotations): boolean {
+/** Returns true ONLY when an MCP tool is explicitly read-only (never if `destructiveHint === true`). */
+/** Returns true ONLY when an MCP tool is explicitly read-only (never if `destructiveHint === true` or mutating input/verb). */
+export function isExplicitlyReadOnlyMcpTool(
+	toolSegment: string,
+	annotations?: McpToolAnnotations,
+	input?: Record<string, unknown>,
+): boolean {
 	if (annotations?.destructiveHint === true) return false;
-	if (annotations?.readOnlyHint === true) return true;
-	if (annotations?.readOnlyHint === false) return false;
+	const bare = normalizeBareDesktopVerb(toolSegment);
+	if (EXPLICIT_WRITE_MCP_TOOL_NAMES.has(bare)) return false;
+	if (hasMutatingDesktopInput(toolSegment, input)) return false;
 	const normalized = toolSegment.trim().toLowerCase().replaceAll("-", "_");
-	return READ_ONLY_MCP_TOOL_NAMES.has(normalized);
+	const knownReadOnly = READ_ONLY_MCP_TOOL_NAMES.has(normalized) || READ_ONLY_MCP_TOOL_NAMES.has(bare);
+	if (annotations?.readOnlyHint === false) return false;
+	if (annotations?.readOnlyHint === true) return knownReadOnly || !normalized.startsWith("desktop_");
+	return knownReadOnly;
 }
 
 function gradeCandidate(
 	toolName: string,
 	parsed: ParsedMcpToolName,
 	annotations: McpToolAnnotations | undefined,
+	input?: Record<string, unknown>,
 ): McpToolPolicyDecision {
 	if (annotations?.destructiveHint === true) {
 		return {
@@ -171,7 +215,7 @@ function gradeCandidate(
 			reason: `MCP tool ${toolName} is marked destructive (destructiveHint=true) and requires session-scoped human approval.`,
 		};
 	}
-	if (isExplicitlyReadOnlyMcpTool(parsed.tool, annotations)) {
+	if (isExplicitlyReadOnlyMcpTool(parsed.tool, annotations, input)) {
 		return {
 			action: "allow",
 			sessionOnly: false,
@@ -180,12 +224,14 @@ function gradeCandidate(
 			reason: `Read-only MCP tool on ${parsed.canonicalServer}.`,
 		};
 	}
+	const launchHint =
+		normalizeBareDesktopVerb(parsed.tool) === "launch" ? " 启动应用可能会切换前台窗口。" : "";
 	return {
 		action: "ask",
 		sessionOnly: true,
 		server: parsed.canonicalServer,
 		tool: parsed.tool,
-		reason: `MCP server "${parsed.canonicalServer}" requires write approval for non-read-only or unannotated tool "${parsed.tool}" (session-only approval).`,
+		reason: `MCP server "${parsed.canonicalServer}" requires write approval for non-read-only or unannotated tool "${parsed.tool}" (session-only approval).${launchHint}`,
 	};
 }
 
@@ -222,14 +268,12 @@ export function matchTruncatedWriteApprovalServer(
 	return undefined;
 }
 
-/**
- * Grades an MCP tool call under fail-closed write-approval rules.
- * Returns `undefined` for non-MCP tools or ordinary non-destructive MCP servers without `requiresWriteApproval`.
- */
+/** Grades an MCP tool call under fail-closed write-approval rules. */
 export function evaluateMcpToolPolicy(
 	toolName: string,
 	meta?: McpToolPolicyMeta,
 	extraWriteApprovalServers?: ReadonlySet<string> | readonly string[],
+	input?: Record<string, unknown>,
 ): McpToolPolicyDecision | undefined {
 	const trimmed = toolName.trim();
 	if (!trimmed.toLowerCase().startsWith("mcp__")) return undefined;
@@ -250,7 +294,7 @@ export function evaluateMcpToolPolicy(
 			canonicalServer: canon,
 			tool: explicitTool || exact?.tool || "",
 		};
-		return gradeCandidate(toolName, parsed, meta?.annotations);
+		return gradeCandidate(toolName, parsed, meta?.annotations, input);
 	}
 
 	let allowDecision: McpToolPolicyDecision | undefined;
@@ -263,6 +307,7 @@ export function evaluateMcpToolPolicy(
 			toolName,
 			explicitTool ? { ...parsed, tool: explicitTool } : parsed,
 			meta?.annotations,
+			input,
 		);
 		if (decision.action === "ask") return decision;
 		allowDecision ??= decision;
@@ -278,6 +323,7 @@ export function evaluateMcpToolPolicy(
 			toolName,
 			{ server, canonicalServer: canonicalMcpServerName(server), tool: explicitTool ?? "" },
 			meta?.annotations,
+			input,
 		);
 		if (decision.action === "ask") return decision;
 		allowDecision ??= decision;
@@ -293,7 +339,47 @@ export function shouldHardDenyTaintedMcpWrite(
 	toolName: string,
 	meta?: McpToolPolicyMeta,
 	extraWriteApprovalServers?: ReadonlySet<string> | readonly string[],
+	input?: Record<string, unknown>,
 ): boolean {
-	const decision = evaluateMcpToolPolicy(toolName, meta, extraWriteApprovalServers);
+	const decision = evaluateMcpToolPolicy(toolName, meta, extraWriteApprovalServers, input);
 	return decision?.action === "ask";
+}
+
+function resolveDesktopGuardTarget(
+	trimmed: string,
+	meta?: McpToolPolicyMeta,
+): { readonly server: string; readonly tool: string } | undefined {
+	const candidates = parseMcpToolNameCandidates(trimmed);
+	const explicitCanon = meta?.serverName?.trim() ? canonicalMcpServerName(meta.serverName) : undefined;
+	const explicitTool = meta?.toolNameSegment?.trim();
+	if (explicitCanon && (DEFAULT_WRITE_APPROVAL_SET.has(explicitCanon) || meta?.requiresWriteApproval)) {
+		return {
+			server: explicitCanon,
+			tool: explicitTool || candidates.find((c) => c.canonicalServer === explicitCanon)?.tool || "",
+		};
+	}
+	const hit = candidates.find((item) => DEFAULT_WRITE_APPROVAL_SET.has(item.canonicalServer));
+	if (hit) return { server: hit.canonicalServer, tool: explicitTool || hit.tool };
+	const truncated = matchTruncatedWriteApprovalServer(trimmed);
+	if (truncated && DEFAULT_WRITE_APPROVAL_SET.has(truncated)) {
+		return { server: truncated, tool: explicitTool ?? "" };
+	}
+	if (meta?.requiresWriteApproval === true) {
+		const first = candidates[0];
+		return { server: first?.canonicalServer ?? trimmed.slice(5), tool: explicitTool || first?.tool || "" };
+	}
+	return undefined;
+}
+
+/** PM-192 Focus-Steal Guard: hard-blocks foreground focus-stealing params/tools/batch even under `fullAccess`. */
+export function evaluateDesktopFocusStealPolicy(
+	toolName: string,
+	input: Record<string, unknown> | undefined,
+	meta?: McpToolPolicyMeta,
+): DesktopFocusStealDecision | undefined {
+	const trimmed = toolName.trim();
+	if (!trimmed.toLowerCase().startsWith("mcp__")) return undefined;
+	const hit = resolveDesktopGuardTarget(trimmed, meta);
+	if (!hit) return undefined;
+	return evaluateDesktopGuardCore(hit.server, hit.tool, input);
 }

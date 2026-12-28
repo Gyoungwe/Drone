@@ -230,7 +230,7 @@ const MERGED_MCP_PRESET_CONNECTORS: readonly RawConnectorCatalogItem[] = MCP_PRE
 		sourceId: "curated-research",
 		category: mapPresetCategory(preset),
 		transport: "stdio",
-		command: resolvedServer.command,
+		command: resolvedServer.command || "agent-desktop",
 		args: [...resolvedServer.args],
 		...(preset.envHints?.length ? { envHints: preset.envHints } : {}),
 		defaultExposure: preset.id === "tooluniverse" ? "codemode" : "deferred",

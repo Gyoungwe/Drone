@@ -113,11 +113,11 @@ export function readRouteLatencyMs(message: unknown): number | undefined {
 	return Math.round(latencyMs);
 }
 
-export function routeHintStep(message: unknown): ProcessTraceStep | null {
+export function routeHintStep(message: unknown, agentDir?: string, cwd?: string): ProcessTraceStep | null {
 	const hint = routeHintDisplay(message);
 	if (!hint) return null;
 	const latencyMs = readRouteLatencyMs(message);
-	return routing({ ...hint.route, ...(latencyMs !== undefined ? { latencyMs } : {}) });
+	return routing({ ...hint.route, ...(latencyMs !== undefined ? { latencyMs } : {}) }, agentDir, cwd);
 }
 
 function extractPartialText(partialResult: unknown): string {

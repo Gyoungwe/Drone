@@ -17,6 +17,7 @@ import {
 	type SkillCatalogEntry,
 	type StatusBarItem,
 } from "../types";
+import { createComputerUseHandlers } from "./computer-use";
 import { extensionDiscovery, type LocalExtensionRow } from "./extensions-discovery";
 import { pickExtensionFolderPath, updateBuiltinExtensionEntry } from "./extensions-update";
 import { createLocalEmbedHandlers } from "./local-embed";
@@ -368,6 +369,7 @@ export function createSettingsHandlers(ctx: NshHostContext): Record<string, RpcH
 		...webdavHandlers(ctx),
 		...mobileLinkHandlers(ctx),
 		...createLocalEmbedHandlers(ctx),
+		...createComputerUseHandlers(ctx),
 		...quotaSettings(ctx),
 	};
 }

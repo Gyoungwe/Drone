@@ -35,6 +35,12 @@ function normalizeToken(value: string): string {
 	return value.toLowerCase().replaceAll(/[^a-z0-9]/gu, "");
 }
 
+const MANAGED_DESKTOP_QUERY_RE = /agent[-_ ]?desktop|computer[-_ ]?use|desktop|桌面|窗口|操控应用|\bgui\b/iu;
+
+function isManagedDesktopEntry(entry: McpServerEntry): boolean {
+	return (entry as unknown as { readonly source?: unknown }).source === "drone-managed";
+}
+
 export function matchLazyServersForQuery(
 	query: string,
 	lazyEntries: readonly McpServerEntry[],
@@ -43,8 +49,9 @@ export function matchLazyServersForQuery(
 ): McpServerEntry[] {
 	if (lazyEntries.length === 0) return [];
 	const allowFallback = options?.allowWakeAllFallback !== false;
+	const fallbackEntries = lazyEntries.filter((entry) => !isManagedDesktopEntry(entry));
 	const trimmed = query.trim().toLowerCase();
-	if (!trimmed) return allowFallback ? [...lazyEntries] : [];
+	if (!trimmed) return allowFallback ? fallbackEntries : [];
 	const effective = trimmed.replace(/^select\s*:/u, "").trim();
 
 	// Skip waking MCP servers only when the query is an exact match for an already-known tool name.
@@ -66,6 +73,7 @@ export function matchLazyServersForQuery(
 		.filter((tok) => tok.length >= 2);
 
 	const targeted = lazyEntries.filter((entry) => {
+		if (isManagedDesktopEntry(entry) && MANAGED_DESKTOP_QUERY_RE.test(effective)) return true;
 		const nameNorm = normalizeToken(entry.name);
 		const nsNorm = normalizeToken(mcpNamespace(entry.name));
 		if (normQuery.includes(nsNorm) || normQuery.includes(nameNorm)) return true;
@@ -76,7 +84,7 @@ export function matchLazyServersForQuery(
 				(tok.length >= 4 && (nameNorm.includes(tok) || nsNorm.includes(tok))),
 		);
 	});
-	return targeted.length > 0 ? targeted : allowFallback ? [...lazyEntries] : [];
+	return targeted.length > 0 ? targeted : allowFallback ? fallbackEntries : [];
 }
 
 export function matchLazyServerForToolName(
@@ -101,7 +109,7 @@ export function matchLazyServerForToolName(
 					normalizeToken(mcpNamespace(entry.name)) === normTarget,
 			);
 		}
-		return [...lazyEntries];
+		return lazyEntries.filter((entry) => !isManagedDesktopEntry(entry));
 	}
 	if (!base.startsWith("mcp__")) return [];
 	const rest = base.slice(5);

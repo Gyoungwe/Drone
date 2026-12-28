@@ -97,6 +97,12 @@ export const BLOCKED_MOBILE_RPC_METHODS: ReadonlySet<string> = new Set([
 	"rsi.dismissProposal",
 	"rsi.runAuditNow",
 	"ops.enableScheduleTemplate",
+	"settings.getComputerUseStatus",
+	"settings.setComputerUseEnabled",
+	"settings.installComputerUseBinary",
+	"settings.cancelComputerUseDownload",
+	"settings.openComputerUsePermissionSettings",
+	"settings.testComputerUse",
 ]);
 
 const BLOCKED_MOBILE_RPC_LOWER: ReadonlySet<string> = new Set(

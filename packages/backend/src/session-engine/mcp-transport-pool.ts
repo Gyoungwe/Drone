@@ -1,6 +1,7 @@
 import { createRequire } from "node:module";
 import type { McpTransport, McpTransportSendOptions } from "@earendil-works/pi-mcp";
-import type { McpServerEntry, McpTransportFactory } from "./sdk";
+import { assertManagedDesktopTransportAllowed } from "./mcp-managed-desktop";
+import { getAgentDir, type McpServerEntry, type McpTransportFactory } from "./sdk";
 
 export const DEFAULT_MCP_IDLE_TTL_MS = 5 * 60 * 1000;
 
@@ -36,11 +37,14 @@ export interface HostMcpTransportPoolOptions {
 	readonly authorizeTransport?: McpTransportAuthHook;
 	/** Optional redactor applied to transport error messages. */
 	readonly redactor?: McpTransportRedactor;
+	/** Optional agentDir override for live managed Computer Use toggle checks. */
+	readonly agentDir?: string;
 }
 
 interface TrackedTransport {
 	readonly scopeId: string;
 	readonly serverName: string;
+	readonly source?: string;
 	readonly transport: McpTransport;
 	idleTimer: ReturnType<typeof setTimeout> | null;
 	closed: boolean;
@@ -175,6 +179,7 @@ function extractIncomingSettledKeys(message: unknown): string[] {
 export class HostMcpTransportPool {
 	private readonly baseFactory: McpTransportFactory;
 	private readonly idleTtlMs: number;
+	private readonly agentDir?: string;
 	private authorizeTransport?: McpTransportAuthHook;
 	private redactor?: McpTransportRedactor;
 	private readonly active = new Set<TrackedTransport>();
@@ -183,6 +188,7 @@ export class HostMcpTransportPool {
 	constructor(options: HostMcpTransportPoolOptions = {}) {
 		this.baseFactory = options.baseFactory ?? piMcpRuntime.createDefaultTransport;
 		this.idleTtlMs = options.idleTtlMs ?? DEFAULT_MCP_IDLE_TTL_MS;
+		this.agentDir = options.agentDir;
 		this.authorizeTransport = options.authorizeTransport;
 		this.redactor = options.redactor;
 	}
@@ -225,6 +231,8 @@ export class HostMcpTransportPool {
 				}
 				if (decision.entry) resolvedEntry = decision.entry;
 			}
+			const poolAgentDir = this.agentDir ?? getAgentDir();
+			assertManagedDesktopTransportAllowed(resolvedEntry, poolAgentDir);
 			let raw: McpTransport;
 			try {
 				raw = this.baseFactory(resolvedEntry, cwd, authProvider);
@@ -232,7 +240,7 @@ export class HostMcpTransportPool {
 				throw this.redactor ? redactTransportError(this.redactor, err) : err;
 			}
 			this.totalSpawned += 1;
-			return this.wrapTransport(scopeId, resolvedEntry.name, raw);
+			return this.wrapTransport(scopeId, resolvedEntry, poolAgentDir, raw);
 		};
 	}
 
@@ -297,18 +305,27 @@ export class HostMcpTransportPool {
 		return { markClosed, touch, send };
 	}
 
-	private wrapTransport(scopeId: string, serverName: string, raw: McpTransport): McpTransport {
+	private wrapTransport(
+		scopeId: string,
+		entry: McpServerEntry,
+		agentDir: string,
+		raw: McpTransport,
+	): McpTransport {
 		const record: TrackedTransport = {
 			scopeId,
-			serverName,
+			serverName: entry.name,
+			source: (entry as unknown as { readonly source?: string }).source,
 			transport: raw,
 			idleTimer: null,
 			closed: false,
 		};
 		this.active.add(record);
-		const { markClosed, touch, send } = this.createTransportLifecycle(record, raw);
-
-		const wrapped: McpTransport = {
+		const { markClosed, touch, send: baseSend } = this.createTransportLifecycle(record, raw);
+		const send: McpTransport["send"] = async (msg, opts) => {
+			assertManagedDesktopTransportAllowed(entry, agentDir);
+			return baseSend(msg, opts);
+		};
+		return {
 			...(raw.sendsHeaders !== undefined ? { sendsHeaders: raw.sendsHeaders } : {}),
 			...(raw.setProtocolVersion ? { setProtocolVersion: (v: string) => raw.setProtocolVersion?.(v) } : {}),
 			start: async () => {
@@ -323,36 +340,29 @@ export class HostMcpTransportPool {
 			send,
 			close: async () => {
 				markClosed();
-				try {
-					await raw.close();
-				} catch (error) {
-					throw this.redactor ? redactTransportError(this.redactor, error) : error;
-				}
+				await raw.close();
 			},
-			onMessage: (listener) =>
-				raw.onMessage((msg) => {
-					listener(
-						(this.redactor ? redactDeepValue(this.redactor, msg) : msg) as Parameters<typeof listener>[0],
-					);
-				}),
-			onError: (listener) =>
-				raw.onError((err) => {
-					listener((this.redactor ? redactTransportError(this.redactor, err) : err) as Error);
-				}),
-			onClose(listener) {
-				return raw.onClose(() => {
+			onMessage: (fn) =>
+				raw.onMessage((msg) =>
+					fn((this.redactor ? redactDeepValue(this.redactor, msg) : msg) as Parameters<typeof fn>[0]),
+				),
+			onError: (fn) =>
+				raw.onError((err) => fn((this.redactor ? redactTransportError(this.redactor, err) : err) as Error)),
+			onClose: (fn) =>
+				raw.onClose(() => {
 					markClosed();
-					listener();
-				});
-			},
+					fn();
+				}),
 		};
-		return wrapped;
 	}
 
-	/** Close every active MCP transport belonging to `serverName` (optionally limited to `scopeId`). */
-	async disposeServer(serverName: string, scopeId?: string): Promise<void> {
+	/** Close active MCP transports belonging to `serverName` (optionally filtered by `scopeId` and `source`). */
+	async disposeServer(serverName: string, scopeId?: string, source?: string): Promise<void> {
 		const targets = [...this.active].filter(
-			(item) => item.serverName === serverName && (scopeId === undefined || item.scopeId === scopeId),
+			(item) =>
+				item.serverName === serverName &&
+				(scopeId === undefined || item.scopeId === scopeId) &&
+				(source === undefined || item.source === source),
 		);
 		await this.closeRecords(targets);
 	}

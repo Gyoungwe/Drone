@@ -3,6 +3,8 @@ import { join, resolve } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import {
 	canonicalMcpServerName,
+	type DesktopFocusStealDecision,
+	evaluateDesktopFocusStealPolicy,
 	evaluateMcpToolPolicy,
 	isWriteApprovalMcpServerConfig,
 	type McpToolAnnotations,
@@ -168,14 +170,28 @@ export function resolveEffectiveMcpToolMeta(
 	};
 }
 
-/** Evaluates fail-closed MCP policy for a tool call using runtime metadata and `mcp.json` flags. */
+/** Evaluates fail-closed MCP policy for a tool call using runtime metadata, `mcp.json` flags, and input args. */
 export function evaluateMcpPermissionPolicy(
 	toolName: string,
 	agentDir: string,
 	cwd: string | undefined,
 	baseMeta?: McpToolPolicyMeta,
 	projectRoot?: string | null,
+	input?: Record<string, unknown>,
 ): McpToolPolicyDecision | undefined {
 	const effective = resolveEffectiveMcpToolMeta(toolName, agentDir, cwd, baseMeta, projectRoot);
-	return evaluateMcpToolPolicy(toolName, effective);
+	return evaluateMcpToolPolicy(toolName, effective, undefined, input);
+}
+
+/** Evaluates PM-192 Focus-Steal Guard with effective disk+runtime MCP metadata. */
+export function evaluateEffectiveDesktopFocusGuard(
+	toolName: string,
+	input: Record<string, unknown>,
+	agentDir: string,
+	cwd: string | undefined,
+	baseMeta?: McpToolPolicyMeta,
+	projectRoot?: string | null,
+): DesktopFocusStealDecision | undefined {
+	const effective = resolveEffectiveMcpToolMeta(toolName, agentDir, cwd, baseMeta, projectRoot);
+	return evaluateDesktopFocusStealPolicy(toolName, input, effective);
 }

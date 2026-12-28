@@ -1,5 +1,9 @@
 import type { RouteHint, SessionMessage, SubagentPanelRun } from "@drone/shared";
 import { CAPABILITY_LOADED_TYPE, capabilityLoadedEntries } from "../session/custom-entries";
+import {
+	extractComputerUseAction,
+	shouldPromptDesktopInstallForRoute,
+} from "../session-engine/mcp-managed-desktop";
 import type { ChatMessage, SubagentHandoffSnapshot as Child, ProcessTraceStep as Step } from "./client-types";
 import { resolveSessionCommentRefs, stripArtifactReviewCommentsBlock } from "./handlers/session-comments";
 import { reconcilePersistedHandoffs } from "./handoff-reconcile";
@@ -87,9 +91,8 @@ function replayDetails(tool: { name: string; details?: unknown; output: string }
 		return undefined;
 	}
 }
-function asObj(v: unknown): Record<string, unknown> | undefined {
-	return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined;
-}
+const asObj = (v: unknown) =>
+	v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined;
 function extractResearchPlanId(value: unknown): string | undefined {
 	const rec = asObj(value);
 	if (!rec) return;
@@ -151,13 +154,8 @@ export function toolStep(
 	}
 	const errorMsg = `${label}失败，请检查输入和访问权限。`;
 	const detail = status === "error" ? (argSummary ? `${argSummary}\n${errorMsg}` : errorMsg) : argSummary;
-	return {
-		id,
-		kind,
-		label,
-		status,
-		...(detail ? { detail } : {}),
-	};
+	const cu = extractComputerUseAction(status, details);
+	return { id, kind, label, status, ...(detail ? { detail } : {}), ...(cu ? { computerUseAction: cu } : {}) };
 }
 export function childSnapshot(
 	id: string,
@@ -221,11 +219,12 @@ export function modelErrorStep(rawMessage?: string): Step {
 	}
 	return modelError;
 }
-export function routing(route: RouteHint & { latencyMs?: number }): Step {
+export function routing(route: RouteHint & { latencyMs?: number }, agentDir?: string, cwd?: string): Step {
 	const durationMs =
 		typeof route.latencyMs === "number" && Number.isFinite(route.latencyMs) && route.latencyMs >= 0
 			? Math.round(route.latencyMs)
 			: undefined;
+	const install = shouldPromptDesktopInstallForRoute(route, agentDir, cwd);
 	return {
 		id: "route",
 		kind: "jev",
@@ -234,6 +233,7 @@ export function routing(route: RouteHint & { latencyMs?: number }): Step {
 		domains: route.domains,
 		detail: formatRouteDetail(route),
 		...(durationMs !== undefined ? { durationMs } : {}),
+		...(install ? { computerUseAction: "install" as const } : {}),
 	};
 }
 
@@ -352,7 +352,7 @@ export function mapSessionMessages(raw: SessionMessage[], agentDir?: string, sco
 			continue;
 		}
 		if (m.role !== "assistant") continue;
-		if (m.route) pending.push(routing(m.route));
+		if (m.route) pending.push(routing(m.route, agentDir, scope?.cwd));
 		if (m.contextRecall) pending.push(...recallSteps(m.contextRecall));
 		if (m.thinking) {
 			const detail = formatThinkingDetail(m.thinking);

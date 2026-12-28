@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import "./fetch-agent-desktop-binary.test.mjs";
 import { verifyMacAppStructure } from "./check-nsh-release-artifacts.mjs";
 import { packageNshMacos, parseMacPackageArgs } from "./package-nsh-macos.mjs";
 import { packageNshWindows } from "./package-nsh-windows.mjs";
@@ -67,6 +68,7 @@ function createMacMockExec(expectedBuildInOutput, includeUpdaterConfig = true) {
 		mkdirSync(join(appRoot, "MacOS"), { recursive: true });
 		mkdirSync(join(appRoot, "Resources", "nsh", "assets"), { recursive: true });
 		writeFileSync(join(appRoot, "MacOS", "Drone"), "fake-macho");
+		writeFileSync(join(appRoot, "Info.plist"), '<?xml version="1.0"?><plist version="1.0"><dict/></plist>');
 		if (!includeUpdaterConfig) return;
 		const cfg = { id: "ai.drone.desktop", packages: { roots: ["abc"] } };
 		if (expectedBuildInOutput !== undefined) cfg.build = expectedBuildInOutput;
