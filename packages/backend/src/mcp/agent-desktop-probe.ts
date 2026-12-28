@@ -91,11 +91,22 @@ function parsePermissionField(raw: unknown): ComputerUsePermissionState {
 	if (typeof raw === "string") {
 		const v = raw.trim().toLowerCase();
 		if (v === "granted" || v === "true" || v === "ok" || v === "authorized") return "granted";
-		if (v === "denied" || v === "false" || v === "not_granted" || v === "missing") return "denied";
+		if (
+			v === "denied" ||
+			v === "false" ||
+			v === "not_granted" ||
+			v === "not_determined" ||
+			v === "not-determined" ||
+			v === "restricted" ||
+			v === "missing"
+		) {
+			return "denied";
+		}
 		return "unknown";
 	}
 	if (raw && typeof raw === "object") {
 		const rec = raw as Record<string, unknown>;
+		if (typeof rec.state === "string") return parsePermissionField(rec.state);
 		if (typeof rec.granted === "boolean") return rec.granted ? "granted" : "denied";
 		if (typeof rec.status === "string") return parsePermissionField(rec.status);
 	}
@@ -112,8 +123,9 @@ function fallbackPermissionsFromText(combined: string, checkedAt: number): Compu
 }
 
 /**
- * Probes macOS TCC permissions via `agent-desktop permissions --json` (`shell: false`, 5s timeout, 64 KiB cap).
- * Non-JSON or error output fails closed to regex detection and never reports `"granted"`.
+ * Probes macOS TCC permissions via `agent-desktop permissions` (`shell: false`, 5s timeout, 64 KiB cap).
+ * `agent-desktop v1.4.1` outputs `{ ok, command, data: { accessibility: { state }, screen_recording: { state } } }`
+ * by default (with no `--json` flag). Error envelopes or non-JSON fail closed and never report `"granted"`.
  */
 export async function probeAgentDesktopPermissionsJson(
 	binaryPath: string,
@@ -127,7 +139,7 @@ export async function probeAgentDesktopPermissionsJson(
 	const run = options.execFileImpl ?? defaultExecFile;
 	let capturedOutput = "";
 	try {
-		const { stdout, stderr } = await run(binaryPath, ["permissions", "--json"], {
+		const { stdout, stderr } = await run(binaryPath, ["permissions"], {
 			timeout: PERMISSIONS_PROBE_TIMEOUT_MS,
 			windowsHide: true,
 			shell: false,
@@ -139,13 +151,18 @@ export async function probeAgentDesktopPermissionsJson(
 			return fallbackPermissionsFromText(capturedOutput, checkedAt);
 		}
 		const rec = parsed as Record<string, unknown>;
-		const nested =
-			rec.permissions && typeof rec.permissions === "object" && !Array.isArray(rec.permissions)
-				? (rec.permissions as Record<string, unknown>)
-				: rec;
+		if (rec.ok === false) {
+			return fallbackPermissionsFromText(capturedOutput, checkedAt);
+		}
+		const dataObj =
+			rec.data && typeof rec.data === "object" && !Array.isArray(rec.data)
+				? (rec.data as Record<string, unknown>)
+				: rec.permissions && typeof rec.permissions === "object" && !Array.isArray(rec.permissions)
+					? (rec.permissions as Record<string, unknown>)
+					: rec;
 		return {
-			accessibility: parsePermissionField(nested.accessibility),
-			screenRecording: parsePermissionField(nested.screen_recording ?? nested.screenRecording),
+			accessibility: parsePermissionField(dataObj.accessibility),
+			screenRecording: parsePermissionField(dataObj.screen_recording ?? dataObj.screenRecording),
 			checkedAt,
 		};
 	} catch (error) {

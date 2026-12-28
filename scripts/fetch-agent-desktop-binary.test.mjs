@@ -86,16 +86,28 @@ function createFakeHostDir(root) {
 	return hostDir;
 }
 
-test("fetch-agent-desktop-binary manifest matches backend agent-desktop-manifest.ts SSoT 100%", () => {
+test("fetch-agent-desktop-binary manifest matches backend agent-desktop-manifest.ts SSoT 100% including exact byte sizes", () => {
 	const tsSource = readFileSync(
 		join(REPO_ROOT, "packages", "backend", "src", "mcp", "agent-desktop-manifest.ts"),
 		"utf8",
 	);
+	const expectedSizes = {
+		"darwin/arm64": 2_556_171,
+		"darwin/x64": 2_703_959,
+		"win32/x64": 2_068_172,
+		"win32/arm64": 1_998_095,
+	};
 	assert.ok(tsSource.includes(`AGENT_DESKTOP_VERSION = "${AGENT_DESKTOP_VERSION}"`));
 	for (const [key, spec] of Object.entries(AGENT_DESKTOP_MANIFEST)) {
+		assert.equal(spec.sizeBytes, expectedSizes[key], `Unexpected sizeBytes for ${key}`);
+		const underscored = String(spec.sizeBytes).replace(/\B(?=(\d{3})+(?!\d))/g, "_");
 		assert.ok(tsSource.includes(`"${key}"`), `Missing target ${key} in TS manifest`);
 		assert.ok(tsSource.includes(spec.archiveName), `Missing archiveName ${spec.archiveName}`);
 		assert.ok(tsSource.includes(spec.sha256), `Missing sha256 ${spec.sha256}`);
+		assert.ok(
+			tsSource.includes(underscored),
+			`Missing exact sizeBytes ${underscored} for ${key} in TS manifest`,
+		);
 		assert.equal(spec.binaryName, spec.platform === "win32" ? "agent-desktop.exe" : "agent-desktop");
 	}
 });
@@ -274,6 +286,10 @@ test("packageNshMacos bundles agent-desktop + Info.plist usage descriptions befo
 		ensureMacUsageDescriptions(result.appPath, mockExec);
 		assert.ok(MAC_USAGE_DESCRIPTIONS.NSAccessibilityUsageDescription.length > 0);
 		assert.ok(MAC_USAGE_DESCRIPTIONS.NSScreenCaptureUsageDescription.length > 0);
+
+		// Fail-closed: missing Info.plist must throw in ensureMacUsageDescriptions.
+		rmSync(join(result.appPath, "Contents", "Info.plist"));
+		assert.throws(() => ensureMacUsageDescriptions(result.appPath, mockExec), /Missing macOS Info\.plist/);
 
 		// Fail-closed: removing bin/agent-desktop must fail --require-agent-desktop.
 		rmSync(join(result.appPath, "Contents", "Resources", "bin", "agent-desktop"));

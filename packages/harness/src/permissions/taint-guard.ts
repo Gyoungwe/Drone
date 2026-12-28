@@ -208,7 +208,7 @@ export function guardTaintedToolCall(
 			sources,
 		};
 	}
-	if (shouldHardDenyTaintedMcpWrite(event.toolName, mcpToolMeta)) {
+	if (shouldHardDenyTaintedMcpWrite(event.toolName, mcpToolMeta, undefined, input)) {
 		return {
 			action: "deny",
 			category: "exec",

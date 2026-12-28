@@ -8,6 +8,7 @@ import {
 	managedAgentDesktopMetaPath,
 	sha256Hex,
 } from "./agent-desktop-installer";
+import { AGENT_DESKTOP_MANIFEST } from "./agent-desktop-manifest";
 import {
 	AGENT_DESKTOP_GUIDE_COMMAND,
 	AGENT_DESKTOP_STATUS_COMMAND,
@@ -44,10 +45,10 @@ function installMockManagedBinary(agentDir: string, content = "#!/bin/sh\necho o
 		JSON.stringify({
 			schemaVersion: 1,
 			version: "1.4.1",
-			archiveSha256: "a".repeat(64),
+			archiveSha256: AGENT_DESKTOP_MANIFEST[`darwin/${process.arch === "x64" ? "x64" : "arm64"}`].sha256,
 			binarySha256: sha256Hex(Buffer.from(content)),
 			platform: "darwin",
-			arch: "arm64",
+			arch: process.arch === "x64" ? "x64" : "arm64",
 			installedAt: new Date().toISOString(),
 		}),
 		{ mode: 0o600 },
@@ -178,33 +179,48 @@ describe("resolveAgentDesktopServerCommand PATH & symlink hardening", () => {
 });
 
 describe("probeAgentDesktopPermissionsJson & probeAgentDesktopStatus", () => {
-	it("parses all 4 permissions --json states and fails closed on non-JSON output", async () => {
+	it("invokes permissions without --json, parses real v1.4.1 envelope states, and fails closed on errors/non-JSON", async () => {
+		const execGranted = vi.fn<ExecFileLike>(async () => ({
+			stdout: JSON.stringify({
+				ok: true,
+				command: "permissions",
+				data: { accessibility: { state: "granted" }, screen_recording: { state: "granted" } },
+			}),
+			stderr: "",
+		}));
 		const granted = await probeAgentDesktopPermissionsJson("/bin/ad", {
 			platform: "darwin",
-			execFileImpl: vi.fn<ExecFileLike>(async () => ({
-				stdout: JSON.stringify({ accessibility: true, screen_recording: true }),
-				stderr: "",
-			})),
+			execFileImpl: execGranted,
 		});
+		expect(execGranted).toHaveBeenCalledWith(
+			"/bin/ad",
+			["permissions"],
+			expect.objectContaining({ shell: false }),
+		);
 		expect(granted).toMatchObject({ accessibility: "granted", screenRecording: "granted" });
 
 		const noAx = await probeAgentDesktopPermissionsJson("/bin/ad", {
 			platform: "darwin",
 			execFileImpl: vi.fn<ExecFileLike>(async () => ({
-				stdout: JSON.stringify({ accessibility: false, screenRecording: "granted" }),
+				stdout: JSON.stringify({
+					ok: true,
+					command: "permissions",
+					data: { accessibility: { state: "not_determined" }, screen_recording: { state: "granted" } },
+				}),
 				stderr: "",
 			})),
 		});
 		expect(noAx).toMatchObject({ accessibility: "denied", screenRecording: "granted" });
 
-		const noSc = await probeAgentDesktopPermissionsJson("/bin/ad", {
+		const errEnvelope = await probeAgentDesktopPermissionsJson("/bin/ad", {
 			platform: "darwin",
 			execFileImpl: vi.fn<ExecFileLike>(async () => ({
-				stdout: JSON.stringify({ permissions: { accessibility: "granted", screen_recording: "denied" } }),
+				stdout: JSON.stringify({ ok: false, command: "permissions", error: "ax_not_granted" }),
 				stderr: "",
 			})),
 		});
-		expect(noSc).toMatchObject({ accessibility: "granted", screenRecording: "denied" });
+		expect(errEnvelope.accessibility).not.toBe("granted");
+		expect(errEnvelope.screenRecording).not.toBe("granted");
 
 		const nonJson = await probeAgentDesktopPermissionsJson("/bin/ad", {
 			platform: "darwin",
@@ -217,7 +233,9 @@ describe("probeAgentDesktopPermissionsJson & probeAgentDesktopStatus", () => {
 		expect(nonJson.accessibility).not.toBe("granted");
 		expect(nonJson.screenRecording).not.toBe("granted");
 	});
+});
 
+describe("probeAgentDesktopStatus", () => {
 	it("probes status with resolved absolute path and returns missing guidance without npx fallback", async () => {
 		const execOk = vi.fn<ExecFileLike>(async () => ({
 			stdout: "Accessibility: granted\nScreen Recording: granted\n",

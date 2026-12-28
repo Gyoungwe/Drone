@@ -40,7 +40,9 @@ export const MAC_USAGE_DESCRIPTIONS = Object.freeze({
 
 export function ensureMacUsageDescriptions(appOutPath, runExec = execFileSync) {
 	const plistPath = join(appOutPath, "Contents", "Info.plist");
-	if (!existsSync(plistPath)) return false;
+	if (!existsSync(plistPath)) {
+		throw new Error(`Missing macOS Info.plist in packaged app bundle: ${plistPath}`);
+	}
 	const st = lstatSync(plistPath);
 	if (st.isSymbolicLink() || !st.isFile()) {
 		throw new Error(`Info.plist must be a regular file: ${plistPath}`);

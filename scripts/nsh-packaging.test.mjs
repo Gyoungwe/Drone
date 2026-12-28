@@ -99,10 +99,10 @@ test("packageNshMacos injects DRONE_NSH_HOST_SHA256, embeds runtime/host, ad-hoc
 		const mockExec = (cmd, args, opts) => {
 			calls.push({ cmd, args, env: opts?.env });
 			if (cmd === "nsh") {
-				const outIdx = args.indexOf("--out");
-				const appDir = join(args[outIdx + 1], "Drone.app", "Contents", "MacOS");
-				mkdirSync(appDir, { recursive: true });
-				writeFileSync(join(appDir, "Drone"), "fake-macho");
+				const contentsDir = join(args[args.indexOf("--out") + 1], "Drone.app", "Contents");
+				mkdirSync(join(contentsDir, "MacOS"), { recursive: true });
+				writeFileSync(join(contentsDir, "MacOS", "Drone"), "fake-macho");
+				writeFileSync(join(contentsDir, "Info.plist"), "<plist><dict/></plist>");
 			} else if (cmd === "hdiutil") {
 				const dmgOut = args[args.length - 1];
 				writeFileSync(dmgOut, "fake-dmg-bytes");

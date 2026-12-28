@@ -47,6 +47,8 @@ export interface SessionSummary {
 	readonly liveActivity?: SessionLiveActivity;
 }
 
+export type ComputerUseAction = "accessibility" | "screen-recording" | "install";
+
 export interface ProcessTraceStep {
 	readonly capability?: { kind: string; name: string; source: string; count: number };
 	readonly domains?: readonly string[];
@@ -60,6 +62,7 @@ export interface ProcessTraceStep {
 	readonly status: "running" | "done" | "error";
 	readonly degradedToLexical?: boolean;
 	readonly embeddingUnavailableReason?: string;
+	readonly computerUseAction?: ComputerUseAction;
 }
 
 export interface SubBotReceiptArtifact {

@@ -68,6 +68,7 @@ function createMacMockExec(expectedBuildInOutput, includeUpdaterConfig = true) {
 		mkdirSync(join(appRoot, "MacOS"), { recursive: true });
 		mkdirSync(join(appRoot, "Resources", "nsh", "assets"), { recursive: true });
 		writeFileSync(join(appRoot, "MacOS", "Drone"), "fake-macho");
+		writeFileSync(join(appRoot, "Info.plist"), '<?xml version="1.0"?><plist version="1.0"><dict/></plist>');
 		if (!includeUpdaterConfig) return;
 		const cfg = { id: "ai.drone.desktop", packages: { roots: ["abc"] } };
 		if (expectedBuildInOutput !== undefined) cfg.build = expectedBuildInOutput;

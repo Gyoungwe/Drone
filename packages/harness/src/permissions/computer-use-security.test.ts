@@ -241,3 +241,91 @@ describe("PM-192 hardening: key/value normalization, CLI flags, deep nesting, cy
 		expect(resTool?.reason).toContain("PM-192");
 	});
 });
+
+describe("P0-2 input-aware read/write grading, batch PM-192 guard, and audit redaction", () => {
+	it("treats screenshot(output_path) as write and blocks permissions(request/guide) and explicit write verbs with readOnlyHint", async () => {
+		const agentDir = makeTmp();
+		expect(
+			evaluateMcpToolPolicy("mcp__agent_desktop__desktop_screenshot", undefined, undefined, {
+				output_path: "/tmp/leak.png",
+			}),
+		).toMatchObject({ action: "ask", sessionOnly: true });
+		expect(
+			evaluateMcpToolPolicy("mcp__agent_desktop__desktop_click", { annotations: { readOnlyHint: true } }),
+		).toMatchObject({ action: "ask", sessionOnly: true });
+
+		for (const mode of ["default", "fullAccess"] as const) {
+			const tainted = mode === "fullAccess";
+			const confirm = vi.fn(async () => false);
+			const deps = makeDeps(agentDir, { getMode: () => mode, tainted: () => tainted, confirm });
+			const shotRes = await evaluatePermissionCall(
+				{
+					type: "tool_call",
+					toolCallId: "tc-shot",
+					toolName: "mcp__agent_desktop__desktop_screenshot",
+					input: { outputPath: "/tmp/out.png" },
+				} as ToolCallEvent,
+				makeCtx(agentDir),
+				deps,
+			);
+			expect(shotRes?.block).toBe(true);
+			if (tainted) expect(confirm).not.toHaveBeenCalled();
+
+			const permRes = await evaluatePermissionCall(
+				{
+					type: "tool_call",
+					toolCallId: "tc-perm",
+					toolName: "mcp__agent_desktop__desktop_permissions",
+					input: { request: true },
+				} as ToolCallEvent,
+				makeCtx(agentDir),
+				deps,
+			);
+			expect(permRes?.block).toBe(true);
+		}
+	});
+});
+
+describe("P0-2 batch PM-192 guard and audit redaction", () => {
+	it("blocks unsafe/unparseable batch commands_json in default, fullAccess, and tainted modes and redacts audit input", async () => {
+		const agentDir = makeTmp();
+		const auditRecord = vi.fn();
+		const badBatches = [
+			{ commands_json: JSON.stringify([{ cmd: "focus-window", secret: "TOP_SECRET_VALUE" }]) },
+			{ commands_json: "{invalid-json" },
+			{ commands_json: "[]" },
+			{ commands: Array.from({ length: 33 }, () => ({ cmd: "snapshot" })) },
+		];
+		for (const input of badBatches) {
+			for (const [mode, tainted] of [
+				["default", false],
+				["fullAccess", false],
+				["fullAccess", true],
+			] as const) {
+				const deps = makeDeps(agentDir, {
+					getMode: () => mode,
+					tainted: () => tainted,
+					audit: { record: auditRecord } as unknown as PermissionEvalDeps["audit"],
+				});
+				const res = await evaluatePermissionCall(
+					{
+						type: "tool_call",
+						toolCallId: "tc-batch",
+						toolName: "mcp__agent_desktop__desktop_batch",
+						input,
+					} as ToolCallEvent,
+					makeCtx(agentDir),
+					deps,
+				);
+				expect(res?.block).toBe(true);
+			}
+		}
+		const pm192Calls = auditRecord.mock.calls.filter(([entry]) =>
+			String((entry as { text?: string })?.text ?? "").includes("[pm192:"),
+		);
+		expect(pm192Calls.length).toBeGreaterThan(0);
+		for (const [entry] of pm192Calls) {
+			expect(String((entry as { text?: string }).text)).not.toContain("TOP_SECRET_VALUE");
+		}
+	});
+});

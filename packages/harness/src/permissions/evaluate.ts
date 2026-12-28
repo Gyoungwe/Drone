@@ -4,7 +4,6 @@ import {
 	bashAskTitle,
 	evaluateBashCommand,
 	evaluateBashSegment,
-	evaluateDesktopFocusStealPolicy,
 	evaluateRules,
 	irreversibleCommand,
 	irreversibleMessage,
@@ -22,7 +21,11 @@ import type { PermissionAuditLog } from "./audit.ts";
 import { guardBotToolCall } from "./bot-guard.ts";
 import { confirmViaUi } from "./confirm.ts";
 import { guardHarnessConfigToolCall } from "./harness-config-guard.ts";
-import { evaluateMcpPermissionPolicy, resolveEffectiveMcpToolMeta } from "./mcp-guard.ts";
+import {
+	evaluateEffectiveDesktopFocusGuard,
+	evaluateMcpPermissionPolicy,
+	resolveEffectiveMcpToolMeta,
+} from "./mcp-guard.ts";
 import { allowProjectOrTaskWrite, evaluatePathBoundary, PATH_TOOLS } from "./path-boundary.ts";
 import { suggestPattern } from "./paths.ts";
 import { applyRunDirGuard, type RunDirGuardContext } from "./run-dir-guard.ts";
@@ -181,6 +184,7 @@ function resolveBaseRuleAction(
 					cwd,
 					deps.getMcpToolMeta?.(event.toolName),
 					projectRoot,
+					(event.input ?? {}) as Record<string, unknown>,
 				)
 			: undefined;
 	if (mcpPolicy?.action === "ask") action = "ask";
@@ -291,39 +295,37 @@ async function applyTaintGuard(
 	return allowed ? undefined : { block: true, reason: decision.reason };
 }
 
-async function applyDesktopFocusStealGuard(
-	event: ToolCallEvent,
-	ctx: ExtensionContext,
-	deps: PermissionEvalDeps,
-	projectRoot: string | null,
-): Promise<{ block: boolean; reason: string } | undefined> {
-	const input = (event.input ?? {}) as Record<string, unknown>;
-	const effectiveMeta = resolveEffectiveMcpToolMeta(
-		event.toolName,
-		deps.agentDir,
-		ctx.cwd,
-		deps.getMcpToolMeta?.(event.toolName),
-		projectRoot,
-	);
-	const blocked = evaluateDesktopFocusStealPolicy(event.toolName, input, effectiveMeta);
-	if (!blocked) return undefined;
-	recordAuditEntry(deps, ctx, event.toolName, "deny", `[pm192:${blocked.kind}] ${JSON.stringify(input)}`);
-	return { block: true, reason: blocked.reason };
-}
-
 async function runPreRuleGuards(
 	event: ToolCallEvent,
 	ctx: ExtensionContext,
 	deps: PermissionEvalDeps,
 	projectRoot: string | null,
 ): Promise<{ block: boolean; reason: string } | undefined> {
-	return (
+	const pre =
 		(await guardHarnessConfigToolCall(event, ctx, deps, projectRoot)) ??
 		(await guardBotToolCall(event, ctx, deps.agentDir, projectRoot)) ??
-		(await applyTaintGuard(event, ctx, deps, projectRoot)) ??
-		(await applyDesktopFocusStealGuard(event, ctx, deps, projectRoot)) ??
-		(await applyRunDirGuard(event, ctx, deps, projectRoot))
+		(await applyTaintGuard(event, ctx, deps, projectRoot));
+	if (pre) return pre;
+	const input = (event.input ?? {}) as Record<string, unknown>;
+	const focus = evaluateEffectiveDesktopFocusGuard(
+		event.toolName,
+		input,
+		deps.agentDir,
+		ctx.cwd,
+		deps.getMcpToolMeta?.(event.toolName),
+		projectRoot,
 	);
+	if (focus) {
+		recordAuditEntry(
+			deps,
+			ctx,
+			event.toolName,
+			"deny",
+			`[pm192:${focus.kind}] field=${focus.matchedField ?? focus.tool}`,
+		);
+		return { block: true, reason: focus.reason };
+	}
+	return applyRunDirGuard(event, ctx, deps, projectRoot);
 }
 
 export async function evaluatePermissionCall(

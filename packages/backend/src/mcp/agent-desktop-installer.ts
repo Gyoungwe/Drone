@@ -206,9 +206,13 @@ export async function installAgentDesktopBinary(
 	return result;
 }
 
+const MAX_MANAGED_BINARY_BYTES = 32 * 1024 * 1024;
+const MAX_MANAGED_META_BYTES = 16 * 1024;
+
 export function verifyManagedAgentDesktopBinary(
 	agentDir: string,
 	platform: NodeJS.Platform = process.platform,
+	arch: string = process.arch,
 ):
 	| { readonly status: "ok"; readonly command: string; readonly version: string }
 	| { readonly status: "corrupted"; readonly error: string }
@@ -221,8 +225,14 @@ export function verifyManagedAgentDesktopBinary(
 			return { status: "corrupted", error: "Managed binary path is a symlink" };
 		}
 	}
-	if (!binInfo.isFile() || (platform === "win32" && !binPath.toLowerCase().endsWith(".exe"))) {
-		return { status: "corrupted", error: "Managed binary is not a valid executable file" };
+	if (
+		!binInfo.isFile() ||
+		binInfo.nlink > 1 ||
+		binInfo.size <= 0 ||
+		binInfo.size > MAX_MANAGED_BINARY_BYTES ||
+		(platform === "win32" && !binPath.toLowerCase().endsWith(".exe"))
+	) {
+		return { status: "corrupted", error: "Managed binary is not a valid standalone executable file" };
 	}
 	if (platform !== "win32") {
 		try {
@@ -233,19 +243,32 @@ export function verifyManagedAgentDesktopBinary(
 	}
 	const metaPath = managedAgentDesktopMetaPath(agentDir);
 	const metaInfo = lstatSync(metaPath, { throwIfNoEntry: false });
-	if (!metaInfo || metaInfo.isSymbolicLink() || !metaInfo.isFile()) {
+	if (
+		!metaInfo ||
+		metaInfo.isSymbolicLink() ||
+		!metaInfo.isFile() ||
+		metaInfo.nlink > 1 ||
+		metaInfo.size > MAX_MANAGED_META_BYTES
+	) {
 		return { status: "corrupted", error: "Managed binary metadata is missing or invalid" };
 	}
+	const target = getAgentDesktopTarget(platform, arch);
 	try {
 		const meta = JSON.parse(readFileSync(metaPath, "utf8")) as Partial<AgentDesktopMeta>;
 		if (
 			meta.schemaVersion !== 1 ||
+			meta.version !== AGENT_DESKTOP_VERSION ||
+			meta.platform !== platform ||
+			(target &&
+				(meta.arch !== arch ||
+					typeof meta.archiveSha256 !== "string" ||
+					!verifySha256Equal(meta.archiveSha256, target.sha256))) ||
 			typeof meta.binarySha256 !== "string" ||
 			!verifySha256Equal(sha256Hex(readFileSync(binPath)), meta.binarySha256)
 		) {
-			return { status: "corrupted", error: "Managed binary SHA-256 verification failed" };
+			return { status: "corrupted", error: "Managed binary metadata or SHA-256 verification failed" };
 		}
-		return { status: "ok", command: binPath, version: meta.version || AGENT_DESKTOP_VERSION };
+		return { status: "ok", command: binPath, version: meta.version };
 	} catch {
 		return { status: "corrupted", error: "Failed to verify managed binary integrity" };
 	}

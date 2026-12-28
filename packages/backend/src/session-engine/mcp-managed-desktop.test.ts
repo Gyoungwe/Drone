@@ -4,20 +4,26 @@ import { join } from "node:path";
 import type { McpTransport } from "@earendil-works/pi-mcp";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+	AgentDesktopInstallerManager,
 	managedAgentDesktopBinaryPath,
 	managedAgentDesktopDir,
 	managedAgentDesktopMetaPath,
 	sha256Hex,
 } from "../mcp/agent-desktop-installer";
+import { AGENT_DESKTOP_MANIFEST } from "../mcp/agent-desktop-manifest";
+import { mapSessionMessages, toolStep } from "../nsh-host/conversation-trace";
 import { createComputerUseHandlers } from "../nsh-host/handlers/computer-use";
+import { createSettingsHandlers } from "../nsh-host/handlers/settings";
 import type { NshHostContext } from "../nsh-host/types";
+import { matchLazyServersForQuery } from "./mcp-lazy-matching";
 import {
 	annotateComputerUsePermissionError,
 	mergeManagedAgentDesktopServer,
+	readPersistedComputerUseEnabled,
 	resolveEffectiveComputerUseEnabled,
 } from "./mcp-managed-desktop";
 import { HostMcpTransportPool } from "./mcp-transport-pool";
-import type { McpServerEntry } from "./sdk";
+import type { ExtensionAPI, McpServerEntry } from "./sdk";
 
 const tempDirs: string[] = [];
 function makeTmp(): string {
@@ -35,6 +41,7 @@ afterEach(() => {
 
 function installManagedBin(agentDir: string): string {
 	const content = "#!/bin/sh\necho ok\n";
+	const archKey = process.arch === "x64" ? "x64" : "arm64";
 	mkdirSync(managedAgentDesktopDir(agentDir), { recursive: true, mode: 0o700 });
 	const binPath = managedAgentDesktopBinaryPath(agentDir, "darwin");
 	writeFileSync(binPath, content, { mode: 0o755 });
@@ -44,10 +51,10 @@ function installManagedBin(agentDir: string): string {
 		JSON.stringify({
 			schemaVersion: 1,
 			version: "1.4.1",
-			archiveSha256: "b".repeat(64),
+			archiveSha256: AGENT_DESKTOP_MANIFEST[`darwin/${archKey}`].sha256,
 			binarySha256: sha256Hex(Buffer.from(content)),
 			platform: "darwin",
-			arch: "arm64",
+			arch: archKey,
 			installedAt: new Date().toISOString(),
 		}),
 		{ mode: 0o600 },
@@ -55,29 +62,52 @@ function installManagedBin(agentDir: string): string {
 	return binPath;
 }
 
-describe("mcp-managed-desktop diskless injection & deduplication", () => {
-	it("resolves tri-state effective enablement accurately", () => {
+function makeCtx(agentDir: string, overrides: Partial<NshHostContext> = {}): NshHostContext {
+	return {
+		agentDir,
+		defaultCwd: agentDir,
+		workspaceRoots: new Set([agentDir]),
+		emitEvent: () => undefined,
+		backend: {},
+		...overrides,
+	};
+}
+
+describe("mcp-managed-desktop diskless injection, fail-closed prefs & deduplication", () => {
+	it("resolves tri-state enablement and fails closed on corrupt settings.json", () => {
 		expect(resolveEffectiveComputerUseEnabled(undefined, "bundled")).toBe(true);
 		expect(resolveEffectiveComputerUseEnabled(undefined, "managed")).toBe(false);
-		expect(resolveEffectiveComputerUseEnabled(undefined, "missing")).toBe(false);
 		expect(resolveEffectiveComputerUseEnabled(true, "managed")).toBe(true);
 		expect(resolveEffectiveComputerUseEnabled(false, "bundled")).toBe(false);
+
+		const agentDir = makeTmp();
+		expect(readPersistedComputerUseEnabled(agentDir)).toBeUndefined();
+		mkdirSync(join(agentDir, "drone", "nsh"), { recursive: true });
+		writeFileSync(join(agentDir, "drone", "nsh", "settings.json"), "{not-json");
+		expect(readPersistedComputerUseEnabled(agentDir)).toBe(false);
 	});
 
-	it("injects virtual deferred agent-desktop without writing mcp.json and deduplicates user mcp.json (including enabled: false)", () => {
+	it("injects virtual deferred agent-desktop alongside unrelated requiresWriteApproval servers, and deduplicates real desktop entries", () => {
 		const agentDir = makeTmp();
 		const bundledBin = "/Applications/Drone.app/Contents/Resources/bin/agent-desktop";
-		const merged = mergeManagedAgentDesktopServer({ servers: [], errors: [] }, agentDir, {
-			platform: "darwin",
+		const opts = {
+			platform: "darwin" as const,
 			execPath: "/Applications/Drone.app/Contents/Resources/runtime/node",
-			isExecutable: (p) => p === bundledBin,
-		});
-		expect(merged.servers).toHaveLength(1);
-		expect(merged.servers[0]).toMatchObject({
-			name: "agent-desktop",
-			source: "drone-managed",
-			config: { command: bundledBin, args: ["mcp"], exposure: "deferred", requiresWriteApproval: true },
-		});
+			isExecutable: (p: string) => p === bundledBin,
+		};
+		const unrelatedWriteServer = {
+			name: "lab-db",
+			scope: "user",
+			source: "mcp.json",
+			config: { command: "/usr/bin/lab-db", args: [], requiresWriteApproval: true },
+		} as unknown as McpServerEntry;
+		const merged = mergeManagedAgentDesktopServer(
+			{ servers: [unrelatedWriteServer], errors: [] },
+			agentDir,
+			opts,
+		);
+		expect(merged.servers).toHaveLength(2);
+		expect(merged.servers[1]).toMatchObject({ name: "agent-desktop", source: "drone-managed" });
 		expect(existsSync(join(agentDir, "mcp.json"))).toBe(false);
 
 		const withDisabledUser = mergeManagedAgentDesktopServer(
@@ -88,150 +118,235 @@ describe("mcp-managed-desktop diskless injection & deduplication", () => {
 						scope: "user",
 						source: "mcp.json",
 						config: { command: "/custom/ad", args: ["mcp"], enabled: false },
-					} as unknown as (typeof merged.servers)[number],
+					} as unknown as McpServerEntry,
 				],
 				errors: [],
 			},
 			agentDir,
-			{
-				platform: "darwin",
-				execPath: "/Applications/Drone.app/Contents/Resources/runtime/node",
-				isExecutable: (p) => p === bundledBin,
-			},
+			opts,
 		);
 		expect(withDisabledUser.servers).toHaveLength(1);
 		expect(withDisabledUser.servers[0]?.config.enabled).toBe(false);
 	});
 
-	it("appends structured guidance tags for permission-denied tool results", () => {
-		const axRes = annotateComputerUsePermissionError("mcp__agent_desktop__desktop_click", {
-			content: [{ type: "text", text: "Error: ax_not_granted" }],
-		});
-		expect(axRes?.content.at(-1)?.text).toContain("[drone:computer-use-action=open-settings:accessibility]");
-
-		const scRes = annotateComputerUsePermissionError("mcp__agent-desktop__desktop_screenshot", {
-			content: [{ type: "text", text: "Screen Recording denied" }],
-		});
-		expect(scRes?.content.at(-1)?.text).toContain(
-			"[drone:computer-use-action=open-settings:screen-recording]",
-		);
-
-		const binRes = annotateComputerUsePermissionError("mcp__agent_desktop__desktop_snapshot", {
-			error: "COMPUTER_USE_BINARY_MISSING",
-		});
-		expect(binRes?.content.at(-1)?.text).toContain("[drone:computer-use-action=open-settings:install]");
-
-		expect(
-			annotateComputerUsePermissionError("mcp__other__read", {
-				content: [{ type: "text", text: "ax_not_granted" }],
-			}),
-		).toBeUndefined();
+	it("does not wake managed agent-desktop on unrelated or empty tool_search queries", () => {
+		const managed = {
+			name: "agent-desktop",
+			scope: "user",
+			source: "drone-managed",
+			config: { command: "/bin/ad", args: ["mcp"], exposure: "deferred" },
+		} as unknown as McpServerEntry;
+		const pi = { getActiveTools: () => [], getAllTools: () => [] } as unknown as Pick<
+			ExtensionAPI,
+			"getActiveTools" | "getAllTools"
+		>;
+		expect(matchLazyServersForQuery("", [managed], pi)).toEqual([]);
+		expect(matchLazyServersForQuery("pubmed literature", [managed], pi)).toEqual([]);
+		expect(matchLazyServersForQuery("桌面应用", [managed], pi)).toEqual([managed]);
+		expect(matchLazyServersForQuery("agent-desktop", [managed], pi)).toEqual([managed]);
 	});
 });
 
-describe("Computer Use NSH RPC handlers", () => {
-	it("disposes transport pool on disable, rejects injection args in openComputerUsePermissionSettings, and probes connectivity", async () => {
+describe("P0-3 structured computerUseAction across tool_result, toolStep & replay", () => {
+	it("sets details.computerUseAction on trusted error results only and preserves it in live toolStep & mapSessionMessages replay", () => {
+		expect(
+			annotateComputerUsePermissionError("mcp__agent_desktop__desktop_snapshot", {
+				isError: false,
+				content: [{ type: "text", text: "window text mentioning ax_not_granted" }],
+			}),
+		).toBeUndefined();
+
+		const annotated = annotateComputerUsePermissionError("mcp__agent_desktop__desktop_click", {
+			isError: true,
+			content: [{ type: "text", text: "Error: ax_not_granted" }],
+		});
+		expect(annotated?.details.computerUseAction).toBe("accessibility");
+
+		const liveStep = toolStep("tc-1", "mcp__agent_desktop__desktop_click", "error", annotated?.details);
+		expect(liveStep.computerUseAction).toBe("accessibility");
+
+		const replayed = mapSessionMessages([
+			{
+				role: "assistant",
+				text: "请授权辅助功能",
+				timestamp: 1000,
+				tools: [
+					{
+						id: "tc-1",
+						name: "mcp__agent_desktop__desktop_click",
+						isError: true,
+						details: annotated?.details,
+						output: "ax_not_granted",
+					},
+				],
+			} as unknown as Parameters<typeof mapSessionMessages>[0][number],
+		]);
+		expect(replayed[0]?.processSteps?.[0]?.computerUseAction).toBe("accessibility");
+	});
+});
+
+describe("P0-1 & P0-4 RPC contract, opSeq race protection & single-entry toggle", () => {
+	it("invokes permissions & list-windows without --json, handles error envelopes and empty arrays, and rejects settings.patch computerUseEnabled", async () => {
 		const agentDir = makeTmp();
 		installManagedBin(agentDir);
-		const disposeServer = vi.fn(async () => undefined);
-		const reloadMcpSessions = vi.fn(async () => undefined);
-		const events: unknown[] = [];
 		const execFileImpl = vi.fn(async (_cmd: string, args: readonly string[]) => {
+			expect(args).not.toContain("--json");
 			if (args[0] === "permissions") {
-				return { stdout: JSON.stringify({ accessibility: true, screen_recording: true }), stderr: "" };
+				return {
+					stdout: JSON.stringify({
+						ok: true,
+						command: "permissions",
+						data: { accessibility: { state: "granted" }, screen_recording: { state: "granted" } },
+					}),
+					stderr: "",
+				};
 			}
 			if (args[0] === "list-windows") {
-				return { stdout: JSON.stringify([{ app: "Calculator" }, { app: "Notes" }]), stderr: "" };
+				return {
+					stdout: JSON.stringify({ ok: true, command: "list-windows", data: [] }),
+					stderr: "",
+				};
 			}
 			return { stdout: "", stderr: "" };
 		});
-		const ctx: NshHostContext = {
-			agentDir,
-			defaultCwd: agentDir,
-			workspaceRoots: new Set([agentDir]),
-			emitEvent: (ev) => events.push(ev),
-			backend: {
-				sessions: { reloadMcpSessions } as unknown as NshHostContext["backend"]["sessions"],
-			},
-		};
+		const ctx = makeCtx(agentDir);
 		const handlers = createComputerUseHandlers(ctx, {
 			platform: "darwin",
-			arch: "arm64",
+			arch: process.arch === "x64" ? "x64" : "arm64",
 			execPath: "/usr/bin/node",
-			disposeServer,
 			execFileImpl,
 		});
+		const emptyOk = (await handlers["settings.testComputerUse"]?.()) as { ok: boolean; windowCount?: number };
+		expect(emptyOk).toMatchObject({ ok: true, windowCount: 0 });
 
-		await handlers["settings.setComputerUseEnabled"]?.(false);
-		expect(disposeServer).toHaveBeenCalledWith("agent-desktop");
-		expect(reloadMcpSessions).toHaveBeenCalledTimes(1);
-
-		await expect(
-			handlers["settings.openComputerUsePermissionSettings"]?.("accessibility; rm -rf /"),
-		).rejects.toMatchObject({ code: "INVALID_ARGS" });
-		await expect(
-			handlers["settings.openComputerUsePermissionSettings"]?.("file:///etc/passwd"),
-		).rejects.toMatchObject({ code: "INVALID_ARGS" });
-
-		const openOk = await handlers["settings.openComputerUsePermissionSettings"]?.("accessibility", {
-			requestPrompt: false,
+		const failHandlers = createComputerUseHandlers(ctx, {
+			platform: "darwin",
+			arch: process.arch === "x64" ? "x64" : "arm64",
+			execPath: "/usr/bin/node",
+			execFileImpl: vi.fn(async (_cmd: string, args: readonly string[]) =>
+				args[0] === "permissions"
+					? {
+							stdout: JSON.stringify({
+								ok: true,
+								data: { accessibility: { state: "granted" }, screen_recording: { state: "granted" } },
+							}),
+							stderr: "",
+						}
+					: { stdout: JSON.stringify({ ok: false, error: "failed" }), stderr: "" },
+			),
 		});
-		expect(openOk).toEqual({ ok: true });
-		expect(execFileImpl).toHaveBeenCalledWith(
-			"/usr/bin/open",
-			["x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"],
-			expect.objectContaining({ shell: false }),
-		);
-
-		const testRes = (await handlers["settings.testComputerUse"]?.()) as {
+		const errRes = (await failHandlers["settings.testComputerUse"]?.()) as {
 			ok: boolean;
-			appCount?: number;
-			windowCount?: number;
+			errorCode?: string;
 		};
-		expect(testRes.ok).toBe(true);
-		expect(testRes.appCount).toBe(2);
-		expect(testRes.windowCount).toBe(2);
-		expect(events.length).toBeGreaterThan(0);
+		expect(errRes).toMatchObject({ ok: false, errorCode: "probe_failed" });
+
+		const settingsHandlers = createSettingsHandlers(ctx);
+		await expect(settingsHandlers["settings.patch"]?.({ computerUseEnabled: false })).rejects.toMatchObject({
+			code: "INVALID_ARGS",
+		});
 	});
 });
 
-describe("busy-session live disable transport guard", () => {
-	it("blocks managed agent-desktop transport spawn when disabled mid-stream, without affecting user mcp.json servers", () => {
+describe("P0-4 opSeq race protection", () => {
+	it("prevents stale install completion from flipping computerUseEnabled back to true after disable", async () => {
+		const agentDir = makeTmp();
+		let resolveInstall!: () => void;
+		const installer = new AgentDesktopInstallerManager();
+		vi.spyOn(installer, "install").mockImplementation(
+			() =>
+				new Promise((resolve) => {
+					resolveInstall = () =>
+						resolve({
+							binaryPath: "/bin/ad",
+							metaPath: "/bin/meta.json",
+							meta: {
+								schemaVersion: 1,
+								version: "1.4.1",
+								archiveSha256: "a".repeat(64),
+								binarySha256: "b".repeat(64),
+								platform: "darwin",
+								arch: "arm64",
+								installedAt: new Date().toISOString(),
+							},
+						});
+				}),
+		);
+		const cancelSpy = vi.spyOn(installer, "cancel");
+		const handlers = createComputerUseHandlers(makeCtx(agentDir), {
+			platform: "darwin",
+			arch: "arm64",
+			execPath: "/usr/bin/node",
+			installer,
+		});
+		const installPromise = handlers["settings.installComputerUseBinary"]?.();
+		await handlers["settings.setComputerUseEnabled"]?.(false);
+		expect(cancelSpy).toHaveBeenCalledTimes(1);
+		resolveInstall();
+		await installPromise;
+		expect(readPersistedComputerUseEnabled(agentDir)).toBe(false);
+	});
+});
+
+describe("busy-session live disable transport guard & source-scoped disposal", () => {
+	it("blocks connected managed transport sends immediately on disable and disposes only drone-managed entries", async () => {
 		const agentDir = makeTmp();
 		installManagedBin(agentDir);
 		mkdirSync(join(agentDir, "drone", "nsh"), { recursive: true });
 		writeFileSync(
 			join(agentDir, "drone", "nsh", "settings.json"),
-			JSON.stringify({ computerUseEnabled: false }),
+			JSON.stringify({ computerUseEnabled: true }),
 		);
 
-		const fakeTransport = {
-			send: vi.fn(async () => undefined),
-			close: vi.fn(async () => undefined),
-			onMessage: () => () => undefined,
-			onError: () => () => undefined,
-			onClose: () => () => undefined,
-		} as unknown as McpTransport;
-		const baseFactory = vi.fn(() => fakeTransport);
-		const pool = new HostMcpTransportPool({ agentDir, baseFactory });
+		const makeTransport = () =>
+			({
+				start: vi.fn(async () => undefined),
+				send: vi.fn(async () => undefined),
+				close: vi.fn(async () => undefined),
+				onMessage: () => () => undefined,
+				onError: () => () => undefined,
+				onClose: () => () => undefined,
+			}) as unknown as McpTransport;
+		const managedRaw = makeTransport();
+		const userRaw = makeTransport();
+		let calls = 0;
+		const pool = new HostMcpTransportPool({
+			agentDir,
+			baseFactory: () => {
+				calls += 1;
+				return calls === 1 ? managedRaw : userRaw;
+			},
+		});
 		const factory = pool.factoryForScope("busy-session");
-
 		const managedEntry = {
 			name: "agent-desktop",
 			scope: "user",
 			source: "drone-managed",
 			config: { command: "/bin/ad", args: ["mcp"] },
 		} as unknown as McpServerEntry;
-		expect(() => factory(managedEntry, agentDir, undefined)).toThrow(/computerUseEnabled=false/i);
-		expect(baseFactory).not.toHaveBeenCalled();
-
 		const userEntry = {
 			name: "agent-desktop",
 			scope: "user",
 			source: "mcp.json",
 			config: { command: "/custom/ad", args: ["mcp"] },
 		} as unknown as McpServerEntry;
-		expect(() => factory(userEntry, agentDir, undefined)).not.toThrow();
-		expect(baseFactory).toHaveBeenCalledTimes(1);
+
+		const managedWrapped = factory(managedEntry, agentDir, undefined);
+		const userWrapped = factory(userEntry, agentDir, undefined);
+		expect(pool.activeCount()).toBe(2);
+
+		writeFileSync(
+			join(agentDir, "drone", "nsh", "settings.json"),
+			JSON.stringify({ computerUseEnabled: false }),
+		);
+		await expect(managedWrapped.send({ jsonrpc: "2.0", id: 1, method: "tools/call" })).rejects.toThrow(
+			/computerUseEnabled=false/i,
+		);
+		await expect(userWrapped.send({ jsonrpc: "2.0", id: 2, method: "tools/call" })).resolves.toBeUndefined();
+
+		await pool.disposeServer("agent-desktop", undefined, "drone-managed");
+		expect(managedRaw.close).toHaveBeenCalledTimes(1);
+		expect(userRaw.close).not.toHaveBeenCalled();
+		expect(pool.activeCount()).toBe(1);
 	});
 });

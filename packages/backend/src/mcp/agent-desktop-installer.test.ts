@@ -1,5 +1,14 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import {
+	existsSync,
+	linkSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,8 +19,10 @@ import {
 	managedAgentDesktopBinaryPath,
 	managedAgentDesktopDir,
 	managedAgentDesktopMetaPath,
+	sha256Hex,
 	verifyManagedAgentDesktopBinary,
 } from "./agent-desktop-installer";
+import { AGENT_DESKTOP_MANIFEST } from "./agent-desktop-manifest";
 import {
 	extractAgentDesktopBinaryFromTarGz,
 	MAX_AGENT_DESKTOP_UNCOMPRESSED_BYTES,
@@ -170,17 +181,47 @@ describe("agent-desktop-installer happy path", () => {
 				expect(statSync(res.binaryPath).mode & 0o777).toBe(0o755);
 				expect(statSync(res.metaPath).mode & 0o777).toBe(0o600);
 			}
-			const verified = verifyManagedAgentDesktopBinary(agentDir, "darwin");
+			// Rewrite archiveSha256 to pinned manifest digest to verify full metadata & nlink checks.
+			writeFileSync(
+				res.metaPath,
+				JSON.stringify({ ...res.meta, archiveSha256: AGENT_DESKTOP_MANIFEST["darwin/arm64"].sha256 }),
+				{ mode: 0o600 },
+			);
+			const verified = verifyManagedAgentDesktopBinary(agentDir, "darwin", "arm64");
 			expect(verified).toMatchObject({ status: "ok", command: res.binaryPath, version: "1.4.1" });
+
+			if (process.platform !== "win32") {
+				linkSync(res.binaryPath, join(managedAgentDesktopDir(agentDir), "hardlink-copy"));
+				expect(verifyManagedAgentDesktopBinary(agentDir, "darwin", "arm64")).toMatchObject({
+					status: "corrupted",
+				});
+			}
 		} finally {
 			server.close();
 		}
 	});
 
-	it("rejects symlink parent directory", async () => {
+	it("rejects mismatched archiveSha256 in managed metadata", () => {
 		const agentDir = makeTmp();
-		mkdirSync(join(agentDir, "drone"), { recursive: true });
-		const validArchive = buildTarGz([{ name: "agent-desktop", content: Buffer.from("x") }]);
-		expect(validArchive.length).toBeGreaterThan(0);
+		const binDir = managedAgentDesktopDir(agentDir);
+		mkdirSync(binDir, { recursive: true, mode: 0o700 });
+		const binPath = managedAgentDesktopBinaryPath(agentDir, "darwin");
+		writeFileSync(binPath, "#!/bin/sh\necho ok\n", { mode: 0o755 });
+		writeFileSync(
+			managedAgentDesktopMetaPath(agentDir),
+			JSON.stringify({
+				schemaVersion: 1,
+				version: "1.4.1",
+				archiveSha256: "0".repeat(64),
+				binarySha256: sha256Hex(Buffer.from("#!/bin/sh\necho ok\n")),
+				platform: "darwin",
+				arch: "arm64",
+				installedAt: new Date().toISOString(),
+			}),
+			{ mode: 0o600 },
+		);
+		expect(verifyManagedAgentDesktopBinary(agentDir, "darwin", "arm64")).toMatchObject({
+			status: "corrupted",
+		});
 	});
 });

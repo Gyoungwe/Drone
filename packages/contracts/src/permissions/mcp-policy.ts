@@ -1,3 +1,12 @@
+import {
+	type DesktopFocusStealDecision,
+	evaluateDesktopGuardCore,
+	hasMutatingDesktopInput,
+	normalizeBareDesktopVerb,
+} from "./desktop-focus-policy.ts";
+
+export type { DesktopFocusStealDecision };
+
 /** Fail-closed MCP tool permission grading based on annotations and server-level `requiresWriteApproval`. */
 
 export interface McpToolAnnotations {
@@ -64,19 +73,43 @@ const READ_ONLY_MCP_TOOL_NAMES: ReadonlySet<string> = new Set([
 	"health",
 ]);
 
-const FOCUS_STEAL_TOOL_VERBS = new Set(["focus_window", "focus", "activate", "raise", "bring_to_front"]);
-const FOCUS_STEAL_PARAM_KEYS = new Set(["headed", "activate", "focus", "raise", "bringtofront"]);
-const FOCUS_STEAL_TRUTHY_STR_RE = /^(?:true|1|yes)$/iu;
-const FOCUS_STEAL_CLI_FLAG_RE =
-	/^--(?:headed(?:=(?:true|1|yes))?|activate|focus|raise|bring[-_]to[-_]front)$/iu;
-
-export interface DesktopFocusStealDecision {
-	readonly block: true;
-	readonly kind: "focus-param" | "focus-tool";
-	readonly server: string;
-	readonly tool: string;
-	readonly reason: string;
-}
+const EXPLICIT_WRITE_MCP_TOOL_NAMES: ReadonlySet<string> = new Set([
+	"click",
+	"double_click",
+	"right_click",
+	"mouse_click",
+	"mouse_move",
+	"mouse_down",
+	"mouse_up",
+	"type",
+	"key",
+	"hotkey",
+	"press",
+	"scroll",
+	"drag",
+	"drop",
+	"set_value",
+	"paste",
+	"cut",
+	"launch",
+	"open",
+	"close",
+	"quit",
+	"kill",
+	"focus",
+	"focus_window",
+	"activate",
+	"raise",
+	"bring_to_front",
+	"batch",
+	"write",
+	"delete",
+	"remove",
+	"create",
+	"update",
+	"exec",
+	"run",
+]);
 
 /**
  * Matches `agent-desktop` / `agent_desktop` binary, package, directory path segment
@@ -150,29 +183,28 @@ export function isWriteApprovalMcpServer(
 }
 
 /** Returns true ONLY when an MCP tool is explicitly read-only (never if `destructiveHint === true`). */
-function normalizeBareToolVerb(toolSegment: string): string {
-	return toolSegment
-		.trim()
-		.toLowerCase()
-		.replaceAll("-", "_")
-		.replace(/^desktop_/u, "");
-}
-
-export function isExplicitlyReadOnlyMcpTool(toolSegment: string, annotations?: McpToolAnnotations): boolean {
+/** Returns true ONLY when an MCP tool is explicitly read-only (never if `destructiveHint === true` or mutating input/verb). */
+export function isExplicitlyReadOnlyMcpTool(
+	toolSegment: string,
+	annotations?: McpToolAnnotations,
+	input?: Record<string, unknown>,
+): boolean {
 	if (annotations?.destructiveHint === true) return false;
-	if (annotations?.readOnlyHint === true) return true;
-	if (annotations?.readOnlyHint === false) return false;
+	const bare = normalizeBareDesktopVerb(toolSegment);
+	if (EXPLICIT_WRITE_MCP_TOOL_NAMES.has(bare)) return false;
+	if (hasMutatingDesktopInput(toolSegment, input)) return false;
 	const normalized = toolSegment.trim().toLowerCase().replaceAll("-", "_");
-	return (
-		READ_ONLY_MCP_TOOL_NAMES.has(normalized) ||
-		READ_ONLY_MCP_TOOL_NAMES.has(normalizeBareToolVerb(toolSegment))
-	);
+	const knownReadOnly = READ_ONLY_MCP_TOOL_NAMES.has(normalized) || READ_ONLY_MCP_TOOL_NAMES.has(bare);
+	if (annotations?.readOnlyHint === false) return false;
+	if (annotations?.readOnlyHint === true) return knownReadOnly || !normalized.startsWith("desktop_");
+	return knownReadOnly;
 }
 
 function gradeCandidate(
 	toolName: string,
 	parsed: ParsedMcpToolName,
 	annotations: McpToolAnnotations | undefined,
+	input?: Record<string, unknown>,
 ): McpToolPolicyDecision {
 	if (annotations?.destructiveHint === true) {
 		return {
@@ -183,7 +215,7 @@ function gradeCandidate(
 			reason: `MCP tool ${toolName} is marked destructive (destructiveHint=true) and requires session-scoped human approval.`,
 		};
 	}
-	if (isExplicitlyReadOnlyMcpTool(parsed.tool, annotations)) {
+	if (isExplicitlyReadOnlyMcpTool(parsed.tool, annotations, input)) {
 		return {
 			action: "allow",
 			sessionOnly: false,
@@ -192,7 +224,8 @@ function gradeCandidate(
 			reason: `Read-only MCP tool on ${parsed.canonicalServer}.`,
 		};
 	}
-	const launchHint = normalizeBareToolVerb(parsed.tool) === "launch" ? " 启动应用可能会切换前台窗口。" : "";
+	const launchHint =
+		normalizeBareDesktopVerb(parsed.tool) === "launch" ? " 启动应用可能会切换前台窗口。" : "";
 	return {
 		action: "ask",
 		sessionOnly: true,
@@ -240,6 +273,7 @@ export function evaluateMcpToolPolicy(
 	toolName: string,
 	meta?: McpToolPolicyMeta,
 	extraWriteApprovalServers?: ReadonlySet<string> | readonly string[],
+	input?: Record<string, unknown>,
 ): McpToolPolicyDecision | undefined {
 	const trimmed = toolName.trim();
 	if (!trimmed.toLowerCase().startsWith("mcp__")) return undefined;
@@ -260,7 +294,7 @@ export function evaluateMcpToolPolicy(
 			canonicalServer: canon,
 			tool: explicitTool || exact?.tool || "",
 		};
-		return gradeCandidate(toolName, parsed, meta?.annotations);
+		return gradeCandidate(toolName, parsed, meta?.annotations, input);
 	}
 
 	let allowDecision: McpToolPolicyDecision | undefined;
@@ -273,6 +307,7 @@ export function evaluateMcpToolPolicy(
 			toolName,
 			explicitTool ? { ...parsed, tool: explicitTool } : parsed,
 			meta?.annotations,
+			input,
 		);
 		if (decision.action === "ask") return decision;
 		allowDecision ??= decision;
@@ -288,6 +323,7 @@ export function evaluateMcpToolPolicy(
 			toolName,
 			{ server, canonicalServer: canonicalMcpServerName(server), tool: explicitTool ?? "" },
 			meta?.annotations,
+			input,
 		);
 		if (decision.action === "ask") return decision;
 		allowDecision ??= decision;
@@ -303,40 +339,10 @@ export function shouldHardDenyTaintedMcpWrite(
 	toolName: string,
 	meta?: McpToolPolicyMeta,
 	extraWriteApprovalServers?: ReadonlySet<string> | readonly string[],
+	input?: Record<string, unknown>,
 ): boolean {
-	const decision = evaluateMcpToolPolicy(toolName, meta, extraWriteApprovalServers);
+	const decision = evaluateMcpToolPolicy(toolName, meta, extraWriteApprovalServers, input);
 	return decision?.action === "ask";
-}
-
-function isTruthyFocusValue(value: unknown): boolean {
-	return (
-		value === true ||
-		value === 1 ||
-		(typeof value === "string" && FOCUS_STEAL_TRUTHY_STR_RE.test(value.trim()))
-	);
-}
-
-function hasFocusStealInputParam(input: unknown, depth = 0, seen = new WeakSet<object>()): boolean {
-	if (depth > 4) return true;
-	if (input == null) return false;
-	if (typeof input === "string") {
-		return input
-			.trim()
-			.split(/\s+/u)
-			.some((token) => FOCUS_STEAL_CLI_FLAG_RE.test(token));
-	}
-	if (typeof input !== "object") return false;
-	if (seen.has(input)) return false;
-	seen.add(input);
-	if (Array.isArray(input)) {
-		return input.some((item) => hasFocusStealInputParam(item, depth + 1, seen));
-	}
-	for (const [key, value] of Object.entries(input as Record<string, unknown>)) {
-		const normKey = key.trim().toLowerCase().replaceAll(/[-_]/gu, "");
-		if (FOCUS_STEAL_PARAM_KEYS.has(normKey) && isTruthyFocusValue(value)) return true;
-		if (hasFocusStealInputParam(value, depth + 1, seen)) return true;
-	}
-	return false;
 }
 
 function resolveDesktopGuardTarget(
@@ -365,7 +371,7 @@ function resolveDesktopGuardTarget(
 	return undefined;
 }
 
-/** PM-192 Focus-Steal Guard: hard-blocks foreground focus-stealing params/tools even under `fullAccess`. */
+/** PM-192 Focus-Steal Guard: hard-blocks foreground focus-stealing params/tools/batch even under `fullAccess`. */
 export function evaluateDesktopFocusStealPolicy(
 	toolName: string,
 	input: Record<string, unknown> | undefined,
@@ -375,23 +381,5 @@ export function evaluateDesktopFocusStealPolicy(
 	if (!trimmed.toLowerCase().startsWith("mcp__")) return undefined;
 	const hit = resolveDesktopGuardTarget(trimmed, meta);
 	if (!hit) return undefined;
-	if (hasFocusStealInputParam(input)) {
-		return {
-			block: true,
-			kind: "focus-param",
-			...hit,
-			reason:
-				"已拦截前台抢焦点参数（PM-192 后台零干扰护栏）：禁止使用 headed/activate/focus 抢占用户当前窗口。请改用默认无头后台操作（基于 snapshot ref 或 mouse_click + window_id + window_xy）。如确实必须切换前台窗口，请先向用户说明原因并等待明确指示。",
-		};
-	}
-	if (FOCUS_STEAL_TOOL_VERBS.has(normalizeBareToolVerb(hit.tool))) {
-		return {
-			block: true,
-			kind: "focus-tool",
-			...hit,
-			reason:
-				"已拦截窗口激活工具（PM-192 护栏）：请直接传 window_id 在后台读取或操作目标窗口，不要把目标应用切到前台打断用户。",
-		};
-	}
-	return undefined;
+	return evaluateDesktopGuardCore(hit.server, hit.tool, input);
 }

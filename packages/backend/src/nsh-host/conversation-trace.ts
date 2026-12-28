@@ -1,5 +1,6 @@
 import type { RouteHint, SessionMessage, SubagentPanelRun } from "@drone/shared";
 import { CAPABILITY_LOADED_TYPE, capabilityLoadedEntries } from "../session/custom-entries";
+import { extractComputerUseAction } from "../session-engine/mcp-managed-desktop";
 import type { ChatMessage, SubagentHandoffSnapshot as Child, ProcessTraceStep as Step } from "./client-types";
 import { resolveSessionCommentRefs, stripArtifactReviewCommentsBlock } from "./handlers/session-comments";
 import { reconcilePersistedHandoffs } from "./handoff-reconcile";
@@ -87,9 +88,8 @@ function replayDetails(tool: { name: string; details?: unknown; output: string }
 		return undefined;
 	}
 }
-function asObj(v: unknown): Record<string, unknown> | undefined {
-	return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined;
-}
+const asObj = (v: unknown) =>
+	v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined;
 function extractResearchPlanId(value: unknown): string | undefined {
 	const rec = asObj(value);
 	if (!rec) return;
@@ -151,13 +151,8 @@ export function toolStep(
 	}
 	const errorMsg = `${label}失败，请检查输入和访问权限。`;
 	const detail = status === "error" ? (argSummary ? `${argSummary}\n${errorMsg}` : errorMsg) : argSummary;
-	return {
-		id,
-		kind,
-		label,
-		status,
-		...(detail ? { detail } : {}),
-	};
+	const cu = extractComputerUseAction(status, details);
+	return { id, kind, label, status, ...(detail ? { detail } : {}), ...(cu ? { computerUseAction: cu } : {}) };
 }
 export function childSnapshot(
 	id: string,

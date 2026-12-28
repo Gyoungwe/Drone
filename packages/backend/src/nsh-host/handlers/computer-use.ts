@@ -67,22 +67,17 @@ function parsePermissionTarget(raw: unknown): ComputerUsePermissionTarget {
 
 function parseOpenPermissionOptions(raw: unknown): { readonly requestPrompt: boolean } {
 	if (raw === undefined) return { requestPrompt: false };
-	if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+	if (!raw || typeof raw !== "object" || Array.isArray(raw))
 		throw new NshHostError("INVALID_ARGS", "Expected options object");
-	}
 	const proto = Object.getPrototypeOf(raw);
-	if (proto !== Object.prototype && proto !== null) {
+	if (proto !== Object.prototype && proto !== null)
 		throw new NshHostError("INVALID_ARGS", "Invalid options prototype");
-	}
 	for (const key of Reflect.ownKeys(raw)) {
-		if (key !== "requestPrompt") {
-			throw new NshHostError("INVALID_ARGS", `Unsupported option: ${String(key)}`);
-		}
+		if (key !== "requestPrompt") throw new NshHostError("INVALID_ARGS", `Unsupported option: ${String(key)}`);
 	}
 	const prompt = (raw as { requestPrompt?: unknown }).requestPrompt;
-	if (prompt !== undefined && typeof prompt !== "boolean") {
+	if (prompt !== undefined && typeof prompt !== "boolean")
 		throw new NshHostError("INVALID_ARGS", "requestPrompt must be a boolean");
-	}
 	return { requestPrompt: prompt === true };
 }
 
@@ -104,15 +99,28 @@ function resolveInstallState(
 	return "missing";
 }
 
-function parseWindowProbeCounts(stdout: string): { appCount?: number; windowCount?: number } {
+function parseWindowProbeCounts(
+	stdout: string,
+): { readonly appCount: number; readonly windowCount: number } | null {
 	try {
 		const parsed = JSON.parse(stdout.trim()) as unknown;
-		const list = Array.isArray(parsed)
-			? parsed
-			: parsed && typeof parsed === "object" && Array.isArray((parsed as { windows?: unknown }).windows)
-				? (parsed as { windows: unknown[] }).windows
-				: null;
-		if (!list) return {};
+		let list: unknown[] | null = null;
+		if (Array.isArray(parsed)) {
+			list = parsed;
+		} else if (parsed && typeof parsed === "object") {
+			const rec = parsed as Record<string, unknown>;
+			if (rec.ok !== true) return null;
+			if (Array.isArray(rec.data)) {
+				list = rec.data;
+			} else if (
+				rec.data &&
+				typeof rec.data === "object" &&
+				Array.isArray((rec.data as { windows?: unknown }).windows)
+			) {
+				list = (rec.data as { windows: unknown[] }).windows;
+			}
+		}
+		if (!list) return null;
 		const apps = new Set<string>();
 		for (const item of list) {
 			if (item && typeof item === "object") {
@@ -123,7 +131,7 @@ function parseWindowProbeCounts(stdout: string): { appCount?: number; windowCoun
 		}
 		return { windowCount: list.length, appCount: apps.size };
 	} catch {
-		return {};
+		return null;
 	}
 }
 
@@ -140,39 +148,36 @@ async function runComputerUseConnectivityTest(
 		execPath: deps.execPath,
 		appExecPath: deps.appExecPath,
 	});
+	const failTest = (
+		permissions: ComputerUsePermissionsSnapshot,
+		errorCode: NonNullable<ComputerUseTestResult["errorCode"]>,
+		message: string,
+	): ComputerUseTestResult => ({ ok: false, latencyMs: Date.now() - start, permissions, errorCode, message });
 	if (!resolved.available || !resolved.command) {
-		return {
-			ok: false,
-			latencyMs: Date.now() - start,
-			permissions: defaultPermissionsForPlatform(platform),
-			errorCode: "binary_missing",
-			message: resolved.error ?? "桌面操控引擎尚未安装，请先启用并下载。",
-		};
+		return failTest(
+			defaultPermissionsForPlatform(platform),
+			"binary_missing",
+			resolved.error ?? "桌面操控引擎尚未安装，请先启用并下载。",
+		);
 	}
 	const permissions = await probeAgentDesktopPermissionsJson(resolved.command, {
 		platform,
 		execFileImpl: runExec,
 	});
 	if (platform === "darwin" && permissions.accessibility === "denied") {
-		return {
-			ok: false,
-			latencyMs: Date.now() - start,
-			permissions,
-			errorCode: "ax_not_granted",
-			message: "缺少 macOS 辅助功能（Accessibility）权限，请先授权。",
-		};
+		return failTest(permissions, "ax_not_granted", "缺少 macOS 辅助功能（Accessibility）权限，请先授权。");
 	}
 	if (platform === "darwin" && permissions.screenRecording === "denied") {
-		return {
-			ok: false,
-			latencyMs: Date.now() - start,
-			permissions,
-			errorCode: "sc_not_granted",
-			message: "缺少 macOS 屏幕录制（Screen Recording）权限，请先授权。",
-		};
+		return failTest(permissions, "sc_not_granted", "缺少 macOS 屏幕录制（Screen Recording）权限，请先授权。");
+	}
+	if (
+		platform === "darwin" &&
+		(permissions.accessibility !== "granted" || permissions.screenRecording !== "granted")
+	) {
+		return failTest(permissions, "probe_failed", "无法确认 macOS 桌面操控权限状态，请重试或检查系统权限。");
 	}
 	try {
-		const { stdout } = await runExec(resolved.command, ["list-windows", "--json"], {
+		const { stdout } = await runExec(resolved.command, ["list-windows"], {
 			timeout: 5_000,
 			windowsHide: true,
 			shell: false,
@@ -180,15 +185,15 @@ async function runComputerUseConnectivityTest(
 		});
 		const counts = parseWindowProbeCounts(stdout);
 		const latencyMs = Date.now() - start;
+		if (!counts)
+			return failTest(
+				permissions,
+				"probe_failed",
+				"agent-desktop list-windows 返回无效响应，连通性检查失败。",
+			);
 		return { ok: true, latencyMs, ...counts, permissions, message: `已连通 · ${latencyMs}ms` };
 	} catch (error) {
-		return {
-			ok: false,
-			latencyMs: Date.now() - start,
-			permissions,
-			errorCode: "probe_failed",
-			message: error instanceof Error ? error.message : String(error),
-		};
+		return failTest(permissions, "probe_failed", error instanceof Error ? error.message : String(error));
 	}
 }
 
@@ -282,8 +287,11 @@ export function createComputerUseHandlers(
 	const arch = deps.arch ?? process.arch;
 	const installer = deps.installer ?? new AgentDesktopInstallerManager();
 	const runExec = deps.execFileImpl ?? defaultExecFile;
-	const disposeServer = deps.disposeServer ?? ((name: string) => hostMcpTransportPool.disposeServer(name));
+	const disposeServer =
+		deps.disposeServer ??
+		((name: string) => hostMcpTransportPool.disposeServer(name, undefined, "drone-managed"));
 	const prefs = preferences(ctx);
+	let opSeq = 0;
 
 	const getStatus = (probe: boolean) =>
 		buildComputerUseStatus(ctx, platform, arch, deps, installer, runExec, probe);
@@ -299,20 +307,25 @@ export function createComputerUseHandlers(
 			if (typeof rawEnabled !== "boolean") {
 				throw new NshHostError("INVALID_ARGS", "Expected boolean enabled");
 			}
+			opSeq += 1;
+			if (!rawEnabled) installer.cancel();
 			await prefs.update((old) => ({ ...old, computerUseEnabled: rawEnabled }));
 			if (!rawEnabled) await disposeServer(MANAGED_COMPUTER_USE_SERVER_NAME);
 			await ctx.backend.sessions?.reloadMcpSessions?.();
 			return emitProgress(true);
 		},
 		"settings.installComputerUseBinary": async (): Promise<ComputerUseStatusSnapshot> => {
+			const seq = ++opSeq;
 			await installer.install({ agentDir: ctx.agentDir, platform, arch }, () => {
 				void emitProgress(false);
 			});
+			if (seq !== opSeq) return emitProgress(false);
 			await prefs.update((old) => ({ ...old, computerUseEnabled: true }));
 			await ctx.backend.sessions?.reloadMcpSessions?.();
 			return emitProgress(true);
 		},
 		"settings.cancelComputerUseDownload": async (): Promise<ComputerUseStatusSnapshot> => {
+			opSeq += 1;
 			installer.cancel();
 			return emitProgress(false);
 		},

@@ -17,6 +17,7 @@ import { isMainModule } from "./is-main-module.mjs";
 export const AGENT_DESKTOP_VERSION = "1.4.1";
 export const AGENT_DESKTOP_RELEASE_BASE_URL = `https://github.com/vercel-labs/agent-desktop/releases/download/v${AGENT_DESKTOP_VERSION}`;
 const MAX_ARCHIVE_BYTES = 16 * 1024 * 1024;
+const DOWNLOAD_TIMEOUT_MS = 60_000;
 const MAX_REDIRECTS = 5;
 const ALLOWED_DOWNLOAD_HOSTS = new Set([
 	"github.com",
@@ -45,28 +46,28 @@ export const AGENT_DESKTOP_MANIFEST = Object.freeze({
 		"darwin",
 		"arm64",
 		"agent-desktop-v1.4.1-aarch64-apple-darwin.tar.gz",
-		2_673_869,
+		2_556_171,
 		"2954c39e95c9091092f3a7422be3c996cb272022dcc4e1bbe4ebb2263f61c038",
 	),
 	"darwin/x64": makeTarget(
 		"darwin",
 		"x64",
 		"agent-desktop-v1.4.1-x86_64-apple-darwin.tar.gz",
-		2_831_155,
+		2_703_959,
 		"d8d0b4705f353ac666c4ce775c72d2d196c16d63514aa75a36b6a903b9f77710",
 	),
 	"win32/x64": makeTarget(
 		"win32",
 		"x64",
 		"agent-desktop-v1.4.1-x86_64-pc-windows-msvc.tar.gz",
-		2_170_552,
+		2_068_172,
 		"6eedf935ad62b73bd8fe2ce029d870694455f9a0b26bc5a548d4e0eebf8a0f7d",
 	),
 	"win32/arm64": makeTarget(
 		"win32",
 		"arm64",
 		"agent-desktop-v1.4.1-aarch64-pc-windows-msvc.tar.gz",
-		2_097_152,
+		1_998_095,
 		"7e8962f55c58cd52e21363bd3b45cf41073bdc53f80df59ce340a3d8c6e6c1b2",
 	),
 });
@@ -236,24 +237,32 @@ async function readStreamBounded(res, maxBytes) {
 async function downloadAllowlistedArchive(startUrl, options) {
 	const fetchFn = options.fetchImpl ?? fetch;
 	const loopback = options.allowLoopbackOrigin ?? "";
+	const timeoutMs = options.timeoutMs ?? DOWNLOAD_TIMEOUT_MS;
+	const controller = new AbortController();
+	const timer = setTimeout(() => controller.abort(), timeoutMs);
+	timer.unref?.();
 	let current = assertAllowedDownloadUrl(startUrl, loopback);
-	for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
-		const res = await fetchFn(current.href, { redirect: "manual" });
-		if (REDIRECT_STATUSES.has(res.status)) {
-			await res.body?.cancel?.().catch(() => undefined);
-			if (hop === MAX_REDIRECTS) throw new Error(`Exceeded maximum ${MAX_REDIRECTS} redirects`);
-			const loc = res.headers?.get?.("location");
-			if (!loc) throw new Error("Redirect response missing Location header");
-			current = assertAllowedDownloadUrl(new URL(loc, current).href, loopback);
-			continue;
+	try {
+		for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
+			const res = await fetchFn(current.href, { redirect: "manual", signal: controller.signal });
+			if (REDIRECT_STATUSES.has(res.status)) {
+				await res.body?.cancel?.().catch(() => undefined);
+				if (hop === MAX_REDIRECTS) throw new Error(`Exceeded maximum ${MAX_REDIRECTS} redirects`);
+				const loc = res.headers?.get?.("location");
+				if (!loc) throw new Error("Redirect response missing Location header");
+				current = assertAllowedDownloadUrl(new URL(loc, current).href, loopback);
+				continue;
+			}
+			if (!res.ok) {
+				await res.body?.cancel?.().catch(() => undefined);
+				throw new Error(`Download failed (${res.status}) for ${current.href}`);
+			}
+			return await readStreamBounded(res, options.maxArchiveBytes ?? MAX_ARCHIVE_BYTES);
 		}
-		if (!res.ok) {
-			await res.body?.cancel?.().catch(() => undefined);
-			throw new Error(`Download failed (${res.status}) for ${current.href}`);
-		}
-		return readStreamBounded(res, options.maxArchiveBytes ?? MAX_ARCHIVE_BYTES);
+		throw new Error(`Exceeded maximum ${MAX_REDIRECTS} redirects`);
+	} finally {
+		clearTimeout(timer);
 	}
-	throw new Error(`Exceeded maximum ${MAX_REDIRECTS} redirects`);
 }
 
 export async function fetchAgentDesktopBinary(options) {
@@ -266,10 +275,12 @@ export async function fetchAgentDesktopBinary(options) {
 	let archiveBytes = null;
 	if (cachePath && existsSync(cachePath)) {
 		const st = lstatSync(cachePath);
-		if (!st.isSymbolicLink() && st.isFile()) {
+		if (!st.isSymbolicLink() && st.isFile() && st.size <= MAX_ARCHIVE_BYTES) {
 			const cached = readFileSync(cachePath);
 			if (sha256Equal(cached, expectedSha).ok) archiveBytes = cached;
 			else rmSync(cachePath, { force: true });
+		} else {
+			rmSync(cachePath, { force: true });
 		}
 	}
 	if (!archiveBytes) {
