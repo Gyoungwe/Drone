@@ -104,7 +104,7 @@ it("builds Drone builtin pack manifest cleanly", () => {
 	const manifest = buildBuiltinPackManifest(pack);
 	expect(manifest.format).toBe("drone_builtin");
 	expect(manifest.pluginKey).toBe("builtin:literature");
-	expect(manifest.skills).toHaveLength(5);
+	expect(manifest.skills).toHaveLength(9);
 	expect(manifest.prompts).toHaveLength(3);
 });
 

@@ -81,7 +81,7 @@ it("serves plugins.catalog, preview, install, list, getDetail, toggle, and remov
 		{ pluginKey: "builtin:literature", cwd },
 	])) as PluginDetailDto;
 	expect(detail.prompts).toHaveLength(3);
-	expect(detail.skills).toHaveLength(5);
+	expect(detail.skills).toHaveLength(9);
 	expect(detail.views.map((v) => v.id)).toEqual(["citations"]);
 
 	const toggled = (await router.invoke("plugins.toggle", [

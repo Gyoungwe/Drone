@@ -2,13 +2,12 @@ import { type Dirent, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { PluginLocalizedText } from "@gyoungwe/drone-contracts/nsh-protocol";
 import { isExecutableScriptPath } from "../nsh-host/handlers/skills-security";
+import { EXTRA_SCIENCE_SKILL_LABELS, type RawSkillLabelTuple } from "./science-skill-labels-extra";
 
 export interface ScienceSkillLabelEntry {
 	readonly name: PluginLocalizedText;
 	readonly summary: PluginLocalizedText;
 }
-
-type RawSkillLabelTuple = readonly [zhName: string, enName: string, zhSummary: string, enSummary: string];
 
 const RAW_SCIENCE_SKILL_LABELS: Readonly<Record<string, RawSkillLabelTuple>> = {
 	pubmed_database: [
@@ -236,7 +235,7 @@ const RAW_SCIENCE_SKILL_LABELS: Readonly<Record<string, RawSkillLabelTuple>> = {
 };
 
 export function getScienceSkillLabel(skillId: string): ScienceSkillLabelEntry | undefined {
-	const t = RAW_SCIENCE_SKILL_LABELS[skillId];
+	const t = EXTRA_SCIENCE_SKILL_LABELS[skillId] ?? RAW_SCIENCE_SKILL_LABELS[skillId];
 	return t ? { name: [t[0], t[1]], summary: [t[2], t[3]] } : undefined;
 }
 
