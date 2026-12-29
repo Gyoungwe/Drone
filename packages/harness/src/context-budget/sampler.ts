@@ -92,6 +92,19 @@ export function modelKeyOf(ctx: ExtensionContext): string {
 	return ctx.model ? `${ctx.model.provider}/${ctx.model.id}:${ctx.model.contextWindow}` : "";
 }
 
+export function mergeBudgetMaxTrigger(
+	budget: CompactionBudgetOptions | undefined,
+	getMaxTriggerTokens: (() => number | null | undefined) | undefined,
+): CompactionBudgetOptions | undefined {
+	if (!getMaxTriggerTokens || budget?.maxTriggerTokens !== undefined) return budget;
+	try {
+		const dynamicCap = getMaxTriggerTokens();
+		return dynamicCap !== undefined ? { ...budget, maxTriggerTokens: dynamicCap } : budget;
+	} catch {
+		return budget;
+	}
+}
+
 function modelContextOf(ctx: ExtensionContext): CompactionSoftCapModelContext | undefined {
 	if (!ctx.model) return undefined;
 	const modelRecord = ctx.model as { provider?: string; id?: string; api?: string };

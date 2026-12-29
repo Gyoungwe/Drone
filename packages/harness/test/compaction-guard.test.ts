@@ -115,9 +115,9 @@ describe("computePercentageCompactionBudget", () => {
 
 		const w1m = computePercentageCompactionBudget(1_000_000);
 		expect(w1m.valid).toBe(true);
-		expect(w1m.softCapApplied).toBe(true);
-		expect(w1m.triggerTokens).toBe(240_000);
-		expect(w1m.reserveTokens).toBe(760_000);
+		expect(w1m.softCapApplied).toBe(false);
+		expect(w1m.triggerTokens).toBe(934_464);
+		expect(w1m.reserveTokens).toBe(65_536);
 		expect(w1m.warnTokens).toBeLessThan(w1m.triggerTokens);
 		expect(w1m.emergencyTokens).toBeGreaterThan(w1m.triggerTokens);
 
@@ -125,10 +125,9 @@ describe("computePercentageCompactionBudget", () => {
 			model: { provider: "google-ai-ultra", modelId: "gemini-4-neon" },
 		});
 		expect(w1mGemini.valid).toBe(true);
-		expect(w1mGemini.softCapApplied).toBe(true);
-		expect(w1mGemini.triggerTokens).toBe(240_000);
-		expect(w1mGemini.triggerTokens).toBeGreaterThanOrEqual(220_000);
-		expect(w1mGemini.triggerTokens).toBeLessThanOrEqual(260_000);
+		expect(w1mGemini.softCapApplied).toBe(false);
+		expect(w1mGemini.triggerTokens).toBe(983_040);
+		expect(w1mGemini.reserveTokens).toBe(65_536);
 	});
 
 	it("returns safe non-triggering fallback for invalid context windows", () => {

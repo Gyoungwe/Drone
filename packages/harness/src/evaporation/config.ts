@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import {
 	type ContextManagerMode,
+	compactionMaxTriggerTokens,
 	evapConfigFile,
 	evapMode,
 	evapModePatch,
@@ -19,6 +20,10 @@ function source(dir: string) {
 }
 export function readContextManagerMode(dir: string) {
 	return evapMode(source(dir));
+}
+export function readCompactionMaxTriggerTokens(dir: string): number | null {
+	const primary = readJsonObjectSync(evapConfigFile(dir));
+	return primary ? compactionMaxTriggerTokens(primary) : null;
 }
 export function readEvapConfig(dir: string, cwd?: string, snapshot?: HarnessConfigSnapshot | null) {
 	const base = normalizeEvap(source(dir));

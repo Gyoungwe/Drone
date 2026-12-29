@@ -10,6 +10,7 @@ import {
 import { DEFAULT_EVAP_CONFIG } from "@gyoungwe/drone-contracts";
 import {
 	getBudgetCoordinator,
+	mergeBudgetMaxTrigger,
 	modelKeyOf,
 	resolveCoordinatedThresholds,
 	sampleContextBudget,
@@ -86,40 +87,39 @@ function handleAgentSettled(
 	const mode = evapSession?.mode ?? "off";
 	const evapConfig = evapSession?.config ?? DEFAULT_EVAP_CONFIG;
 	const savings = mode === "evaporation" ? coordinator.consumeEvapSavings(sessionId) : undefined;
+	const budget = mergeBudgetMaxTrigger(options.budget, options.getMaxTriggerTokens);
 	const snapshot = sampleContextBudget(ctx, {
 		mode,
 		evapBudgetTokens: evapConfig.budgetTokens,
 		recentEvapSavedTokens: savings?.savedEstTokens,
-		budget: options.budget,
+		budget,
 	});
-	const thresholds = resolveCoordinatedThresholds(snapshot, evapConfig, options.budget);
+	const thresholds = resolveCoordinatedThresholds(snapshot, evapConfig, budget);
 	const tokens = snapshot.effectiveUsageTokens;
+	const shouldCompactNow =
+		autoEnabled &&
+		!handledInRun &&
+		thresholds.valid &&
+		tokens !== null &&
+		tokens >= thresholds.compactionTriggerTokens;
 
 	if (state.backoffRemaining > 0) {
 		state.backoffRemaining -= 1;
-		if (
-			autoEnabled &&
-			!handledInRun &&
-			thresholds.valid &&
-			tokens !== null &&
-			tokens >= thresholds.compactionTriggerTokens
-		) {
-			const now = options.now ?? Date.now;
+		if (shouldCompactNow) {
 			appendSkipEntry(pi, {
 				reason: "backoff_active",
 				tokensBefore: tokens,
 				contextWindow: snapshot.effectiveWindowTokens,
 				backoffRemaining: state.backoffRemaining,
 				consecutiveNoProgress: state.consecutiveNoProgress,
-				timestamp: now(),
+				timestamp: (options.now ?? Date.now)(),
 			});
 		}
 		return;
 	}
 
-	if (!autoEnabled || handledInRun || state.pendingAutoCompact) return;
+	if (!shouldCompactNow || state.pendingAutoCompact) return;
 	if (ctx.isIdle?.() === false || ctx.hasPendingMessages?.() === true) return;
-	if (!thresholds.valid || tokens === null || tokens < thresholds.compactionTriggerTokens) return;
 
 	state.pendingAutoCompact = true;
 	ctx.compact({

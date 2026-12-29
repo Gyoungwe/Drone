@@ -2,7 +2,11 @@ import { type ExtensionAPI, type ExtensionContext, getAgentDir } from "@earendil
 import { EVAP_BATCH_ENTRY } from "@gyoungwe/drone-contracts";
 import { type BoundaryEvapOptions, evaporateBoundaryToolResults } from "../compaction/boundary-evap.ts";
 import { isStatelessLargeWindowModel } from "../compaction/soft-cap.ts";
-import { getBudgetCoordinator, sampleContextBudget } from "../context-budget/sampler.ts";
+import {
+	getBudgetCoordinator,
+	mergeBudgetMaxTrigger,
+	sampleContextBudget,
+} from "../context-budget/sampler.ts";
 import { getTurnHarnessOverride } from "../custom-override/runtime.ts";
 import { readContextManagerMode, readEvapConfig } from "./config.ts";
 import { evaporateWire } from "./evaporate.ts";
@@ -17,6 +21,7 @@ export interface EvapExtensionOptions {
 	agentDir?: string;
 	isEnabled?: () => boolean;
 	getConfig?: (cwd?: string) => EvapConfig;
+	getMaxTriggerTokens?: () => number | null | undefined;
 	/** Enable safe compaction-boundary evaporation on stateless large-window models when continuous evap is off (default true). */
 	boundaryEvaporation?: boolean;
 	boundaryEvapOptions?: BoundaryEvapOptions;
@@ -72,11 +77,15 @@ function runBoundaryOnlyEvaporation(
 	wire: EvapWireMessage[],
 	boundaryArmed: boolean,
 	boundaryOpts: BoundaryEvapOptions | undefined,
+	getMaxTriggerTokens?: () => number | null | undefined,
 ): EvapWireMessage[] | undefined {
 	const model = ctx.model as
 		| { provider?: string; id?: string; api?: string; contextWindow?: number }
 		| undefined;
-	const snapshot = sampleContextBudget(ctx, { mode: "off" });
+	const snapshot = sampleContextBudget(ctx, {
+		mode: "off",
+		budget: mergeBudgetMaxTrigger(undefined, getMaxTriggerTokens),
+	});
 	if (
 		!isStatelessLargeWindowModel(snapshot.rawContextWindow, {
 			provider: model?.provider,
@@ -126,7 +135,14 @@ function handleEvapContextEvent(
 		const armed = rt.boundaryArmed;
 		rt.boundaryArmed = false;
 		if (options.boundaryEvaporation === false) return undefined;
-		const trimmed = runBoundaryOnlyEvaporation(pi, ctx, wire, armed, options.boundaryEvapOptions);
+		const trimmed = runBoundaryOnlyEvaporation(
+			pi,
+			ctx,
+			wire,
+			armed,
+			options.boundaryEvapOptions,
+			options.getMaxTriggerTokens,
+		);
 		return trimmed ? { messages: trimmed } : undefined;
 	}
 	const sessionId = rt.currentSessionId;
@@ -138,7 +154,11 @@ function handleEvapContextEvent(
 		return undefined;
 	}
 	getBudgetCoordinator(pi).setEvapSession(sessionId, { mode: "evaporation", config });
-	const snapshot = sampleContextBudget(ctx, { mode: "evaporation", evapBudgetTokens: config.budgetTokens });
+	const snapshot = sampleContextBudget(ctx, {
+		mode: "evaporation",
+		evapBudgetTokens: config.budgetTokens,
+		budget: mergeBudgetMaxTrigger(undefined, options.getMaxTriggerTokens),
+	});
 	const windowTokens = snapshot.effectiveWindowTokens || config.budgetTokens;
 	return withSerialLock(rt, async () => {
 		if (!rt.active || !sessionId || sessionId !== rt.currentSessionId) return undefined;
