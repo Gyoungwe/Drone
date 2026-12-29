@@ -57,8 +57,9 @@ function validateCollection(raw: unknown): UiViewsCollectionV1 {
 	const views: UiSpecV1[] = [];
 	for (const item of rec.views) {
 		const spec = validateUiSpecV1(item);
-		if (seen.has(spec.id)) throw new Error(`Duplicate UI view id: ${spec.id}`);
-		seen.add(spec.id);
+		const foldKey = spec.id.toLowerCase();
+		if (seen.has(foldKey)) throw new Error(`Duplicate UI view id: ${spec.id}`);
+		seen.add(foldKey);
 		views.push(spec);
 	}
 	return { schemaVersion: 1, views };
@@ -139,10 +140,10 @@ function loadState(
 
 	const byId = new Map<string, UiViewRecord>();
 	for (const spec of gLoad.status === "ok" ? gLoad.value.views : []) {
-		byId.set(spec.id, { spec, scope: "global", builtin: false });
+		byId.set(spec.id.toLowerCase(), { spec, scope: "global", builtin: false });
 	}
 	for (const spec of pLoad?.status === "ok" ? pLoad.value.views : []) {
-		byId.set(spec.id, { spec, scope: "project", builtin: false });
+		byId.set(spec.id.toLowerCase(), { spec, scope: "project", builtin: false });
 	}
 	const allViews = [...byId.values()];
 	const views = mount ? allViews.filter((v) => v.spec.mounts.includes(mount)) : allViews;
@@ -164,7 +165,7 @@ function writeViewSpec(
 		throw new Error("Refusing to write over tampered UI views store; rollback first");
 	}
 	const existing = loaded.status === "ok" ? loaded.value.views : [];
-	const next = [...existing.filter((v) => v.id !== spec.id), spec];
+	const next = [...existing.filter((v) => v.id.toLowerCase() !== spec.id.toLowerCase()), spec];
 	if (next.length > MAX_UI_VIEWS_PER_SCOPE) {
 		throw new Error(`Too many custom UI views (max ${MAX_UI_VIEWS_PER_SCOPE})`);
 	}
@@ -179,11 +180,25 @@ function deleteViewSpec(
 	const loaded = layer.load();
 	if (loaded.status === "tampered") throw new Error("Refusing to delete from tampered UI views store");
 	const existing = loaded.status === "ok" ? loaded.value.views : [];
-	const next = existing.filter((v) => v.id !== id);
+	const targetKey = id.toLowerCase();
+	const next = existing.filter((v) => v.id.toLowerCase() !== targetKey);
 	if (next.length === existing.length) throw new Error(`UI view not found: ${id}`);
 	const finalSummary = summary?.trim() || `Delete view ${id}`;
 	scanHarnessText(finalSummary, "uiViews.summary");
 	layer.write({ schemaVersion: 1, views: next }, finalSummary);
+}
+
+function findViewInSnapshot(snap: UiViewsListResult, id: string, includeBuiltin: boolean): UiViewGetResult {
+	if (snap.safeMode) return { view: null, safeMode: true, status: "safe_mode" };
+	const targetKey = id.toLowerCase();
+	const custom = snap.views.find((item) => item.spec.id.toLowerCase() === targetKey);
+	if (custom) return { view: custom, safeMode: false, status: snap.status };
+	const tpl = includeBuiltin ? getBuiltinUiViewTemplate(targetKey) : null;
+	return {
+		view: tpl ? { spec: tpl, scope: "builtin", builtin: true } : null,
+		safeMode: false,
+		status: snap.status,
+	};
 }
 
 export function createUiViewsStore(agentDir: string, options: UiViewsStoreOptions = {}): UiViewsStore {
@@ -206,18 +221,8 @@ export function createUiViewsStore(agentDir: string, options: UiViewsStoreOption
 			ctx.isSafeMode(),
 			mount,
 		);
-	const get = (id: string, includeBuiltin = true): UiViewGetResult => {
-		const snap = list();
-		if (snap.safeMode) return { view: null, safeMode: true, status: "safe_mode" };
-		const custom = snap.views.find((item) => item.spec.id === id);
-		if (custom) return { view: custom, safeMode: false, status: snap.status };
-		const tpl = includeBuiltin ? getBuiltinUiViewTemplate(id) : null;
-		return {
-			view: tpl ? { spec: tpl, scope: "builtin", builtin: true } : null,
-			safeMode: false,
-			status: snap.status,
-		};
-	};
+	const get = (id: string, includeBuiltin = true): UiViewGetResult =>
+		findViewInSnapshot(list(), id, includeBuiltin);
 	const save = (scope: UiOverrideScope, rawSpec: unknown, summary?: string) => {
 		writeViewSpec(targetLayer(scope), rawSpec, summary);
 		return list();
@@ -243,7 +248,7 @@ export function createUiViewsStore(agentDir: string, options: UiViewsStoreOption
 		opts?: { readonly expectedHash?: string; readonly summary?: string },
 	) => {
 		const preview = previewUiViewImport(raw);
-		if (opts?.expectedHash && opts.expectedHash !== preview.previewHash) {
+		if (opts?.expectedHash !== undefined && opts.expectedHash !== preview.previewHash) {
 			throw new Error("Import previewHash mismatch; re-preview before applying");
 		}
 		return save(scope, preview.spec, opts?.summary?.trim() || `Import view ${preview.spec.id}`);

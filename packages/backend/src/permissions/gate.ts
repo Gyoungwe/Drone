@@ -45,6 +45,23 @@ export interface PermissionRequestMeta {
 
 let nextId = 0;
 
+const EXPLICIT_ONLY_SCENARIOS = new Set<ApprovalScenario>([
+	"bash_irreversible",
+	"protected_write",
+	"bot_definition",
+	"ui_customization",
+]);
+
+function isExplicitOnlyMeta(meta: PermissionRequestMeta | undefined): boolean {
+	return Boolean(
+		meta &&
+			(meta.explicit ||
+				meta.irreversible ||
+				meta.protectedWrite ||
+				(meta.scenario && EXPLICIT_ONLY_SCENARIOS.has(meta.scenario))),
+	);
+}
+
 /**
  * 权限确认门控：将 pi 扩展的 uiContext.confirm 桥接为 permission_request 事件。
  * 三种记法：只这一次；本会话（同 title 自动通过，内存，dispose 即关会话时失效）；
@@ -80,7 +97,8 @@ export class PermissionGate {
 		signal?: AbortSignal,
 	): Promise<boolean> {
 		if (signal?.aborted) return Promise.resolve(false);
-		if (!meta?.explicit && this.sessionAllowed.has(title)) {
+		const explicitOnly = isExplicitOnlyMeta(meta);
+		if (!explicitOnly && this.sessionAllowed.has(title)) {
 			return Promise.resolve(true);
 		}
 		if (this.canAsk && !this.canAsk()) return Promise.resolve(false);
@@ -147,10 +165,12 @@ export class PermissionGate {
 		this.titles.delete(requestId);
 		entry.cleanup();
 		entry.resolve(answer !== "deny");
-		if ((answer !== "allowSession" && answer !== "allowAlways") || !title || entry.meta?.explicit) return;
+		if ((answer !== "allowSession" && answer !== "allowAlways") || !title || isExplicitOnlyMeta(entry.meta)) {
+			return;
+		}
 		this.sessionAllowed.add(title);
 		for (const [id, queued] of this.pending) {
-			if (queued.meta?.explicit || this.titles.get(id) !== title) continue;
+			if (isExplicitOnlyMeta(queued.meta) || this.titles.get(id) !== title) continue;
 			this.pending.delete(id);
 			this.titles.delete(id);
 			queued.cleanup();

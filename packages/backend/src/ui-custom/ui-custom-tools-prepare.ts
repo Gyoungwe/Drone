@@ -1,5 +1,6 @@
 import {
 	assertNoForbiddenKeys,
+	isDroneSafeMode,
 	scanHarnessText,
 	type UiCustomizationUpdatedEvent,
 	type UiOverrideScope,
@@ -10,7 +11,7 @@ import { emitUiCustomizationUpdated } from "./ui-custom-events";
 import { validateUiOverridesPayload } from "./ui-overrides-schema";
 import { createUiOverridesStore } from "./ui-overrides-store";
 import { autoFixUiSpec } from "./ui-spec-autofix";
-import { analyzeUiSpecGraph } from "./ui-spec-schema";
+import { analyzeUiSpecGraph, isSafeViewId } from "./ui-spec-schema";
 import { createUiViewsStore } from "./ui-views-store";
 
 const VIEW_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/u;
@@ -99,10 +100,10 @@ function prepareL2DeleteProposal(
 	rawSummary: string,
 ): PreparedUiProposal {
 	const viewId = typeof rawViewId === "string" ? rawViewId.trim() : "";
-	if (!viewId || !VIEW_ID_RE.test(viewId) || viewId.includes("..")) throw new Error("Invalid viewId");
+	if (!viewId || !VIEW_ID_RE.test(viewId) || !isSafeViewId(viewId)) throw new Error("Invalid viewId");
 	const current = createUiViewsStore(deps.agentDir, { cwd: deps.cwd, safeMode: false }).list();
 	if (scope === "project" && !current.projectTrusted) throw new Error("PROJECT_UNTRUSTED");
-	if (!current.views.some((v) => v.spec.id === viewId && v.scope === scope)) {
+	if (!current.views.some((v) => v.spec.id.toLowerCase() === viewId.toLowerCase() && v.scope === scope)) {
 		throw new Error(`UI view not found in ${scope} scope: ${viewId}`);
 	}
 	const summary = rawSummary || `Delete L2 view ${viewId}`;
@@ -134,6 +135,7 @@ export function prepareUiProposal(deps: UiCustomToolsDeps, rawParams: unknown): 
 }
 
 export function commitUiProposal(deps: UiCustomToolsDeps, proposal: PreparedUiProposal) {
+	if (deps.isSafeMode?.() ?? isDroneSafeMode()) throw new Error("SAFE_MODE_ACTIVE");
 	const notify = (event: UiCustomizationUpdatedEvent) => {
 		emitUiCustomizationUpdated(event);
 		deps.onUpdated?.(event);

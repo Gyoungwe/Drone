@@ -64,6 +64,14 @@ const RESOURCE_EFFECTS = new Set<ContextualDecisionEffect>([
 	"resource_dedup_archive",
 	"resource_dismiss_session",
 ]);
+const VALID_EFFECTS = new Set<ContextualDecisionEffect>([
+	"deny",
+	"allow_once",
+	...SESSION_EFFECTS,
+	...PERSISTENT_EFFECTS,
+	...CREDENTIAL_EFFECTS,
+	...RESOURCE_EFFECTS,
+]);
 
 function mkResourceOpt(
 	id: string,
@@ -303,6 +311,16 @@ export function resolveOptionDecision(
 	}
 	const option = record.options.find((item) => item.id === optionId);
 	if (!option) return { ok: false, error: `Unknown approval optionId: ${optionId}` };
+	if (typeof option.effect !== "string" || !VALID_EFFECTS.has(option.effect)) {
+		return { ok: false, error: `Invalid approval option effect for "${optionId}"` };
+	}
+	if (
+		NO_REMEMBER_SCENARIOS.has(record.scenario) &&
+		option.effect !== "allow_once" &&
+		option.effect !== "deny"
+	) {
+		return { ok: false, error: `Option "${optionId}" is not allowed for ${record.scenario}` };
+	}
 	if (
 		PERSISTENT_EFFECTS.has(option.effect) &&
 		(record.sessionOnly ||

@@ -11,7 +11,7 @@ import {
 	type UiViewSaveParams,
 	type UiViewsListParams,
 } from "@gyoungwe/drone-contracts";
-import { UI_SPEC_MOUNT_SLOTS } from "../../ui-custom/ui-spec-schema";
+import { isSafeViewId, UI_SPEC_MOUNT_SLOTS } from "../../ui-custom/ui-spec-schema";
 import { createUiViewsStore, type UiViewsStore } from "../../ui-custom/ui-views-store";
 import { type NshHostContext, NshHostError, type RpcHandler } from "../types";
 import {
@@ -34,7 +34,7 @@ type EmitViewUpdated = (
 ) => void;
 
 function requireViewId(raw: unknown): string {
-	if (typeof raw !== "string" || !VIEW_ID_RE.test(raw) || raw.includes("..")) {
+	if (typeof raw !== "string" || !VIEW_ID_RE.test(raw) || !isSafeViewId(raw)) {
 		throw new NshHostError("INVALID_PARAMS", "id must be a valid view identifier");
 	}
 	return raw;

@@ -4,7 +4,9 @@ import { UI_NAV_ROUTE_TARGETS } from "./ui-overrides-schema";
 
 export {
 	analyzeUiSpecGraph,
+	assertSafeHref,
 	assertSafeUiSpecText,
+	isSafeViewId,
 	type UiSpecGraphStats,
 	validateUiSpecV1,
 } from "./ui-spec-validate";

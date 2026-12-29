@@ -18,13 +18,31 @@ import {
 } from "./ui-spec-schema";
 
 const HTML_TAG_RE = /<\s*\/?\s*[a-z][a-z0-9:-]*(?:[\s/>]|$)/iu;
-const DANGEROUS_URI_RE = /\b(?:javascript|vbscript|file|blob|about)\s*:|data\s*:\s*text\/html/iu;
+const DANGEROUS_URI_RE =
+	/\b(?:javascript|vbscript|file|blob|about)\s*:|\bdata\s*:\s*(?:text\/|image\/svg|application\/(?:xhtml|xml|javascript|ecmascript))/iu;
 const CSS_INJECT_RE = /\bexpression\s*\(|@import\b|\burl\s*\(/iu;
 const CODE_XSS_RE =
-	/<\s*\/?\s*(?:script|iframe|svg|object|embed)\b|\b(?:javascript|vbscript)\s*:|data\s*:\s*text\/html/iu;
+	/<\s*\/?\s*(?:script|iframe|svg|img|style|object|embed)\b|\b(?:javascript|vbscript)\s*:|\bdata\s*:\s*(?:text\/html|text\/javascript|image\/svg|application\/(?:xhtml|javascript|ecmascript))/iu;
 const SCHEME_PREFIX_RE = /^(?:[a-z][a-z0-9+.-]*):/iu;
+// biome-ignore lint/suspicious/noControlCharactersInRegex: intentional control character blocking
+const STRICT_CTRL_OR_NEWLINE_RE = /[\r\n\u0000-\u001f\u007f]/u;
+// biome-ignore lint/suspicious/noControlCharactersInRegex: intentional whitespace/control URL smuggling guard
+const URL_RAW_UNSAFE_RE = /[\s\u0000-\u001f\u007f\\]/u;
+const ENCODED_TRAVERSAL_RE = /%(?:2e|2f|5c|00)/iu;
+const SKILL_ARGS_SHELL_RE = /[;&|`$<>\\]/u;
+const WINDOWS_RESERVED_NAME_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/iu;
 const SENSITIVE_REL_PATH_RE =
 	/(?:^|\/)(?:\.pi|\.ssh|\.aws|\.gnupg|\.azure|\.git|\.env(?:\.[^/]+)?|auth\.json|credentials\.json|permissions\.json|workspaces\.json|trust\.json|id_(?:rsa|ed25519)[^/]*|[^/]*\.(?:pem|key|p12|pfx))(?:\/|$)/iu;
+
+export function isSafeViewId(id: string): boolean {
+	return (
+		Boolean(id) &&
+		!id.includes("..") &&
+		!id.endsWith(".") &&
+		!SCHEME_PREFIX_RE.test(id) &&
+		!WINDOWS_RESERVED_NAME_RE.test(id)
+	);
+}
 
 export interface UiSpecGraphStats {
 	readonly elementCount: number;
@@ -48,7 +66,14 @@ export function assertSafeUiSpecText(
 	}
 }
 
-function assertSafeHref(href: string, field: string): void {
+export function assertSafeHref(href: string, field: string): void {
+	if (URL_RAW_UNSAFE_RE.test(href) || !/^https:\/\//iu.test(href)) {
+		throw new Error(`Only credential-free https:// URLs are allowed in ${field}`);
+	}
+	const authority = href.slice(8).split(/[/?#]/u, 1)[0] ?? "";
+	if (!authority || authority.includes("@")) {
+		throw new Error(`Only credential-free https:// URLs are allowed in ${field}`);
+	}
 	let parsed: URL;
 	try {
 		parsed = new URL(href);
@@ -61,18 +86,65 @@ function assertSafeHref(href: string, field: string): void {
 }
 
 function assertSafeOpenFilePath(rawPath: string, field: string): void {
+	if (STRICT_CTRL_OR_NEWLINE_RE.test(rawPath)) {
+		throw new Error(`Unsafe open_file path blocked in ${field}`);
+	}
 	const trimmed = rawPath.trim();
 	const norm = trimmed.replaceAll("\\", "/");
+	const segments = norm.split("/");
+	const cleanedSegments = segments.map((seg) => seg.replace(/[. ]+$/u, ""));
+	const cleanedNorm = cleanedSegments.join("/");
 	if (
 		!trimmed ||
 		norm.startsWith("/") ||
+		norm.startsWith("~") ||
 		/^[a-zA-Z]:/u.test(norm) ||
+		norm.includes(":") ||
 		SCHEME_PREFIX_RE.test(norm) ||
-		norm.split("/").includes("..") ||
-		SENSITIVE_REL_PATH_RE.test(norm)
+		ENCODED_TRAVERSAL_RE.test(norm) ||
+		segments.some((seg) => seg === "..") ||
+		cleanedSegments.some((seg) => seg === ".." || WINDOWS_RESERVED_NAME_RE.test(seg)) ||
+		SENSITIVE_REL_PATH_RE.test(norm) ||
+		SENSITIVE_REL_PATH_RE.test(cleanedNorm)
 	) {
 		throw new Error(`Unsafe open_file path blocked in ${field}`);
 	}
+}
+
+function isUnsafeSkillArgValue(raw: string): boolean {
+	const norm = raw.replaceAll(/["']/gu, "").replaceAll("\\", "/");
+	const segments = norm.split("/");
+	const cleanedSegments = segments.map((seg) => seg.replace(/[. ]+$/u, ""));
+	return (
+		norm.startsWith("/") ||
+		norm.startsWith("~") ||
+		/^[a-zA-Z]:/u.test(norm) ||
+		/^(?:file|javascript|vbscript|data):/iu.test(norm) ||
+		segments.includes("..") ||
+		cleanedSegments.includes("..") ||
+		SENSITIVE_REL_PATH_RE.test(norm) ||
+		SENSITIVE_REL_PATH_RE.test(cleanedSegments.join("/"))
+	);
+}
+
+function assertSafeSkillArgs(args: string | undefined, field: string): void {
+	if (args === undefined) return;
+	if (
+		STRICT_CTRL_OR_NEWLINE_RE.test(args) ||
+		SKILL_ARGS_SHELL_RE.test(args) ||
+		ENCODED_TRAVERSAL_RE.test(args)
+	) {
+		throw new Error(`Unsafe run_skill args blocked in ${field}`);
+	}
+	const tokens = args.trim().match(/"[^"]*"|'[^']*'|[^\s]+/gu) ?? [];
+	for (const token of tokens) {
+		const eqIdx = token.indexOf("=");
+		const candidates = eqIdx > 0 ? [token, token.slice(eqIdx + 1)] : [token];
+		if (candidates.some(isUnsafeSkillArgValue)) {
+			throw new Error(`Unsafe run_skill path argument blocked in ${field}`);
+		}
+	}
+	assertSafeUiSpecText(args, field, "code");
 }
 
 function validateActions(actions: Readonly<Record<string, UiSpecAction>> | undefined): void {
@@ -90,7 +162,7 @@ function validateActions(actions: Readonly<Record<string, UiSpecAction>> | undef
 			if (action.skillSlug.includes("..") || SCHEME_PREFIX_RE.test(action.skillSlug)) {
 				throw new Error(`Unsafe skillSlug in actions.${id}`);
 			}
-			assertSafeUiSpecText(action.args, `actions.${id}.args`, "code");
+			assertSafeSkillArgs(action.args, `actions.${id}.args`);
 		} else if (action.kind === "copy_text") {
 			if (!action.text.trim()) throw new Error(`Blank copy_text in actions.${id}`);
 			assertSafeUiSpecText(action.text, `actions.${id}.text`, "code");
@@ -169,23 +241,55 @@ export function analyzeUiSpecGraph(spec: UiSpecV1): UiSpecGraphStats {
 	}
 	if (!Object.hasOwn(spec.elements, spec.root)) throw new Error(`Missing root element "${spec.root}"`);
 	const visiting = new Set<string>();
+	const seenInTree = new Set<string>();
 	const primitives = new Set<UiSpecPrimitiveType>();
 	const links = new Set<string>();
 	let maxDepth = 0;
-	const walk = (id: string, depth: number): void => {
+	const walkTree = (id: string, depth: number): void => {
 		if (depth > MAX_UI_SPEC_DEPTH) throw new Error(`UiSpec depth exceeded max ${MAX_UI_SPEC_DEPTH}`);
 		if (visiting.has(id)) throw new Error(`Cycle detected in UiSpec elements at "${id}"`);
+		if (seenInTree.has(id)) {
+			throw new Error(`Duplicate or shared element reference "${id}" blocked (strict tree required)`);
+		}
 		const el = spec.elements[id];
 		if (!el) throw new Error(`Missing child element "${id}"`);
+		seenInTree.add(id);
 		if (depth > maxDepth) maxDepth = depth;
 		primitives.add(el.type);
 		if (el.type === "Link") links.add(el.props.href);
 		visiting.add(id);
-		for (const childId of childIdsOf(el)) walk(childId, depth + 1);
+		for (const childId of childIdsOf(el)) walkTree(childId, depth + 1);
 		visiting.delete(id);
 	};
-	walk(spec.root, 1);
-	for (const id of Object.keys(spec.elements)) walk(id, 1);
+	walkTree(spec.root, 1);
+	const orphanDepth = new Map<string, number>();
+	const walkOrphan = (id: string, depth: number): number => {
+		if (depth > MAX_UI_SPEC_DEPTH) throw new Error(`UiSpec depth exceeded max ${MAX_UI_SPEC_DEPTH}`);
+		if (visiting.has(id)) throw new Error(`Cycle detected in UiSpec elements at "${id}"`);
+		const cached = orphanDepth.get(id);
+		if (cached !== undefined) {
+			if (depth + cached - 1 > MAX_UI_SPEC_DEPTH) {
+				throw new Error(`UiSpec depth exceeded max ${MAX_UI_SPEC_DEPTH}`);
+			}
+			return cached;
+		}
+		const el = spec.elements[id];
+		if (!el) throw new Error(`Missing child element "${id}"`);
+		visiting.add(id);
+		let sub = 1;
+		for (const childId of childIdsOf(el)) {
+			if (seenInTree.has(childId)) {
+				throw new Error(`Duplicate or shared element reference "${childId}" blocked (strict tree required)`);
+			}
+			sub = Math.max(sub, 1 + walkOrphan(childId, depth + 1));
+		}
+		visiting.delete(id);
+		orphanDepth.set(id, sub);
+		return sub;
+	};
+	for (const id of Object.keys(spec.elements)) {
+		if (!seenInTree.has(id)) walkOrphan(id, 1);
+	}
 	return {
 		elementCount: entries.length,
 		maxDepth,
@@ -205,10 +309,11 @@ export function validateUiSpecV1(raw: unknown): UiSpecV1 {
 	}
 	scanHarnessText(raw, "uiSpec");
 	const spec = raw as UiSpecV1;
-	if (spec.id.includes("..") || SCHEME_PREFIX_RE.test(spec.id)) throw new Error("Unsafe UiSpec id");
+	if (!isSafeViewId(spec.id)) throw new Error("Unsafe UiSpec id");
 	if (!spec.title.trim()) throw new Error("UiSpec title must not be blank");
 	assertSafeUiSpecText(spec.title, "uiSpec.title");
 	assertSafeUiSpecText(spec.description, "uiSpec.description");
+	assertSafeUiSpecText(spec.metadata?.author, "uiSpec.metadata.author");
 	if (new Set(spec.mounts).size !== spec.mounts.length) throw new Error("Duplicate UiSpec mount slot");
 	if (spec.state && Object.keys(spec.state).length > MAX_UI_SPEC_STATE_KEYS) {
 		throw new Error(`Too many UiSpec state keys (max ${MAX_UI_SPEC_STATE_KEYS})`);

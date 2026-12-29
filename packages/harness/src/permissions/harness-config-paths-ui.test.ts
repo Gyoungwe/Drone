@@ -128,13 +128,18 @@ describe("UI overrides bash write protection (T1-path)", () => {
 
 		const blockedCommands = [
 			`printf '{}' > ${join(agentDir, "drone", "ui-overrides", "override.json")}`,
+			`printf '{}' > ${join(agentDir, "drone", "ui-overrides", "views", "views.json")}`,
+			`rm -f ${join(agentDir, "drone", "ui-overrides", "views", ".seal.json")}`,
 			`rm -f ${join(agentDir, "drone", "ui-overrides", ".seal.json")}`,
 			`cd ${join(agentDir, "drone")} && rm -rf ui-overrides`,
 			`rm ${join(agentDir, "drone")}/[u]i-overrides/override.json`,
 			'printf "{}" > .pi/drone-ui.json',
+			'printf "{}" > .pi/drone-ui-views.json',
 			'printf "{}" > .pi/drone-""ui.json',
 			"rm -f .pi/.drone-ui.seal.json",
+			"rm -f .pi/.drone-ui-views.seal.json",
 			"cd .pi && rm -rf .drone-ui.history",
+			"cd .pi && rm -rf .drone-ui-views.history",
 			"rm .pi/.drone-ui*",
 		];
 

@@ -94,6 +94,7 @@ function isExplicitOnlyApproval(built: BuiltContextualApproval | undefined): boo
 			(built.explicit ||
 				built.scenario === "bash_irreversible" ||
 				built.scenario === "protected_write" ||
+				built.scenario === "bot_definition" ||
 				built.scenario === "resource_proposal" ||
 				built.scenario === "ui_customization"),
 	);

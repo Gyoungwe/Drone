@@ -165,4 +165,27 @@ describe("Sealed UI views store: symlinks, project trust, and Safe Mode", () => 
 		const envSafeStore = createUiViewsStore(agentDir, { cwd: projectDir });
 		expect(envSafeStore.list()).toMatchObject({ status: "safe_mode", safeMode: true, views: [] });
 	});
+
+	it("case-folds view IDs consistently across global and project scopes without duplicates", () => {
+		const agentDir = makeDir();
+		const projectDir = makeDir("drone-ui-views-case-");
+		new ProjectTrustStore(agentDir).set(projectDir, true);
+		const store = createUiViewsStore(agentDir, { cwd: projectDir });
+
+		store.save("global", makeSpec("MyDegCard", "Global DEG"));
+		const merged = store.save("project", makeSpec("mydegcard", "Project Override"));
+		expect(merged.views).toHaveLength(1);
+		expect(merged.views[0]).toMatchObject({
+			scope: "project",
+			spec: { id: "mydegcard", title: "Project Override" },
+		});
+		expect(store.get("MYDEGCARD").view?.spec.title).toBe("Project Override");
+
+		const afterDelete = store.delete("project", "MYDEGCARD");
+		expect(afterDelete.views).toHaveLength(1);
+		expect(afterDelete.views[0]).toMatchObject({
+			scope: "global",
+			spec: { id: "MyDegCard", title: "Global DEG" },
+		});
+	});
 });

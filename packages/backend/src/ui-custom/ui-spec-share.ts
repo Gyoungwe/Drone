@@ -13,8 +13,14 @@ import {
 import { autoFixUiSpec } from "./ui-spec-autofix";
 import { analyzeUiSpecGraph, MAX_UI_SPEC_BYTES, validateUiSpecV1 } from "./ui-spec-schema";
 
-const LOCAL_PATH_RE =
-	/(?:(?:(?<![A-Za-z0-9+.-])[A-Za-z]:[\\/]|\\\\[A-Za-z0-9._-]+[\\/]|\/(?:Users|home|var|tmp|private|etc|opt|Volumes|mnt|root)\/|~\/)[^\s"'`,;)\]}]+)/gu;
+const PATH_SEG = `[^\\s"'\`,;)\\]}\\\\/]+`;
+const SPACE_PATH_PART = `(?:[ \\t]+(?!and[ \\t]|or[ \\t]|to[ \\t]|from[ \\t]|with[ \\t]|for[ \\t]|[A-Za-z]:[\\\\/]|\\\\\\\\|\\/(?:Users|home|var|tmp|private|etc|opt|Volumes|mnt|root)\\/|~\\/|\\$\\{?(?:HOME|USERPROFILE)|%)(?:${PATH_SEG}))*`;
+const LOCAL_PATH_RE = new RegExp(
+	`(?:(?<![A-Za-z0-9+.-])[A-Za-z]:[\\\\/]|(?<![A-Za-z0-9._~:/-])\\\\\\\\[A-Za-z0-9._-]+[\\\\/]|(?<![A-Za-z0-9._~:/-])\\/(?:Users|home|var|tmp|private|etc|opt|Volumes|mnt|root)\\/|(?<![A-Za-z0-9._~:/-])~\\/|\\$\\{?(?:HOME|USERPROFILE|APPDATA|LOCALAPPDATA)\\}?[\\\\/]|%(?:USERPROFILE|APPDATA|LOCALAPPDATA|HOMEPATH|TEMP|TMP)%[\\\\/])(?:${PATH_SEG}${SPACE_PATH_PART}[\\\\/])*${PATH_SEG}`,
+	"gu",
+);
+const SECRET_FIELD_KEY_RE =
+	/(?:api[_ -]?key|access[_ -]?key|secret|token|password|passwd|credential|private[_ -]?key|authorization|bearer)/iu;
 const BUNDLE_KEYS = new Set(["format", "bundleVersion", "exportedAt", "spec", "redactionReport"]);
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -35,18 +41,18 @@ function scrubStringValue(
 			counter.count += 1;
 		}
 	}
-	const afterPaths = out.replaceAll(LOCAL_PATH_RE, () => {
+	const afterUrl = stripUrlCredentialsAndQuery(out, "[redacted-url]");
+	if (afterUrl !== out) {
+		kinds.add("url-credentials");
+		counter.count += 1;
+	}
+	const afterPaths = afterUrl.replaceAll(LOCAL_PATH_RE, () => {
 		kinds.add("local-path");
 		counter.count += 1;
 		return "[path]";
 	});
-	const afterUrl = stripUrlCredentialsAndQuery(afterPaths, "[redacted-url]");
-	if (afterUrl !== afterPaths) {
-		kinds.add("url-credentials");
-		counter.count += 1;
-	}
 	return redactSecrets(
-		afterUrl,
+		afterPaths,
 		(kind) => {
 			kinds.add(`secret:${kind}`);
 			counter.count += 1;
@@ -56,18 +62,92 @@ function scrubStringValue(
 	);
 }
 
+function scrubRecordFields(
+	value: Record<string, unknown>,
+	cwdVariants: readonly string[],
+	kinds: Set<string>,
+	counter: { count: number },
+	redactSecretKeys: boolean,
+): Record<string, unknown> {
+	const out: Record<string, unknown> = {};
+	const kvSecret =
+		typeof value.key === "string" && typeof value.value === "string" && SECRET_FIELD_KEY_RE.test(value.key);
+	for (const [k, v] of Object.entries(value)) {
+		if (kvSecret && k === "value") {
+			out[k] = "[redacted]";
+			kinds.add("secret:field");
+			counter.count += 1;
+		} else if (redactSecretKeys && typeof v === "string" && SECRET_FIELD_KEY_RE.test(k)) {
+			out[k] = "[redacted]";
+			kinds.add("secret:field");
+			counter.count += 1;
+		} else {
+			out[k] = deepScrub(v, cwdVariants, kinds, counter, k === "state" || redactSecretKeys);
+		}
+	}
+	return out;
+}
+
+function scrubTableElement(
+	el: Record<string, unknown>,
+	cwdVariants: readonly string[],
+	kinds: Set<string>,
+	counter: { count: number },
+): Record<string, unknown> {
+	const props = isPlainRecord(el.props) ? el.props : null;
+	if (!props) return el;
+	const secretCols = new Set<string>();
+	if (Array.isArray(props.columns)) {
+		for (const col of props.columns) {
+			if (
+				isPlainRecord(col) &&
+				typeof col.key === "string" &&
+				(SECRET_FIELD_KEY_RE.test(col.key) ||
+					(typeof col.label === "string" && SECRET_FIELD_KEY_RE.test(col.label)))
+			) {
+				secretCols.add(col.key);
+			}
+		}
+	}
+	const scrubbed = scrubRecordFields(el, cwdVariants, kinds, counter, false);
+	if (!isPlainRecord(scrubbed.props) || !Array.isArray(scrubbed.props.rows)) {
+		return scrubbed;
+	}
+	scrubbed.props.rows = scrubbed.props.rows.map((row) => {
+		if (!isPlainRecord(row)) return row;
+		const nextRow: Record<string, unknown> = { ...row };
+		for (const key of Object.keys(nextRow)) {
+			if (
+				(secretCols.has(key) || SECRET_FIELD_KEY_RE.test(key)) &&
+				typeof nextRow[key] === "string" &&
+				nextRow[key] !== "[redacted]"
+			) {
+				nextRow[key] = "[redacted]";
+				kinds.add("secret:field");
+				counter.count += 1;
+			}
+		}
+		return nextRow;
+	});
+	return scrubbed;
+}
+
 function deepScrub(
 	value: unknown,
 	cwdVariants: readonly string[],
 	kinds: Set<string>,
 	counter: { count: number },
+	redactSecretKeys = false,
 ): unknown {
 	if (typeof value === "string") return scrubStringValue(value, cwdVariants, kinds, counter);
-	if (Array.isArray(value)) return value.map((item) => deepScrub(item, cwdVariants, kinds, counter));
+	if (Array.isArray(value)) {
+		return value.map((item) => deepScrub(item, cwdVariants, kinds, counter, redactSecretKeys));
+	}
 	if (isPlainRecord(value)) {
-		const out: Record<string, unknown> = {};
-		for (const [k, v] of Object.entries(value)) out[k] = deepScrub(v, cwdVariants, kinds, counter);
-		return out;
+		if (value.type === "Table" && isPlainRecord(value.props)) {
+			return scrubTableElement(value, cwdVariants, kinds, counter);
+		}
+		return scrubRecordFields(value, cwdVariants, kinds, counter, redactSecretKeys);
 	}
 	return value;
 }

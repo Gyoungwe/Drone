@@ -9,6 +9,12 @@ import { PATH_INPUT_KEYS, readCtxTaintContext, WRITE_TOOL_NAMES } from "./taint-
 export { isProtectedHarnessBashCommand, isProtectedHarnessPath } from "./harness-config-paths.ts";
 
 export const EXPLICIT_HARNESS_WRITE_TOOLS = new Set(["harness_apply_override", "harness_reset"]);
+export const UI_CUSTOM_WRITE_TOOLS = new Set([
+	"ui_propose_customization",
+	"ui_apply_customization",
+	"ui_reset_customization",
+	"ui_import_view",
+]);
 export const CHILD_SESSION_CONTEXT_PROP = "__droneChildSession";
 export const READONLY_SESSION_CONTEXT_PROP = "__droneReadOnly";
 
@@ -130,6 +136,17 @@ export async function guardHarnessConfigToolCall(
 				block: true,
 				reason:
 					"Blocked: bash commands must not directly modify protected harness configuration files or seals. Use the controlled harness_* tools instead.",
+			};
+		}
+		return undefined;
+	}
+
+	if (UI_CUSTOM_WRITE_TOOLS.has(event.toolName)) {
+		const restricted = deps.isChildSession?.() ? "child/subagent session" : isRestrictedHarnessSession(ctx);
+		if (restricted) {
+			return {
+				block: true,
+				reason: `Blocked: ${event.toolName} is forbidden in ${restricted}.`,
 			};
 		}
 		return undefined;

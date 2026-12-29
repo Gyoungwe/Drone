@@ -16,7 +16,7 @@ import { type NshHostContext, NshHostError, type RpcHandler } from "../types";
 
 const VALID_SCOPES = new Set<string>(["global", "project"]);
 const ABS_PATH_RE =
-	/(?:[A-Za-z]:[\\/]|\/(?:Users|home|var|tmp|private|etc|opt|Volumes|mnt|root)\/)[^\s"'`,;)]+/gu;
+	/(?:[A-Za-z]:[\\/]|\\\\[A-Za-z0-9._-]+[\\/]|\/(?:Users|home|var|tmp|private|etc|opt|Volumes|mnt|root)\/|~\/)[^\s"'`,;)]+/gu;
 
 export function redactUiErrorPaths(message: string): string {
 	return sanitizeErrorMessage(message).replaceAll(ABS_PATH_RE, "<path>");
@@ -69,8 +69,8 @@ export function mapUiError(error: unknown): never {
 	if (rawMessage.includes("symlink rejected")) {
 		throw new NshHostError("INVALID_PARAMS", "UI overrides storage symlink rejected");
 	}
-	if (rawMessage.includes("Invalid ui overrides file") || rawMessage.includes("write mismatch")) {
-		throw new NshHostError("INVALID_PARAMS", "UI overrides storage integrity check failed");
+	if (rawMessage.includes("Invalid ui ") || rawMessage.includes("write mismatch")) {
+		throw new NshHostError("INVALID_PARAMS", "UI storage integrity check failed");
 	}
 	if (rawMessage.includes("Unknown history snapshot")) {
 		throw new NshHostError("INVALID_PARAMS", "Unknown history snapshot");

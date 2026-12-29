@@ -1,7 +1,9 @@
 import { assertNoForbiddenKeys, scanHarnessText, type UiSpecV1 } from "@gyoungwe/drone-contracts";
 import {
+	assertSafeHref,
 	assertSafeUiSpecText,
 	MAX_UI_SPEC_BYTES,
+	MAX_UI_SPEC_NODES,
 	UI_SPEC_PRIMITIVES,
 	validateUiSpecV1,
 } from "./ui-spec-schema";
@@ -9,6 +11,9 @@ import {
 export { exportUiViewBundle, previewUiViewImport } from "./ui-spec-share";
 
 const ALLOWED_PRIMITIVES = new Set<string>(UI_SPEC_PRIMITIVES);
+const CONTAINER_PRIMITIVES = new Set(["Stack", "Grid", "Card"]);
+const CONTAINER_ELEMENT_KEYS = new Set(["type", "props", "children"]);
+const LEAF_ELEMENT_KEYS = new Set(["type", "props"]);
 const PRIMITIVE_ALIASES: Readonly<
 	Record<string, { readonly type: string; readonly defaultDirection?: "row" | "column" }>
 > = {
@@ -20,21 +25,22 @@ const PRIMITIVE_ALIASES: Readonly<
 	Code: { type: "CodeBlock" },
 	KV: { type: "KeyValue" },
 };
-const DANGEROUS_PROP_KEYS = new Set([
-	"onClick",
-	"onPress",
-	"onLoad",
-	"onError",
-	"dangerouslySetInnerHTML",
-	"innerHTML",
-	"outerHTML",
+const DANGEROUS_PROP_KEYS_LOWER = new Set([
+	"onclick",
+	"onpress",
+	"onload",
+	"onerror",
+	"dangerouslysetinnerhtml",
+	"innerhtml",
+	"outerhtml",
 	"html",
 	"script",
-	"srcDoc",
+	"srcdoc",
 	"position",
-	"zIndex",
+	"zindex",
 	"eval",
 ]);
+const EVENT_HANDLER_PROP_RE = /^on[a-z]/iu;
 const STRIPPABLE_VISUAL_PROPS = new Set([
 	"color",
 	"backgroundColor",
@@ -85,14 +91,26 @@ function sanitizeElementInPlace(id: string, rawEl: unknown, warnings: string[]):
 	if (!ALLOWED_PRIMITIVES.has(elType)) {
 		throw new Error(`Disallowed UiSpec primitive "${elType}" on "${id}"`);
 	}
+	const allowedTopKeys = CONTAINER_PRIMITIVES.has(elType) ? CONTAINER_ELEMENT_KEYS : LEAF_ELEMENT_KEYS;
+	for (const topKey of Object.keys(rawEl)) {
+		if (!allowedTopKeys.has(topKey)) {
+			throw new Error(`Disallowed top-level key "${topKey}" on element "${id}"`);
+		}
+	}
 	const props = isPlainRecord(rawEl.props) ? rawEl.props : rawEl.props === undefined ? undefined : null;
 	if (props === null) throw new Error(`Invalid props object on "${id}"`);
 	if (props) {
 		for (const key of Object.keys(props)) {
-			if (DANGEROUS_PROP_KEYS.has(key)) throw new Error(`Disallowed prop "${key}" on "${id}"`);
+			if (DANGEROUS_PROP_KEYS_LOWER.has(key.toLowerCase()) || EVENT_HANDLER_PROP_RE.test(key)) {
+				throw new Error(`Disallowed prop "${key}" on "${id}"`);
+			}
 			if (STRIPPABLE_VISUAL_PROPS.has(key)) {
 				const v = props[key];
-				if (typeof v === "string") assertSafeUiSpecText(v, `elements.${id}.props.${key}`);
+				if (typeof v === "string") {
+					assertSafeUiSpecText(v, `elements.${id}.props.${key}`);
+				} else if (typeof v !== "number" && typeof v !== "boolean") {
+					throw new Error(`Disallowed complex value on visual prop "${key}" on "${id}"`);
+				}
 				delete props[key];
 				warnings.push(`Stripped non-semantic visual prop "${key}" on "${id}"`);
 			}
@@ -128,6 +146,53 @@ function collectReferencedIds(elements: Record<string, unknown>): Set<string> {
 	return referenced;
 }
 
+function assertOrphanTreeSafe(
+	id: string,
+	elements: Record<string, unknown>,
+	visiting: Set<string>,
+	checked: Set<string>,
+): void {
+	if (visiting.has(id)) throw new Error(`Cycle detected in UiSpec elements at "${id}"`);
+	if (checked.has(id)) return;
+	const el = elements[id];
+	if (!isPlainRecord(el)) throw new Error(`Invalid element "${id}" in UiSpec`);
+	const props = isPlainRecord(el.props) ? el.props : undefined;
+	if (props) {
+		if (el.type === "Link" && typeof props.href === "string") {
+			assertSafeHref(props.href, `elements.${id}.href`);
+		}
+		const checkStrings = (val: unknown, field: string, mode: "label" | "code"): void => {
+			if (typeof val === "string") assertSafeUiSpecText(val, field, mode);
+			else if (Array.isArray(val)) {
+				for (let i = 0; i < val.length; i += 1) checkStrings(val[i], `${field}[${i}]`, mode);
+			} else if (isPlainRecord(val)) {
+				for (const [k, v] of Object.entries(val)) checkStrings(v, `${field}.${k}`, mode);
+			}
+		};
+		for (const [k, v] of Object.entries(props)) {
+			const mode = el.type === "CodeBlock" && k === "code" ? "code" : "label";
+			checkStrings(v, `elements.${id}.props.${k}`, mode);
+		}
+	}
+	visiting.add(id);
+	if (Array.isArray(el.children)) {
+		for (const c of el.children) {
+			if (typeof c === "string" && Object.hasOwn(elements, c)) {
+				assertOrphanTreeSafe(c, elements, visiting, checked);
+			}
+		}
+	}
+	if (el.type === "Tabs" && props && Array.isArray(props.tabs)) {
+		for (const tab of props.tabs) {
+			if (isPlainRecord(tab) && typeof tab.elementId === "string" && Object.hasOwn(elements, tab.elementId)) {
+				assertOrphanTreeSafe(tab.elementId, elements, visiting, checked);
+			}
+		}
+	}
+	visiting.delete(id);
+	checked.add(id);
+}
+
 function pruneUnreachableElements(root: string, elements: Record<string, unknown>, warnings: string[]): void {
 	const reachable = new Set<string>();
 	const stack = [root];
@@ -145,6 +210,11 @@ function pruneUnreachableElements(root: string, elements: Record<string, unknown
 				if (isPlainRecord(tab) && typeof tab.elementId === "string") stack.push(tab.elementId);
 			}
 		}
+	}
+	const orphanVisiting = new Set<string>();
+	const orphanChecked = new Set<string>();
+	for (const key of Object.keys(elements)) {
+		if (!reachable.has(key)) assertOrphanTreeSafe(key, elements, orphanVisiting, orphanChecked);
 	}
 	for (const key of Object.keys(elements)) {
 		if (!reachable.has(key)) {
@@ -191,6 +261,9 @@ export function autoFixUiSpec(raw: unknown): {
 		draft.description = clampSafeText(draft.description, 240, "uiSpec.description", warnings);
 	}
 	if (!isPlainRecord(draft.elements)) throw new Error("UiSpec elements must be an object map");
+	if (Object.keys(draft.elements).length > MAX_UI_SPEC_NODES) {
+		throw new Error(`Element count out of bounds (1..${MAX_UI_SPEC_NODES})`);
+	}
 	for (const [id, el] of Object.entries(draft.elements)) sanitizeElementInPlace(id, el, warnings);
 	if (draft.root === undefined) {
 		const referenced = collectReferencedIds(draft.elements);

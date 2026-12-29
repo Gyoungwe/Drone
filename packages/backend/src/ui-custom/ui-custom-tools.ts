@@ -62,6 +62,12 @@ function readRestrictedSession(ctx: unknown): string | undefined {
 	if (rec.__droneReadOnly === true || rec.readOnly === true || rec.readonly === true) {
 		return "read-only bot session";
 	}
+	const sessionFile = (
+		rec.sessionManager as { getSessionFile?: () => string | undefined } | undefined
+	)?.getSessionFile?.();
+	if (typeof sessionFile === "string" && /(?:^|[/\\])subagent-sessions(?:[/\\]|$)/iu.test(sessionFile)) {
+		return "child/subagent session";
+	}
 	return undefined;
 }
 
@@ -89,11 +95,14 @@ function checkProposalPreconditions(
 async function runProposalConfirm(
 	deps: UiCustomToolsDeps,
 	proposal: PreparedUiProposal,
+	signal?: AbortSignal,
 ): Promise<{ readonly allowed: boolean; readonly feedback?: string }> {
-	if (!deps.confirm) return { allowed: false };
+	if (!deps.confirm || signal?.aborted) return { allowed: false };
 	let outcome: PermissionContextualOutcome | undefined;
+	let sawOutcome = false;
+	let onAbort: (() => void) | undefined;
 	try {
-		const allowed = await deps.confirm(`ui_customization:${proposal.kind}`, proposal.preview, {
+		const confirmPromise = deps.confirm(`ui_customization:${proposal.kind}`, proposal.preview, {
 			kind: "other",
 			explicit: true,
 			sessionOnly: true,
@@ -102,12 +111,30 @@ async function runProposalConfirm(
 			intentSummary: proposal.summary,
 			resourceProposalContext: { resourceKind: proposal.kind, summary: proposal.summary },
 			onContextualOutcome: (next) => {
+				sawOutcome = true;
 				outcome = next;
 			},
 		});
-		return { allowed, ...(outcome?.feedback ? { feedback: outcome.feedback } : {}) };
+		const allowed = signal
+			? await Promise.race([
+					confirmPromise,
+					new Promise<boolean>((resolve) => {
+						onAbort = () => resolve(false);
+						signal.addEventListener("abort", onAbort, { once: true });
+					}),
+				])
+			: await confirmPromise;
+		if (signal?.aborted || allowed !== true) {
+			return { allowed: false, ...(outcome?.feedback ? { feedback: outcome.feedback } : {}) };
+		}
+		if (sawOutcome && (outcome?.allowed !== true || outcome.effect !== "allow_once")) {
+			return { allowed: false, ...(outcome?.feedback ? { feedback: outcome.feedback } : {}) };
+		}
+		return { allowed: true, ...(outcome?.feedback ? { feedback: outcome.feedback } : {}) };
 	} catch {
 		return { allowed: false };
+	} finally {
+		if (signal && onAbort) signal.removeEventListener("abort", onAbort);
 	}
 }
 
@@ -154,7 +181,8 @@ export function createUiProposeCustomizationTool(
 			"Validate and propose a declarative L1 UI override or L2 UiSpecV1 research panel for explicit human confirmation before sealing to disk.",
 		exposure: "deferred",
 		parameters: PROPOSE_PARAMS,
-		execute: async (_toolCallId, rawParams, _signal, _update, ctx) => {
+		execute: async (_toolCallId, rawParams, signal, _update, ctx) => {
+			if (signal?.aborted) return toolJson({ applied: false, denied: true, error: "Aborted" }, true);
 			const blocked = checkProposalPreconditions(ctx, deps, state);
 			if (blocked) return toolJson({ applied: false, blocked: true, error: blocked }, true);
 			let proposal: PreparedUiProposal;
@@ -172,8 +200,10 @@ export function createUiProposeCustomizationTool(
 					true,
 				);
 			}
-			const { allowed, feedback } = await runProposalConfirm(deps, proposal);
-			if (!allowed) return toolJson({ applied: false, denied: true, ...(feedback ? { feedback } : {}) });
+			const { allowed, feedback } = await runProposalConfirm(deps, proposal, signal);
+			if (!allowed || signal?.aborted) {
+				return toolJson({ applied: false, denied: true, ...(feedback ? { feedback } : {}) });
+			}
 			const postBlocked = checkProposalPreconditions(ctx, deps, state);
 			if (postBlocked) return toolJson({ applied: false, blocked: true, error: postBlocked }, true);
 			try {

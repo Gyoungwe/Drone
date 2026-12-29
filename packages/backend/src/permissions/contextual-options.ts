@@ -71,6 +71,7 @@ export function resolveApprovalScenario(input: ContextualApprovalInput): Approva
 	if (input.irreversible) return "bash_irreversible";
 	if (input.protectedWrite) return "protected_write";
 	if (input.scenario) return input.scenario;
+	if (/^ui_customization(?::|$)/iu.test(input.title)) return "ui_customization";
 	if (input.credentialContext) return "credential_grant";
 	if (input.resourceProposalContext) return "resource_proposal";
 	if (input.kind === "bot-definition") return "bot_definition";
