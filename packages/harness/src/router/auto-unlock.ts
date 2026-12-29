@@ -1,13 +1,7 @@
 import { lstatSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import {
-	DOMAIN_IDS,
-	DOMAINS,
-	isToolAllowedByPolicy,
-	stripNegatedClauses,
-	type TurnGatePolicy,
-} from "@gyoungwe/drone-contracts";
+import { DOMAIN_IDS, isToolAllowedByPolicy, type TurnGatePolicy } from "@gyoungwe/drone-contracts";
 import { SLIDES_TOOLS } from "../slides/params.ts";
 import type { IndexedEntry } from "./classify.ts";
 import { expandDomains, expandedDomains, rankSkills, unlockedSkills } from "./expand.ts";
@@ -184,11 +178,9 @@ function pickSyncSkills(
 	};
 }
 
-function toolUnlockDomains(hint: RoutedHint | undefined, query: string): string[] {
+function toolUnlockDomains(hint: RoutedHint | undefined): string[] {
 	if (!hint || hint.details.source === "meta") return [];
-	const sanitized = stripNegatedClauses(query);
-	const strong = sanitized ? DOMAINS.filter((d) => d.strong.test(sanitized)).map((d) => d.id) : [];
-	return validDomains([...hint.domains, ...strong]);
+	return validDomains(hint.domains);
 }
 
 interface ReadyRouteUnlock {
@@ -208,7 +200,7 @@ function applyUnlockSelection(
 ): void {
 	const { prep, hint, gatedEntries: entries, allowedExplicit: explicitSkills } = ready;
 	const { domains, currentBranch, newDomains } = prep;
-	const unlockedTools = unlockDeferredDomainTools(pi, toolUnlockDomains(hint, query), ctx.cwd, policy);
+	const unlockedTools = unlockDeferredDomainTools(pi, toolUnlockDomains(hint), ctx.cwd, policy);
 	const existingSkills = unlockedSkills(currentBranch, entries);
 	const missingExplicit = explicitSkills.filter(
 		(name) => !existingSkills.has(name) && entries.some((e) => e.kind === "skill" && e.name === name),
@@ -276,16 +268,15 @@ function prepareRouteUnlock(
 	entries: readonly IndexedEntry[],
 	branch: readonly unknown[],
 	hint: RoutedHint | undefined,
-	query: string,
 	policy?: TurnGatePolicy,
 ) {
 	if (policy?.skillsEnabled === false) {
-		unlockDeferredDomainTools(pi, toolUnlockDomains(hint, query), ctx.cwd, policy);
+		unlockDeferredDomainTools(pi, toolUnlockDomains(hint), ctx.cwd, policy);
 		return undefined;
 	}
 	const prep = prepareAutoUnlock(branch, hint);
 	if (!prep || !hint) {
-		const unlocked = unlockDeferredDomainTools(pi, toolUnlockDomains(hint, query), ctx.cwd, policy);
+		const unlocked = unlockDeferredDomainTools(pi, toolUnlockDomains(hint), ctx.cwd, policy);
 		if (hint && unlocked.length) hint.details = { ...hint.details, autoUnlockedTools: unlocked };
 		return undefined;
 	}
@@ -306,7 +297,7 @@ export function autoUnlockRoute(
 	query: string,
 	options?: { readonly policy?: TurnGatePolicy },
 ): void {
-	const r = prepareRouteUnlock(pi, ctx, entries, branch, hint, query, options?.policy);
+	const r = prepareRouteUnlock(pi, ctx, entries, branch, hint, options?.policy);
 	if (!r) return;
 	const selected = pickSyncSkills(r.gatedEntries, r.prep.domains, query, r.allowedExplicit, options?.policy);
 	applyUnlockSelection(pi, ctx, r, query, selected, options?.policy);
@@ -322,7 +313,7 @@ export async function autoUnlockRouteAsync(
 	query: string,
 	options?: { readonly policy?: TurnGatePolicy; readonly embeddingCache?: SkillEmbeddingCache },
 ): Promise<void> {
-	const r = prepareRouteUnlock(pi, ctx, entries, branch, hint, query, options?.policy);
+	const r = prepareRouteUnlock(pi, ctx, entries, branch, hint, options?.policy);
 	if (!r) return;
 	const domainSet = new Set(r.prep.domains);
 	const domainSkillCount = r.gatedEntries.filter((e) => e.kind === "skill" && domainSet.has(e.domain)).length;
