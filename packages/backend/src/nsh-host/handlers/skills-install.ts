@@ -11,6 +11,8 @@ import {
 } from "node:fs";
 import { mkdir, rename, rm } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { detectSkillInstallConflict, type SkillConflictAdvisory } from "../../plugins/install-conflict-check";
+import { PluginRegistryStore } from "../../plugins/registry";
 import {
 	type DroneSourceLockV1,
 	type InstallSkillInput,
@@ -221,11 +223,23 @@ function createSourceLockForInstall(params: {
 	});
 }
 
+export type InstallSkillOutcome = InstallSkillResult & {
+	readonly conflictAdvisory?: SkillConflictAdvisory;
+};
+
+function readComponentOwnersSafe(agentDir: string) {
+	try {
+		return new PluginRegistryStore(agentDir).read().componentOwners;
+	} catch {
+		return {};
+	}
+}
+
 async function runInstallSkill(
 	ctx: NshHostContext,
 	fetchOpts: SafeFetchOptions,
 	rawParams: unknown,
-): Promise<InstallSkillResult> {
+): Promise<InstallSkillOutcome> {
 	const args = parseInstallArgs(rawParams);
 	const { baseRoot, skillsRoot } = await resolveInstallRoots(ctx, args.scope, args.projectCwd);
 	const bundle = isAbsolute(args.source)
@@ -242,6 +256,7 @@ async function runInstallSkill(
 		);
 	return installPart(ctx, args, baseRoot, skillsRoot, bundle, true);
 }
+
 async function installPart(
 	ctx: NshHostContext,
 	args: ReturnType<typeof parseInstallArgs>,
@@ -249,7 +264,7 @@ async function installPart(
 	skillsRoot: string,
 	bundle: Awaited<ReturnType<typeof fetchRemoteSkillBundle>>,
 	reload: boolean,
-) {
+): Promise<InstallSkillOutcome> {
 	const skillText =
 		bundle.files.find((f) => f.relativePath.toUpperCase() === "SKILL.MD")?.content.toString("utf8") ?? "";
 	const meta = parseSkillFrontmatter(skillText);
@@ -257,7 +272,12 @@ async function installPart(
 	const securityFindings = scanBundleSecurity(bundle.files);
 	const blocked = securityFindings.some((f) => f.severity === "block");
 	const { hasScripts, scriptsReview } = buildScriptsReview(bundle.files);
-	const baseResult: InstallSkillResult = {
+	const conflictAdvisory = detectSkillInstallConflict({
+		slug,
+		skillsRoot,
+		componentOwners: readComponentOwnersSafe(ctx.agentDir),
+	});
+	const baseResult: InstallSkillOutcome = {
 		ok: !blocked,
 		previewOnly: args.previewOnly,
 		slug,
@@ -277,8 +297,12 @@ async function installPart(
 		skippedUnsupported: bundle.skippedUnsupported,
 		blocked,
 		installedSkill: null,
+		...(conflictAdvisory ? { conflictAdvisory } : {}),
 	};
 	if (args.previewOnly || blocked) return baseResult;
+	if (conflictAdvisory && conflictAdvisory.existingId !== slug && !args.overwrite) {
+		return { ...baseResult, ok: false, installedSkill: null };
+	}
 	const lock = createSourceLockForInstall({
 		bundle,
 		slug,
