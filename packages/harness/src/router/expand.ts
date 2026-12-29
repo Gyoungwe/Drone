@@ -120,9 +120,16 @@ function scoreSkillDoc(
 	return strongOrNameMatch ? score : 0;
 }
 
+const LEDGER_EXTRA_TOOLS = ["research_ledger", "research_ledger_read"] as const;
+
 /** Cross-domain tool aliases surfaced in a domain's `capability_load` tool directory. */
 const EXTRA_DOMAIN_TOOLS: Readonly<Record<string, readonly string[]>> = {
-	"stats-ml": ["research_ledger", "research_ledger_read"],
+	"single-cell-omics": LEDGER_EXTRA_TOOLS,
+	genomics: LEDGER_EXTRA_TOOLS,
+	"stats-ml": LEDGER_EXTRA_TOOLS,
+	"data-compute": LEDGER_EXTRA_TOOLS,
+	"research-planning": LEDGER_EXTRA_TOOLS,
+	"literature-web": LEDGER_EXTRA_TOOLS,
 };
 
 /** Select non-skill domain tools & MCP pointers for `capability_load`, including cross-domain aliases. */

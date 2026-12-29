@@ -21,6 +21,7 @@ import {
 
 export const DELIVER_TOOL = "deliver_files" as const;
 export const MAX_DELIVERED_FILES = 12;
+export const FILES_DELIVERED_CHANNEL = "drone:files-delivered/v1" as const;
 export { DELIVERY_DOC_PROFILES, type DeliveryDocProfile } from "./doc-profile.ts";
 export {
 	type DanglingReference,
@@ -275,6 +276,7 @@ export function makeDeliverFilesTool(
 				...(deliveryAudit ? { deliveryAudit } : {}),
 				...(piBotsCheck.unverifiedDraft ? { unverifiedDraft: true } : {}),
 			};
+			events?.emit?.(FILES_DELIVERED_CHANNEL, { cwd: ctx.cwd, files });
 			return {
 				content: [
 					{

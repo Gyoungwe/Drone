@@ -300,18 +300,33 @@ describe("Item #690 Stage 2: 10-query real scientific router benchmark", () => {
 		}
 	});
 
-	it("keeps DOMAIN_AUTO_UNLOCK_TOOLS strictly scoped to streamlined read-only entry tools", () => {
+	it("keeps DOMAIN_AUTO_UNLOCK_TOOLS strictly scoped to streamlined entry tools + research_ledger", () => {
 		expect(Object.keys(DOMAIN_AUTO_UNLOCK_TOOLS).sort()).toEqual([
 			"data-compute",
 			"figures-presentation",
+			"genomics",
 			"knowledge-base",
 			"literature-web",
+			"research-planning",
+			"single-cell-omics",
+			"stats-ml",
 			"writing-review",
 		]);
-		expect(DOMAIN_AUTO_UNLOCK_TOOLS["data-compute"]).toEqual(["bio_environment", "ssh_hosts"]);
-		expect(DOMAIN_AUTO_UNLOCK_TOOLS["literature-web"]).toEqual(["literature_search", "citation_verify"]);
+		expect(DOMAIN_AUTO_UNLOCK_TOOLS["data-compute"]).toEqual([
+			"bio_environment",
+			"ssh_hosts",
+			"research_ledger",
+		]);
+		expect(DOMAIN_AUTO_UNLOCK_TOOLS["literature-web"]).toEqual([
+			"literature_search",
+			"citation_verify",
+			"research_ledger",
+		]);
 		expect(DOMAIN_AUTO_UNLOCK_TOOLS["knowledge-base"]).toEqual(["knowledge_search", "knowledge_status"]);
 		expect(DOMAIN_AUTO_UNLOCK_TOOLS["writing-review"]).toEqual(["evidence_validate_manifest"]);
+		for (const d of ["single-cell-omics", "genomics", "stats-ml", "research-planning"] as const) {
+			expect(DOMAIN_AUTO_UNLOCK_TOOLS[d]).toEqual(["research_ledger"]);
+		}
 	});
 });
 

@@ -9,7 +9,7 @@ metadata:
 
 ## 双档机制（不阻塞日常探索）
 
-- **A · 探索性快跑 / 画图预览**：如画 PCA、火山图或质控分布预览，**绝不阻塞**执行；在结论与 **research_ledger** 中显式标注 `verdictClass: "exploratory"` 与 `scientificVerdict: "not_tested"`，声明仅作探索预览、不作发表级显著性结论。
+- **A · 探索性快跑 / 画图预览**：如画 PCA、火山图或质控分布预览，**绝不阻塞**执行，无需等待完整置换检验即可先在 **research_ledger** 中轻量登记为 `verdictClass: "exploratory"` 与 `scientificVerdict: "not_tested"`，声明仅作探索预览、不作发表级显著性结论。
 - **B · 正式统计发现 / 投稿交付**：凡宣称统计显著、验证假说或交付正式分析报告，强制触发严格 **Null-First** 流程与 **Verdict-First** 顶置裁决；未过门禁不得标 `SIGNAL DETECTED`。
 
 ## Null-First 四要点
