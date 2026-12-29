@@ -11,6 +11,14 @@ export type ArtifactCommentAnchorKind =
 
 export type ArtifactCommentStatus = "draft" | "submitted" | "resolved" | "outdated";
 
+export interface ArtifactCommentDigest {
+	readonly sha256: string;
+	readonly bytes: number;
+	readonly imageWidth?: number;
+	readonly imageHeight?: number;
+	readonly capturedAt: number;
+}
+
 export interface ArtifactCommentAnchor {
 	readonly kind: ArtifactCommentAnchorKind;
 	readonly startLine?: number;
@@ -23,6 +31,7 @@ export interface ArtifactCommentAnchor {
 	readonly prefix?: string;
 	readonly suffix?: string;
 	readonly fileSha256?: string;
+	readonly artifactDigest?: ArtifactCommentDigest;
 	/** Normalized [0, 1] coordinates relative to natural image or rendered viewport */
 	readonly x?: number;
 	readonly y?: number;
@@ -45,6 +54,9 @@ export interface ArtifactComment {
 	readonly anchor: ArtifactCommentAnchor;
 	readonly body: string;
 	readonly status: ArtifactCommentStatus;
+	readonly outdatedReason?: "artifact_digest_changed" | "text_anchor_lost";
+	readonly outdatedDetectedSha256?: string;
+	readonly archivedHistory?: boolean;
 	readonly reanchored?: boolean;
 	readonly submittedMessageId?: string;
 	readonly createdAt: number;
@@ -94,6 +106,7 @@ export interface ArtifactCommentResolveInput {
 	readonly relativePath: string;
 	readonly id: string;
 	readonly resolved?: boolean;
+	readonly archiveHistory?: boolean;
 }
 
 export interface ArtifactCommentReanchorInput {
@@ -104,6 +117,7 @@ export interface ArtifactCommentReanchorInput {
 export interface ArtifactCommentReanchorResult {
 	readonly comments: readonly ArtifactComment[];
 	readonly fileSha256?: string;
+	readonly artifactDigest?: ArtifactCommentDigest;
 	readonly reanchoredCount: number;
 	readonly outdatedCount: number;
 }

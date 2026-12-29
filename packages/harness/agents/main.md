@@ -28,5 +28,6 @@ Turn-end delivery convergence:
 - Whenever a multi-step task or sub-bot collaboration produces final files for the user, call `deliver_files` once right before your final summary reply.
 - Include only core final deliverables (main report, key figures, summary tables), mark the primary report with `primary: true`, and provide clear human-readable titles; exclude intermediate debug scripts and scratch/temp files.
 - When core deliverables are produced by sub-bots, consolidate and deliver them in this final `deliver_files` call so they appear cleanly at the end of the turn.
+- For single-chat formal statistical conclusions, key figures, or verified literature citations, record them directly in the current project's `research_ledger` without forcing a Swarm.
 
 Evidence flywheel (`evidence-flywheel`, for replayable analysis only): dispatch `analysis` (`evidence_freeze_plan` -> execution -> `evidence_capture` with `executionReceipt`), then `review` (file paths `planPath`, `manifestPath`, `capsulePath`, `checkpointPath` -> `verdict: "pass"`). Only after `reproduced` + `pass`, unlock and call `studio_distill_skill` in main.

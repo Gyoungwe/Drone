@@ -16,11 +16,17 @@ import {
 } from "./skill-prefilter.ts";
 import { gateSearchableCatalog } from "./turn-gate.ts";
 
+const RESEARCH_LEDGER_AUTO_TOOLS = ["research_ledger"] as const;
+
 /** Deferred domain tools automatically unlocked when a turn routes into the matching domain. */
 export const DOMAIN_AUTO_UNLOCK_TOOLS: Readonly<Record<string, readonly string[]>> = {
 	"figures-presentation": SLIDES_TOOLS,
-	"data-compute": ["bio_environment", "ssh_hosts"],
-	"literature-web": ["literature_search", "citation_verify"],
+	"single-cell-omics": RESEARCH_LEDGER_AUTO_TOOLS,
+	genomics: RESEARCH_LEDGER_AUTO_TOOLS,
+	"stats-ml": RESEARCH_LEDGER_AUTO_TOOLS,
+	"data-compute": ["bio_environment", "ssh_hosts", ...RESEARCH_LEDGER_AUTO_TOOLS],
+	"research-planning": RESEARCH_LEDGER_AUTO_TOOLS,
+	"literature-web": ["literature_search", "citation_verify", ...RESEARCH_LEDGER_AUTO_TOOLS],
 	"knowledge-base": ["knowledge_search", "knowledge_status"],
 	"writing-review": ["evidence_validate_manifest"],
 };
@@ -172,20 +178,29 @@ function pickSyncSkills(
 	};
 }
 
+function toolUnlockDomains(hint: RoutedHint | undefined): string[] {
+	if (!hint || hint.details.source === "meta") return [];
+	return validDomains(hint.domains);
+}
+
+interface ReadyRouteUnlock {
+	prep: NonNullable<ReturnType<typeof prepareAutoUnlock>>;
+	hint: RoutedHint;
+	gatedEntries: readonly IndexedEntry[];
+	allowedExplicit: string[];
+}
+
 function applyUnlockSelection(
 	pi: ExtensionAPI,
 	ctx: ExtensionContext,
-	entries: readonly IndexedEntry[],
-	currentBranch: readonly BranchEntry[],
-	hint: RoutedHint,
-	domains: readonly string[],
-	newDomains: readonly string[],
+	ready: ReadyRouteUnlock,
 	query: string,
-	explicitSkills: readonly string[],
 	selected: { skills: string[]; prefiltered: boolean },
 	policy?: TurnGatePolicy,
 ): void {
-	const unlockedTools = unlockDeferredDomainTools(pi, domains, ctx.cwd, policy);
+	const { prep, hint, gatedEntries: entries, allowedExplicit: explicitSkills } = ready;
+	const { domains, currentBranch, newDomains } = prep;
+	const unlockedTools = unlockDeferredDomainTools(pi, toolUnlockDomains(hint), ctx.cwd, policy);
 	const existingSkills = unlockedSkills(currentBranch, entries);
 	const missingExplicit = explicitSkills.filter(
 		(name) => !existingSkills.has(name) && entries.some((e) => e.kind === "skill" && e.name === name),
@@ -247,6 +262,31 @@ function prepareAutoUnlock(
 	return { domains, currentBranch, newDomains, explicitSkills: readExplicitSkills(hint) };
 }
 
+function prepareRouteUnlock(
+	pi: ExtensionAPI,
+	ctx: ExtensionContext,
+	entries: readonly IndexedEntry[],
+	branch: readonly unknown[],
+	hint: RoutedHint | undefined,
+	policy?: TurnGatePolicy,
+) {
+	if (policy?.skillsEnabled === false) {
+		unlockDeferredDomainTools(pi, toolUnlockDomains(hint), ctx.cwd, policy);
+		return undefined;
+	}
+	const prep = prepareAutoUnlock(branch, hint);
+	if (!prep || !hint) {
+		const unlocked = unlockDeferredDomainTools(pi, toolUnlockDomains(hint), ctx.cwd, policy);
+		if (hint && unlocked.length) hint.details = { ...hint.details, autoUnlockedTools: unlocked };
+		return undefined;
+	}
+	const gatedEntries = policy ? gateSearchableCatalog(entries, policy) : entries;
+	const allowedExplicit = prep.explicitSkills.filter((n) =>
+		gatedEntries.some((e) => e.kind === "skill" && e.name === n),
+	);
+	return { prep, hint, gatedEntries, allowedExplicit };
+}
+
 /** Auto-unlock relevant skills after routing (sync path using BM25 / L2 sync prefilter). */
 export function autoUnlockRoute(
 	pi: ExtensionAPI,
@@ -257,33 +297,10 @@ export function autoUnlockRoute(
 	query: string,
 	options?: { readonly policy?: TurnGatePolicy },
 ): void {
-	if (options?.policy?.skillsEnabled === false) {
-		unlockDeferredDomainTools(pi, hint?.domains ?? [], ctx.cwd, options?.policy);
-		return;
-	}
-	const prep = prepareAutoUnlock(branch, hint);
-	if (!prep || !hint) {
-		unlockDeferredDomainTools(pi, [], ctx.cwd, options?.policy);
-		return;
-	}
-	const gatedEntries = options?.policy ? gateSearchableCatalog(entries, options.policy) : entries;
-	const allowedExplicit = prep.explicitSkills.filter((name) =>
-		gatedEntries.some((e) => e.kind === "skill" && e.name === name),
-	);
-	const selected = pickSyncSkills(gatedEntries, prep.domains, query, allowedExplicit, options?.policy);
-	applyUnlockSelection(
-		pi,
-		ctx,
-		gatedEntries,
-		prep.currentBranch,
-		hint,
-		prep.domains,
-		prep.newDomains,
-		query,
-		allowedExplicit,
-		selected,
-		options?.policy,
-	);
+	const r = prepareRouteUnlock(pi, ctx, entries, branch, hint, options?.policy);
+	if (!r) return;
+	const selected = pickSyncSkills(r.gatedEntries, r.prep.domains, query, r.allowedExplicit, options?.policy);
+	applyUnlockSelection(pi, ctx, r, query, selected, options?.policy);
 }
 
 /** Async auto-unlock enabling L2 384-dim hybrid vector prefiltering when >15 skills sit in the unlocked domain. */
@@ -296,29 +313,18 @@ export async function autoUnlockRouteAsync(
 	query: string,
 	options?: { readonly policy?: TurnGatePolicy; readonly embeddingCache?: SkillEmbeddingCache },
 ): Promise<void> {
-	if (options?.policy?.skillsEnabled === false) {
-		unlockDeferredDomainTools(pi, hint?.domains ?? [], ctx.cwd, options?.policy);
-		return;
-	}
-	const prep = prepareAutoUnlock(branch, hint);
-	if (!prep || !hint) {
-		unlockDeferredDomainTools(pi, [], ctx.cwd, options?.policy);
-		return;
-	}
-	const gatedEntries = options?.policy ? gateSearchableCatalog(entries, options.policy) : entries;
-	const allowedExplicit = prep.explicitSkills.filter((name) =>
-		gatedEntries.some((e) => e.kind === "skill" && e.name === name),
-	);
-	const domainSet = new Set(prep.domains);
-	const domainSkillCount = gatedEntries.filter((e) => e.kind === "skill" && domainSet.has(e.domain)).length;
+	const r = prepareRouteUnlock(pi, ctx, entries, branch, hint, options?.policy);
+	if (!r) return;
+	const domainSet = new Set(r.prep.domains);
+	const domainSkillCount = r.gatedEntries.filter((e) => e.kind === "skill" && domainSet.has(e.domain)).length;
 	const selected =
 		domainSkillCount > DEFAULT_PREFILTER_THRESHOLD
 			? {
 					skills: (
-						await prefilterSkills(gatedEntries, {
-							domains: prep.domains,
+						await prefilterSkills(r.gatedEntries, {
+							domains: r.prep.domains,
 							query,
-							explicitSkills: allowedExplicit,
+							explicitSkills: r.allowedExplicit,
 							policy: options?.policy,
 							threshold: DEFAULT_PREFILTER_THRESHOLD,
 							topK: DEFAULT_PREFILTER_TOP_K,
@@ -329,18 +335,6 @@ export async function autoUnlockRouteAsync(
 					).skills.map((e) => e.name),
 					prefiltered: true,
 				}
-			: pickSyncSkills(gatedEntries, prep.domains, query, allowedExplicit, options?.policy);
-	applyUnlockSelection(
-		pi,
-		ctx,
-		gatedEntries,
-		prep.currentBranch,
-		hint,
-		prep.domains,
-		prep.newDomains,
-		query,
-		allowedExplicit,
-		selected,
-		options?.policy,
-	);
+			: pickSyncSkills(r.gatedEntries, r.prep.domains, query, r.allowedExplicit, options?.policy);
+	applyUnlockSelection(pi, ctx, r, query, selected, options?.policy);
 }

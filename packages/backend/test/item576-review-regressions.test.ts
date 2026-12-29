@@ -309,7 +309,7 @@ it("H4: bounds L3 fuzzy reanchor runtime against repetitive DoS patterns and rec
 	expect(restored.comments[0]?.status).toBe("submitted");
 });
 
-it("H4: keeps comments.list read-only without mutating disk and blocks comments.reanchor in readonly mobile mode", async () => {
+it("H4: persists reanchored comments atomically on comments.list (when reanchor !== false), keeps reanchor: false read-only, and blocks comments.reanchor in readonly mobile mode", async () => {
 	const root = await makeTempDir("i576-rev-h4-ro-");
 	const workspace = join(root, "proj");
 	const agentDir = join(root, "agent");
@@ -337,11 +337,17 @@ it("H4: keeps comments.list read-only without mutating disk and blocks comments.
 	const diskBefore = await readFile(storeFile, "utf8");
 
 	await writeFile(targetFile, "Added\nLine 1\nTarget\n", "utf8");
+	const noReanchor = (await router.invoke("comments.list", [
+		{ projectCwd: workspace, relativePath: "doc.md", reanchor: false },
+	])) as ArtifactComment[];
+	expect(noReanchor[0]?.anchor.startLine).toBe(2);
+	expect(await readFile(storeFile, "utf8")).toBe(diskBefore);
+
 	const listed = (await router.invoke("comments.list", [
 		{ projectCwd: workspace, relativePath: "doc.md" },
 	])) as ArtifactComment[];
 	expect(listed[0]?.anchor.startLine).toBe(3);
-	expect(await readFile(storeFile, "utf8")).toBe(diskBefore);
+	expect(JSON.parse(await readFile(storeFile, "utf8"))[0]?.anchor.startLine).toBe(3);
 	expect(isAllowedMobileRpc("readonly", "comments.reanchor")).toBe(false);
 	expect(isAllowedMobileRpc("collaborate", "comments.reanchor")).toBe(true);
 });

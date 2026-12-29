@@ -167,6 +167,9 @@ async function appendScriptEntries(
 			const trimmed = p.trim();
 			if (trimmed) scriptPaths.add(trimmed);
 		}
+		for (const tf of f.trackedFiles ?? []) {
+			if (tf.role === "script" && tf.path.trim()) scriptPaths.add(tf.path.trim());
+		}
 	}
 	for (const n of snapshot.nullChecks) {
 		const trimmed = n.scriptPath?.trim();
@@ -202,6 +205,9 @@ async function appendFigureEntries(
 			const trimmed = p.trim();
 			if (trimmed) figurePaths.add(trimmed);
 		}
+		for (const tf of f.trackedFiles ?? []) {
+			if (tf.role === "figure" && tf.path.trim()) figurePaths.add(tf.path.trim());
+		}
 	}
 	for (const rel of figurePaths) {
 		const blocked = classifyBlockedRelativePath(rel);
@@ -235,6 +241,20 @@ async function appendFigureEntries(
 	}
 }
 
+function summarizeBundleFreshness(snapshot: ResearchLedgerSnapshot) {
+	const freshness = Object.values(snapshot.freshnessByFindingId ?? {});
+	const validities = Object.values(snapshot.humanReviewValidityByFindingId ?? {});
+	return {
+		staleOrMissingFiles: freshness.filter(
+			(f) => f.fileFreshness === "stale_file" || f.fileFreshness === "missing_file",
+		).length,
+		scopeDriftFindings: freshness.filter((f) => f.scopeStatus === "scope_drift").length,
+		waivedFindings: freshness.filter((f) => f.scopeStatus === "waived").length,
+		invalidatedHumanReviews: validities.filter((v) => v !== "current").length,
+		hasPendingScopeChange: Boolean(snapshot.pendingScopeChange),
+	};
+}
+
 export async function buildDiscoveryBundleZip(
 	options: BuildDiscoveryBundleOptions,
 ): Promise<BuiltDiscoveryBundle> {
@@ -263,14 +283,27 @@ export async function buildDiscoveryBundleZip(
 			...(options.snapshot.auditMeta.lastModel ? [options.snapshot.auditMeta.lastModel] : []),
 		]),
 	];
+	const scope = options.snapshot.activeScope;
 	const provenanceObj = {
 		schemaVersion: 1,
+		ledgerSchemaVersion: options.snapshot.schemaVersion,
 		droneVersion: options.droneVersion,
 		nodeVersion: process.version,
 		platform: process.platform,
 		arch: process.arch,
 		exportedAt: options.exportedAt ?? new Date().toISOString(),
 		models,
+		...(scope
+			? {
+					activeScope: {
+						scopeVersion: scope.scopeVersion,
+						cohortLabel: scope.cohortLabel,
+						manifestHash: scope.manifestHash,
+						updatedAt: scope.updatedAt,
+					},
+				}
+			: {}),
+		freshnessSummary: summarizeBundleFreshness(options.snapshot),
 		files: acc.manifest,
 	};
 	const provRedacted = redactTextForBundle(JSON.stringify(provenanceObj, null, 2));

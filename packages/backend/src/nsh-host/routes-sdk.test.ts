@@ -40,7 +40,7 @@ const methods = {
 	ops: "listBots setBotModel setBotAvatar updateBotDoc listProjects createProject updateProject archiveProject setProjectRemoteBinding listHosts addHost updateHost deleteHost testHost prepareDirect reviewDirect getJobResult listJobs cancelJob deleteJob clearFinishedJobs getJobPage getJobLog listSchedules listScheduleTemplates enableScheduleTemplate createSchedule updateSchedule triggerScheduleNow deleteSchedule listCalendarItems createCalendarItem updateCalendarItem deleteCalendarItem approveAction",
 	plugins:
 		"catalog checkUpdates getDetail install list preview readSkillDoc remove toggle update listPermissions revokePermission clearPermissions openSidecar stopSidecar sidecarStatus sidecarAction",
-	researchLedger: "get exportBundle",
+	researchLedger: "get exportBundle updateHumanReview setScope waiveScopeDrift extractFromSession",
 	researchPlans: "list get listGrouped",
 	rsi: "listReports getReport runAuditNow applyProposal dismissProposal",
 	skills: "checkUpdates update",

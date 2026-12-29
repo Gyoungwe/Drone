@@ -2,6 +2,9 @@ import { isAbsolute } from "node:path";
 import { hasControlChar } from "@gyoungwe/drone-contracts";
 import search from "approx-string-match";
 import { type ArtifactComment, type ArtifactCommentAnchor, NshHostError } from "../types";
+import { type ReanchorDigestInfo, reanchorDigestComment } from "./artifact-comment-digest";
+
+const DIGEST_BOUND_KINDS = new Set<string>(["page", "image", "image_pin", "image_region", "web_element"]);
 
 const CONTEXT_WINDOW = 32;
 const FUZZY_SEARCH_RADIUS = 4_000;
@@ -263,15 +266,14 @@ const makeResult = (
 ): SingleResult => ({ comment, changed, reanchored, outdated });
 const restoreActive = (c: ArtifactComment): ArtifactComment["status"] =>
 	c.status !== "outdated" ? c.status : c.submittedMessageId ? "submitted" : "draft";
+const clearOutdated = ({ outdatedReason: _r, outdatedDetectedSha256: _d, ...rest }: ArtifactComment) => rest;
 function markOutdated(comment: ArtifactComment, now: number): SingleResult {
 	if (comment.status === "resolved") return makeResult(comment, false, false, false);
-	const changed = comment.status !== "outdated";
-	return makeResult(
-		changed ? { ...comment, status: "outdated" as const, updatedAt: now } : comment,
-		changed,
-		false,
-		true,
-	);
+	const changed = comment.status !== "outdated" || comment.outdatedReason !== "text_anchor_lost";
+	const next: ArtifactComment = changed
+		? { ...clearOutdated(comment), status: "outdated", outdatedReason: "text_anchor_lost", updatedAt: now }
+		: comment;
+	return makeResult(next, changed, false, true);
 }
 function reanchorNonQuote(
 	lineStarts: readonly number[],
@@ -280,14 +282,7 @@ function reanchorNonQuote(
 	now: number,
 ): SingleResult {
 	const { anchor } = comment;
-	if (
-		anchor.kind === "page" ||
-		anchor.kind === "image" ||
-		anchor.kind === "image_pin" ||
-		anchor.kind === "image_region" ||
-		anchor.kind === "web_element" ||
-		anchor.startLine === undefined
-	) {
+	if (anchor.startLine === undefined) {
 		const changed = anchor.fileSha256 !== fileSha256;
 		return makeResult(
 			changed ? { ...comment, anchor: { ...anchor, fileSha256 }, updatedAt: now } : comment,
@@ -301,7 +296,9 @@ function reanchorNonQuote(
 		const status = restoreActive(comment);
 		const changed = anchor.fileSha256 !== fileSha256 || status !== comment.status;
 		return makeResult(
-			changed ? { ...comment, status, anchor: { ...anchor, fileSha256 }, updatedAt: now } : comment,
+			changed
+				? { ...clearOutdated(comment), status, anchor: { ...anchor, fileSha256 }, updatedAt: now }
+				: comment,
 			changed,
 			false,
 			false,
@@ -311,29 +308,31 @@ function reanchorNonQuote(
 }
 
 function reanchorSingle(
-	text: string,
+	text: string | undefined,
 	lineStarts: readonly number[],
 	fileSha256: string,
 	comment: ArtifactComment,
 	now: number,
 	budget: FuzzyBudget,
+	digest?: ReanchorDigestInfo,
 ): SingleResult {
 	const { anchor } = comment;
+	if (DIGEST_BOUND_KINDS.has(anchor.kind)) return reanchorDigestComment(comment, fileSha256, now, digest);
 	if (anchor.fileSha256 && anchor.fileSha256 === fileSha256)
 		return comment.status === "outdated"
-			? makeResult({ ...comment, status: restoreActive(comment), updatedAt: now }, true, false, false)
+			? makeResult(
+					{ ...clearOutdated(comment), status: restoreActive(comment), updatedAt: now },
+					true,
+					false,
+					false,
+				)
 			: makeResult(comment, false, false, false);
-	if (
-		anchor.kind === "image_pin" ||
-		anchor.kind === "image_region" ||
-		anchor.kind === "web_element" ||
-		!anchor.exact
-	)
-		return reanchorNonQuote(lineStarts, fileSha256, comment, now);
+	if (text === undefined) return makeResult(comment, false, false, comment.status === "outdated");
+	if (!anchor.exact) return reanchorNonQuote(lineStarts, fileSha256, comment, now);
 	const accept = (span: OffsetSpan, moved: boolean) =>
 		makeResult(
 			{
-				...comment,
+				...clearOutdated(comment),
 				status: restoreActive(comment),
 				...(moved ? { reanchored: true } : {}),
 				anchor: buildUpdatedAnchor(text, lineStarts, anchor, span, fileSha256),
@@ -352,19 +351,20 @@ function reanchorSingle(
 	return l3.span ? accept(l3.span, true) : markOutdated(comment, now);
 }
 export function reanchorComments(
-	text: string,
+	text: string | undefined,
 	fileSha256: string,
 	comments: readonly ArtifactComment[],
 	now = Date.now(),
+	digest?: ReanchorDigestInfo,
 ): ReanchorBatchResult {
-	const lineStarts = buildLineStarts(text);
+	const lineStarts = text ? buildLineStarts(text) : [];
 	const budget: FuzzyBudget = { calls: 0, deadlineMs: performance.now() + MAX_BATCH_FUZZY_MS };
 	const nextComments: ArtifactComment[] = [];
 	let changed = false;
 	let reanchoredCount = 0;
 	let outdatedCount = 0;
 	for (const comment of comments) {
-		const res = reanchorSingle(text, lineStarts, fileSha256, comment, now, budget);
+		const res = reanchorSingle(text, lineStarts, fileSha256, comment, now, budget, digest);
 		nextComments.push(res.comment);
 		if (res.changed) changed = true;
 		if (res.reanchored) reanchoredCount += 1;
