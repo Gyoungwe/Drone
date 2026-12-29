@@ -1,9 +1,20 @@
 import type { ProjectRemoteBinding } from "./remote-types.ts";
 import type { SessionLiveActivity, TodoItem } from "./shared-types.ts";
+import type {
+	ApprovalScenario,
+	ApproveActionOptionPayload,
+	AskQuestionOption,
+	AskQuestionRecommendation,
+	AskRequestSource,
+	ContextualApprovalOption,
+	PermissionCredentialContext,
+	PermissionResourceProposalContext,
+} from "./types-approval.ts";
 import type { ArtifactCommentRef } from "./types-comments.ts";
 import type { ChatInlineImage } from "./types-inline-media.ts";
 import type { UsageCleanupInput, UsageStatsQuery, UsageStatsReport } from "./types-usage.ts";
 
+export type * from "./types-approval.ts";
 export type * from "./types-inline-media.ts";
 
 export type InsectId = "bee" | "dragonfly" | "beetle" | "mantis" | "ant" | "butterfly" | (string & {});
@@ -11,6 +22,7 @@ export type InsectId = "bee" | "dragonfly" | "beetle" | "mantis" | "ant" | "butt
 export type ConnectionState = "connecting" | "connected" | "reconnecting" | "revoked" | "disconnected";
 export type MobileAccessMode = "readonly" | "collaborate";
 export type PermissionDecision = "deny" | "once" | "session" | "always";
+export type ApproveActionInput = PermissionDecision | ApproveActionOptionPayload;
 
 export interface SessionsListFilter {
 	readonly cwd?: string;
@@ -191,14 +203,18 @@ export interface ContextUsageSnapshot {
 export interface AskQuestionItem {
 	id: string;
 	prompt: string;
-	options: readonly string[];
+	options: readonly AskQuestionOption[];
 	multiSelect?: boolean;
+	recommendation?: AskQuestionRecommendation;
+	allowCustomText?: boolean;
 }
 
 export interface AskRequest {
 	requestId: string;
 	sessionId: string;
 	title: string;
+	kind?: "clarification" | "authorization";
+	source?: AskRequestSource;
 	questions: readonly AskQuestionItem[];
 }
 
@@ -212,6 +228,12 @@ export interface PermissionRequest {
 	explicit?: boolean;
 	sessionScope?: "ssh-host-routine";
 	notes?: string;
+	readonly scenario?: ApprovalScenario;
+	readonly intentSummary?: string;
+	readonly options?: readonly ContextualApprovalOption[];
+	readonly allowDenyFeedback?: boolean;
+	readonly credentialContext?: PermissionCredentialContext;
+	readonly resourceProposalContext?: PermissionResourceProposalContext;
 }
 
 export interface SessionDetail {

@@ -8,6 +8,7 @@ import type { BackendServices } from "../create-backend";
 import { subscribeLabTaskUpdated, subscribeMemoryGroomSuggested } from "../extensions/host-ui-event-bridges";
 import type { SessionActivityTracker } from "./activity-classifier";
 import type {
+	AskQuestionOption,
 	AskRequest,
 	DroneEvent,
 	PermissionDecision,
@@ -17,16 +18,29 @@ import type {
 
 const SCHEDULE_RUN_KINDS = new Set<DispatchEvent["kind"]>(["started", "completed", "failed", "skipped"]);
 
+function mapAskOption(opt: SharedAskRequest["questions"][number]["options"][number]): AskQuestionOption {
+	if (!opt.description && opt.recommended !== true) return opt.label;
+	return {
+		label: opt.label,
+		...(opt.description ? { description: opt.description } : {}),
+		...(opt.recommended === true ? { recommended: true } : {}),
+	};
+}
+
 export function mapAskRequest(req: SharedAskRequest): AskRequest {
 	return {
 		requestId: req.id,
 		sessionId: req.sessionId,
 		title: req.title ?? req.questions[0]?.prompt ?? "Question",
+		...(req.kind ? { kind: req.kind } : {}),
+		...(req.source ? { source: req.source } : {}),
 		questions: req.questions.map((q) => ({
 			id: q.id,
 			prompt: q.prompt,
-			options: q.options.map((opt) => opt.label),
+			options: q.options.map(mapAskOption),
 			multiSelect: q.type === "multi",
+			...(q.recommendation ? { recommendation: q.recommendation } : {}),
+			...(typeof q.allowCustomText === "boolean" ? { allowCustomText: q.allowCustomText } : {}),
 		})),
 	};
 }
@@ -37,17 +51,32 @@ export function mapResolvedDecision(res: SharedPermissionResolved): PermissionDe
 	return res.answer === "allowSession" ? "session" : "once";
 }
 
+function resolvePermissionRisk(req: SharedPermissionRequest): PermissionRequest["risk"] {
+	if (req.scenario === "credential_grant") return "low";
+	if (req.scenario === "bash_irreversible" || req.scenario === "protected_write") return "high";
+	if ((req.scenario === "mcp_read" || req.scenario === "bash_read") && !req.sessionOnly && !req.explicit) {
+		return "low";
+	}
+	return req.kind === "command" || req.sessionOnly === true ? "high" : "medium";
+}
+
 export function mapPermissionRequest(req: SharedPermissionRequest): PermissionRequest {
 	return {
 		requestId: req.id,
 		sessionId: req.sessionId,
 		action: req.kind ?? "tool",
 		subject: req.title,
-		risk: req.kind === "command" || req.sessionOnly === true ? "high" : "medium",
+		risk: resolvePermissionRisk(req),
 		sessionOnly: req.sessionOnly,
 		explicit: req.explicit,
 		sessionScope: req.sessionScope,
 		notes: typeof req.message === "string" ? req.message : undefined,
+		...(req.scenario ? { scenario: req.scenario } : {}),
+		...(req.intentSummary ? { intentSummary: req.intentSummary } : {}),
+		...(req.options ? { options: req.options } : {}),
+		...(req.allowDenyFeedback !== undefined ? { allowDenyFeedback: req.allowDenyFeedback } : {}),
+		...(req.credentialContext ? { credentialContext: req.credentialContext } : {}),
+		...(req.resourceProposalContext ? { resourceProposalContext: req.resourceProposalContext } : {}),
 	};
 }
 

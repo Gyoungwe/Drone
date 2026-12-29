@@ -30,6 +30,7 @@ import { attachPiBotsHostListeners } from "../extensions/pi-bots-host";
 import { createLogger } from "../log";
 import type { PermissionGate } from "../permissions/gate";
 import { makePermissionGateExtensions } from "../permissions/host-gate";
+import { createCredentialGrantExtension } from "../plugins/credential-grant-tool";
 import { expandPluginSlashCommand } from "../plugins/plugin-slash-commands";
 import type { ChildBatchMemberRegistration, ChildBatchWakeupMeta } from "../services/child-batch-barrier";
 import type { AskGate } from "../session/ask-gate";
@@ -328,6 +329,7 @@ export function buildSessionExtensionFactories(
 		},
 	});
 	factories.push(...createPluginSecurityExtensions(agentDir, cwd));
+	if (confirm) factories.push(createCredentialGrantExtension({ agentDir, cwd, confirm }));
 	if (permission) factories.push(permission.finalCheck);
 	return factories;
 }

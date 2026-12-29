@@ -1,3 +1,10 @@
+import type {
+	ApprovalScenario,
+	ContextualApprovalOption,
+	PermissionCredentialContext,
+	PermissionResourceProposalContext,
+} from "@gyoungwe/drone-contracts/nsh-protocol/types-approval";
+
 /** 顶栏打开的会话持久化（重启恢复用，由主进程写入 userData/tabs.json） */
 export interface SavedTabs {
 	files: string[];
@@ -55,6 +62,12 @@ export interface PermissionRequest {
 	sessionOnly?: boolean;
 	/** 显式确认（bot 首派、候选采纳、扩展 ctx.ui.confirm）：一次一答，界面只给「拒绝 / 允许」 */
 	explicit?: boolean;
+	readonly scenario?: ApprovalScenario;
+	readonly intentSummary?: string;
+	readonly options?: readonly ContextualApprovalOption[];
+	readonly allowDenyFeedback?: boolean;
+	readonly credentialContext?: PermissionCredentialContext;
+	readonly resourceProposalContext?: PermissionResourceProposalContext;
 }
 
 /** 三种记法：allow=只这一次；allowSession=本会话同标题（内存，关会话失效）；allowAlways=本项目总是（workspaces.json，sessionOnly 时只记本会话）。 */

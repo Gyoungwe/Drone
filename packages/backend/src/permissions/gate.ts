@@ -6,6 +6,13 @@ import type {
 	PermissionSessionScope,
 	SessionRequestSource,
 } from "@drone/shared";
+import type {
+	ApprovalScenario,
+	ContextualApprovalOption,
+	PermissionContextualOutcome,
+	PermissionCredentialContext,
+	PermissionResourceProposalContext,
+} from "@gyoungwe/drone-contracts/permissions";
 
 export type PermissionResponder = (req: PermissionRequest) => void;
 
@@ -21,6 +28,19 @@ export interface PermissionRequestMeta {
 	sessionOnly?: boolean;
 	sessionScope?: PermissionSessionScope;
 	source?: SessionRequestSource;
+	scenario?: ApprovalScenario;
+	intentSummary?: string;
+	options?: readonly ContextualApprovalOption[];
+	allowDenyFeedback?: boolean;
+	credentialContext?: PermissionCredentialContext;
+	resourceProposalContext?: PermissionResourceProposalContext;
+	mcpServer?: string;
+	mcpTool?: string;
+	mcpReadOnly?: boolean;
+	irreversible?: boolean;
+	protectedWrite?: boolean;
+	projectName?: string;
+	onContextualOutcome?: (outcome: PermissionContextualOutcome) => void;
 }
 
 let nextId = 0;

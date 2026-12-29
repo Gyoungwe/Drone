@@ -19,7 +19,13 @@ import {
 } from "@gyoungwe/drone-contracts/permissions";
 import type { PermissionAuditLog } from "./audit.ts";
 import { guardBotToolCall } from "./bot-guard.ts";
-import { confirmViaUi } from "./confirm.ts";
+import {
+	buildPromptRequestMeta,
+	formatDeniedReason,
+	permissionKindForTool,
+	resolveMcpCallInfo,
+	runPermissionConfirm,
+} from "./confirm.ts";
 import { guardHarnessConfigToolCall } from "./harness-config-guard.ts";
 import {
 	evaluateEffectiveDesktopFocusGuard,
@@ -54,26 +60,6 @@ export interface PermissionEvalDeps {
 	readonly getMcpToolMeta?: (toolName: string) => McpToolPolicyMeta | undefined;
 }
 
-const COMMAND_EXEC_TOOL_RE =
-	/^(?:bash|sh|zsh|shell|exec|powershell|pwsh|python3?|run_command|direct_job|submit_job|compute_run|run_script|run_code|codemode|pi_codemode|terminal|pty)$|(?:^|[_:-])(?:bash|shell|exec|powershell|pwsh|python3?|command|direct_job|submit_job|run_code|codemode|terminal|pty|spawn)(?:$|[_:-])/iu;
-
-function isCommandExecTool(toolName: string): boolean {
-	const trimmed = toolName.trim();
-	if (!trimmed) return false;
-	const lower = trimmed.toLowerCase();
-	if (lower.startsWith("mcp__")) {
-		const lastDelim = lower.lastIndexOf("__");
-		const segment = lastDelim >= 5 ? trimmed.slice(lastDelim + 2).trim() : trimmed.slice(5).trim();
-		return segment.length > 0 && COMMAND_EXEC_TOOL_RE.test(segment);
-	}
-	return COMMAND_EXEC_TOOL_RE.test(trimmed);
-}
-
-function permissionKindForTool(toolName: string, isPath: boolean, isCommand: boolean) {
-	if (isPath) return "path" as const;
-	return isCommand || isCommandExecTool(toolName) ? ("command" as const) : ("other" as const);
-}
-
 interface PromptPermissionOpts {
 	projectRoot: string | null;
 	input: Record<string, unknown>;
@@ -85,6 +71,7 @@ interface PromptPermissionOpts {
 	pending: string[] | null;
 	sessionOnly?: boolean;
 	reasonNote?: string;
+	mcpMeta?: McpToolPolicyMeta;
 }
 
 async function promptForPermission(
@@ -113,27 +100,20 @@ async function promptForPermission(
 	]
 		.filter(Boolean)
 		.join("\n\n");
-	const meta: PermissionRequestMeta = {
+	const meta = buildPromptRequestMeta({
 		kind: permissionKindForTool(event.toolName, isPath, Boolean(bashResult)),
-		...(irreversible || bashAsk?.sessionOnly || opts.sessionOnly ? { sessionOnly: true } : {}),
-	};
-	let allowed = false;
-	try {
-		allowed = deps.confirm
-			? await deps.confirm(title, detail, meta)
-			: await confirmViaUi(ctx, title, detail, meta, {
-					agentDir: deps.agentDir,
-					projectRoot,
-					sessionAllowed: deps.sessionAllowed,
-				});
-	} catch {
-		allowed = false;
-	}
-	if (allowed) return;
-	return {
-		block: true,
-		reason: `User denied this ${event.toolName} call (${title}). Do not retry the same action; ask the user or find another approach.`,
-	};
+		sessionOnly: Boolean(irreversible || bashAsk?.sessionOnly || opts.sessionOnly),
+		irreversible: Boolean(irreversible),
+		mcpInfo: resolveMcpCallInfo(event.toolName, input, opts.mcpMeta),
+	});
+	const outcome = await runPermissionConfirm(deps.confirm, ctx, title, detail, meta, {
+		agentDir: deps.agentDir,
+		projectRoot,
+		sessionAllowed: deps.sessionAllowed,
+	});
+	return outcome.allowed
+		? undefined
+		: { block: true, reason: formatDeniedReason(event.toolName, title, outcome.feedback) };
 }
 
 function recordAuditEntry(
@@ -176,13 +156,20 @@ function resolveBaseRuleAction(
 			? irreversibleCommand(matchText)
 			: undefined;
 	if (irreversible) action = "ask";
+	const mcpMeta = resolveEffectiveMcpToolMeta(
+		event.toolName,
+		deps.agentDir,
+		cwd,
+		deps.getMcpToolMeta?.(event.toolName),
+		projectRoot,
+	);
 	const mcpPolicy =
 		action !== "deny"
 			? evaluateMcpPermissionPolicy(
 					event.toolName,
 					deps.agentDir,
 					cwd,
-					deps.getMcpToolMeta?.(event.toolName),
+					mcpMeta,
 					projectRoot,
 					(event.input ?? {}) as Record<string, unknown>,
 				)
@@ -194,6 +181,7 @@ function resolveBaseRuleAction(
 		irreversible,
 		sessionOnly: mcpPolicy?.sessionOnly === true,
 		reasonNote: mcpPolicy?.action === "ask" ? mcpPolicy.reason : undefined,
+		mcpMeta,
 	};
 }
 
@@ -216,6 +204,7 @@ async function resolveAskPermission(
 		boundary?: PermissionAuditEntry["boundary"];
 		sessionOnly?: boolean;
 		reasonNote?: string;
+		mcpMeta?: McpToolPolicyMeta;
 	},
 ): Promise<{ block: boolean; reason: string } | undefined> {
 	const remembered =
@@ -224,6 +213,14 @@ async function resolveAskPermission(
 			!opts.sessionOnly &&
 			deps.loadWorkspaces().projects[opts.projectRoot]?.allowed) ||
 		[];
+	const mcpInfo = resolveMcpCallInfo(event.toolName, opts.input, opts.mcpMeta);
+	if (
+		mcpInfo?.readOnly &&
+		!opts.sessionOnly &&
+		!opts.irreversible &&
+		remembered.includes(`mcp_readonly:${mcpInfo.canonicalServer}`)
+	)
+		return;
 	const ruleAllows = (s: string) => evaluateBashSegment(config.rules, s, "ask", opts.rmExempt) === "allow";
 	const verdict = memoryVerdict(event.toolName, opts.patternText, remembered, ruleAllows);
 	if (verdict.remembered) return;
@@ -279,20 +276,19 @@ async function applyTaintGuard(
 		kind: permissionKindForTool(event.toolName, isTaintedPath, decision.category === "exec"),
 		explicit: true,
 		sessionOnly: true,
+		...(isTaintedPath ? { protectedWrite: true, scenario: "protected_write" as const } : {}),
 	};
-	let allowed = false;
-	try {
-		allowed = deps.confirm
-			? await deps.confirm(title, decision.reason, meta)
-			: await confirmViaUi(ctx, title, decision.reason, meta, {
-					agentDir: deps.agentDir,
-					projectRoot,
-					sessionAllowed: deps.sessionAllowed,
-				});
-	} catch {
-		allowed = false;
-	}
-	return allowed ? undefined : { block: true, reason: decision.reason };
+	const outcome = await runPermissionConfirm(deps.confirm, ctx, title, decision.reason, meta, {
+		agentDir: deps.agentDir,
+		projectRoot,
+		sessionAllowed: deps.sessionAllowed,
+	});
+	return outcome.allowed
+		? undefined
+		: {
+				block: true,
+				reason: outcome.feedback ? `${decision.reason} User feedback: ${outcome.feedback}` : decision.reason,
+			};
 }
 
 async function runPreRuleGuards(
