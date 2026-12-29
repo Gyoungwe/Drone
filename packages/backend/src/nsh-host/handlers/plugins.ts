@@ -5,6 +5,7 @@ import type {
 	PluginPermissionRuleDto,
 	PluginScope,
 	PluginsCatalogInput,
+	PluginsCheckUpdatesInput,
 	PluginsGetDetailInput,
 	PluginsInstallInput,
 	PluginsListInput,
@@ -20,20 +21,22 @@ import {
 	buildPluginDetailDto,
 	buildPluginPreviewResult,
 	computePreviewDigest,
-	type DronePluginManifest,
 	filterCatalogPacks,
 	getSciencePack,
 	PluginInstallTransactionManager,
 	readPluginSkillDoc,
 	SCIENCE_CATALOG_REVISION,
+	SCIENCE_SKILLS_BASELINE_COMMIT,
 	type ScienceArchiveFetcher,
 	type ScienceSkillFetcher,
 	toInstalledSummaryDto,
+	type UpstreamCommitTracker,
 } from "../../plugins";
 import type { GrantService } from "../../plugins/grant-service";
-import { canonicalizeProviderId, getTrustedProvider } from "../../plugins/provider-registry";
 import { type NshHostContext, NshHostError, type RpcHandler } from "../types";
 import { resolvePluginSource } from "./plugins-source";
+import { checkPluginUpdates, freezeDriftedGrantsOnUpdate } from "./plugins-updates";
+import type { SafeFetchOptions } from "./skills-fetch";
 import { resolveInstallRoots } from "./skills-plugin-source";
 
 export interface PluginHandlerDeps {
@@ -60,6 +63,8 @@ export interface PluginHandlerDeps {
 	readonly grantService?: GrantService;
 	readonly sciencePackFetcher?: ScienceSkillFetcher;
 	readonly scienceArchiveFetcher?: ScienceArchiveFetcher;
+	readonly upstreamTracker?: UpstreamCommitTracker;
+	readonly upstreamFetchOpts?: SafeFetchOptions;
 }
 
 const asObj = <T>(raw: unknown): T => (raw && typeof raw === "object" ? raw : {}) as T;
@@ -80,52 +85,6 @@ function emitChanged(
 		...(pluginKey ? { pluginKey } : {}),
 		status,
 	});
-}
-
-async function freezeDriftedGrantsOnUpdate(
-	grantService: GrantService | undefined,
-	pluginKey: string,
-	installId: string,
-	prevManifest: DronePluginManifest,
-	nextManifest: DronePluginManifest,
-): Promise<void> {
-	if (!grantService) return;
-	const consumerIds = new Set<string>([
-		pluginKey,
-		installId,
-		...prevManifest.mcpServers.map((m) => m.id),
-		...nextManifest.mcpServers.map((m) => m.id),
-	]);
-	const seen = new Set<string>();
-	const grants = [...consumerIds]
-		.flatMap((cid) => grantService.listGrants({ consumerId: cid }).grants)
-		.filter((g) => {
-			if (seen.has(g.grantId)) return false;
-			seen.add(g.grantId);
-			return g.status === "active" || g.status === "paused_domain_drift";
-		});
-	if (grants.length === 0) return;
-
-	const providerByCanon = new Map(nextManifest.providers.map((p) => [canonicalizeProviderId(p.provider), p]));
-	for (const grant of grants) {
-		const provDecl = providerByCanon.get(canonicalizeProviderId(grant.provider));
-		const policy = getTrustedProvider(grant.provider);
-		const domains = provDecl
-			? provDecl.domains
-			: nextManifest.domains.length > 0
-				? nextManifest.domains
-				: grant.domains;
-		const envKeys = provDecl ? provDecl.envKeys : grant.envKeys;
-		const delivery = provDecl ? provDecl.delivery : grant.delivery;
-		await grantService.checkDeclarationAndFreeze(grant.grantId, {
-			domains,
-			envKeys,
-			delivery,
-			...(policy?.issuer ? { issuer: policy.issuer } : {}),
-			...(policy?.audience ? { audience: policy.audience } : {}),
-			scope: grant.scope,
-		});
-	}
 }
 
 async function listPlugins(tx: PluginInstallTransactionManager, deps: PluginHandlerDeps, raw?: unknown) {
@@ -198,12 +157,12 @@ async function runInstall(
 	}
 	const scope: PluginScope = input.scope === "project" ? "project" : "global";
 	if (scope === "project") await resolveInstallRoots(ctx, "project", input.projectCwd);
-	const { manifest, files } = await resolvePluginSource(
+	const { manifest, files, upstream } = await resolvePluginSource(
 		ctx,
 		String(input.source ?? ""),
 		input.subPackage,
 		deps,
-		{ allowOfflineDegrade: false },
+		{ allowOfflineDegrade: false, ...(input.targetCommit ? { targetCommit: input.targetCommit } : {}) },
 	);
 	const res = await tx.install({
 		manifest,
@@ -211,6 +170,7 @@ async function runInstall(
 		scope,
 		projectCwd: input.projectCwd,
 		expectedPreviewDigest: input.previewDigest,
+		...(upstream ? { upstream } : {}),
 	});
 	emitChanged(ctx, scope, res.registryRevision, "installed", res.record.installId, res.record.pluginKey);
 	return {
@@ -259,9 +219,19 @@ async function runUpdate(
 	const existing = tx.store.read().plugins.find((p) => p.installId === input.installId);
 	if (!existing) throw new NshHostError("NOT_FOUND", `Installed plugin not found: ${input.installId}`);
 	const parsed = input.source ? { source: input.source } : parseUpdateSourceFromSourceKey(existing.sourceKey);
-	const { manifest, files } = await resolvePluginSource(ctx, parsed.source, parsed.subPackage, deps, {
-		allowOfflineDegrade: false,
-	});
+	const previousCommit =
+		existing.upstream?.commitSha ??
+		(existing.sourceKind === "builtin_pack" ? SCIENCE_SKILLS_BASELINE_COMMIT : undefined);
+	const { manifest, files, upstream } = await resolvePluginSource(
+		ctx,
+		parsed.source,
+		parsed.subPackage,
+		deps,
+		{
+			allowOfflineDegrade: false,
+			...(input.targetCommit ? { targetCommit: input.targetCommit } : {}),
+		},
+	);
 	const res = await tx.install({
 		manifest,
 		files,
@@ -269,8 +239,9 @@ async function runUpdate(
 		projectCwd: existing.projectCwd,
 		expectedPreviewDigest: input.previewDigest,
 		installId: existing.installId,
+		...(upstream ? { upstream } : {}),
 	});
-	await freezeDriftedGrantsOnUpdate(
+	const driftedGrantsFrozen = await freezeDriftedGrantsOnUpdate(
 		deps.grantService,
 		res.record.pluginKey,
 		res.record.installId,
@@ -285,6 +256,7 @@ async function runUpdate(
 		res.record.installId,
 		res.record.pluginKey,
 	);
+	const newCommit = res.record.upstream?.commitSha;
 	return {
 		ok: true as const,
 		installId: res.record.installId,
@@ -292,7 +264,37 @@ async function runUpdate(
 		revision: res.record.revision,
 		registryRevision: res.registryRevision,
 		summary: toInstalledSummaryDto(res.record, { cwd: existing.projectCwd }),
+		...(previousCommit ? { previousCommit } : {}),
+		...(newCommit ? { newCommit } : {}),
+		driftedGrantsFrozen,
 	};
+}
+
+async function runPreview(
+	ctx: NshHostContext,
+	tx: PluginInstallTransactionManager,
+	deps: PluginHandlerDeps,
+	raw: unknown,
+) {
+	const input = asObj<PluginsPreviewInput>(raw);
+	const scope: PluginScope = input.scope === "project" ? "project" : "global";
+	if (scope === "project") await resolveInstallRoots(ctx, "project", input.projectCwd);
+	const { manifest, files } = await resolvePluginSource(
+		ctx,
+		String(input.source ?? ""),
+		input.subPackage,
+		deps,
+		{
+			allowOfflineDegrade: !deps.sciencePackFetcher && !deps.scienceArchiveFetcher,
+			...(input.targetCommit ? { targetCommit: input.targetCommit } : {}),
+		},
+	);
+	const digest = computePreviewDigest({ manifest, files, scope, projectCwd: input.projectCwd });
+	return buildPluginPreviewResult(
+		manifest,
+		digest,
+		tx.store.read().plugins.find((p) => p.pluginKey === manifest.pluginKey),
+	);
 }
 
 export function createPluginHandlers(
@@ -308,25 +310,15 @@ export function createPluginHandlers(
 		},
 		"plugins.list": (raw?: unknown) => listPlugins(tx, deps, raw),
 		"plugins.getDetail": (raw: unknown) => getPluginDetail(tx, deps, raw),
-		"plugins.preview": async (raw: unknown) => {
-			const input = asObj<PluginsPreviewInput>(raw);
-			const scope: PluginScope = input.scope === "project" ? "project" : "global";
-			if (scope === "project") await resolveInstallRoots(ctx, "project", input.projectCwd);
-			const { manifest, files } = await resolvePluginSource(
-				ctx,
-				String(input.source ?? ""),
-				input.subPackage,
-				deps,
-				{ allowOfflineDegrade: !deps.sciencePackFetcher && !deps.scienceArchiveFetcher },
-			);
-			const digest = computePreviewDigest({ manifest, files, scope, projectCwd: input.projectCwd });
-			return buildPluginPreviewResult(
-				manifest,
-				digest,
-				tx.store.read().plugins.find((p) => p.pluginKey === manifest.pluginKey),
-			);
-		},
+		"plugins.preview": (raw: unknown) => runPreview(ctx, tx, deps, raw),
 		"plugins.install": (raw: unknown) => runInstall(ctx, tx, deps, raw),
+		"plugins.checkUpdates": (raw?: unknown) =>
+			checkPluginUpdates(
+				ctx.agentDir,
+				tx,
+				raw && typeof raw === "object" ? (raw as PluginsCheckUpdatesInput) : undefined,
+				deps,
+			),
 		"plugins.update": (raw: unknown) => runUpdate(ctx, tx, deps, raw),
 		"plugins.remove": async (raw: unknown) => {
 			const input = asObj<PluginsRemoveInput>(raw);

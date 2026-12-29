@@ -11,7 +11,8 @@ import { assertNoSymlinkAncestors, isProtectedPath, isWithinDirectory } from "./
 import { hydrateSkillsWithUsage } from "./settings-usage";
 import { createSkillCatalogBrowser } from "./skills-catalog";
 import { createSkillInstaller } from "./skills-install";
-import { createSkillRepoUpdater } from "./skills-repo-update";
+import { createSkillRepoUpdater, parseOwnerRepo, readLockFileSync } from "./skills-repo-update";
+import { DRONE_SOURCE_LOCK_FILENAME } from "./skills-security";
 import {
 	AUTO_TRANSLATE_LIMIT,
 	createSkillTranslator,
@@ -234,22 +235,29 @@ async function buildSkillEntries(
 			const detailMarkdown = await readSkillMarkdown(s, bounds);
 			const isProtected = isProtectedLoadedSkill(s, extRoots);
 			const inManagedRoot = await isRemovableSkillPath(s.path, managedRoots, sharedRoots);
+			const lock =
+				inManagedRoot && typeof s.path === "string"
+					? readLockFileSync(join(dirname(s.path), DRONE_SOURCE_LOCK_FILENAME))
+					: null;
+			const githubRepo = lock?.sourceRepo ? parseOwnerRepo(lock.sourceRepo) : null;
 			const source = isProtected
 				? "builtin"
 				: s.scope === "project" ||
 						(typeof s.path === "string" && projectRoots.some((r) => isWithinDirectory(resolve(s.path), r)))
 					? "project"
 					: "user";
+			const version = githubRepo && lock?.commitSha ? lock.commitSha.slice(0, 8) : (s.repositoryCommit ?? "");
+			const repo = githubRepo ? githubRepo.normalized : normalizeSkillRepo(s);
 			return {
 				id: s.name,
 				name: s.name,
-				repo: normalizeSkillRepo(s),
-				version: s.repositoryCommit ?? "",
+				repo,
+				version,
 				summarySource: zh ? "zh" : translated ? "generated" : "original",
 				summaryZh: zh ? s.description : (translated ?? s.description),
 				summaryEn: s.description,
 				detailMarkdown,
-				updatable: Boolean(s.source.startsWith("npm:") && npmPackageName(s.source)),
+				updatable: Boolean((s.source.startsWith("npm:") && npmPackageName(s.source)) || githubRepo),
 				source,
 				removable: !isProtected && inManagedRoot,
 			};
@@ -301,14 +309,33 @@ export function skillSettings(ctx: NshHostContext): Record<string, RpcHandler> {
 		"settings.removeSkill": removeSkill,
 		...repoUpdater,
 		"settings.updateSkill": async (id) => {
-			const entry = (await catalog()).find((s) => s.name === id);
+			const skillId = typeof id === "string" ? id.trim() : "";
+			const entry = (await catalog()).find((s) => s.name === skillId);
 			const name = entry?.source.startsWith("npm:") && npmPackageName(entry.source);
-			if (!name) throw new NshHostError("UPDATE_UNAVAILABLE", "Skill has no updatable package");
-			const receipt = await ctx.backend.packages?.updatePackage(name);
-			if (receipt?.status !== "succeeded")
-				throw new NshHostError("UPDATE_FAILED", "Skill package update failed");
-			await ctx.backend.sessions?.reloadMcpSessions?.();
-			const updated = (await skills()).find((s) => s.id === id);
+			if (name) {
+				const receipt = await ctx.backend.packages?.updatePackage(name);
+				if (receipt?.status !== "succeeded")
+					throw new NshHostError("UPDATE_FAILED", "Skill package update failed");
+				await ctx.backend.sessions?.reloadMcpSessions?.();
+				const updated = (await skills()).find((s) => s.id === skillId);
+				if (!updated) throw Error("Updated skill missing");
+				return updated;
+			}
+			const ghRes = (await repoUpdater["skills.update"]?.({
+				ids: [skillId],
+				previewOnly: false,
+			})) as {
+				updated: readonly string[];
+				skipped: readonly string[];
+				failed: ReadonlyArray<{ name: string; error: string }>;
+			};
+			if (ghRes.failed.length > 0) {
+				throw new NshHostError("UPDATE_FAILED", ghRes.failed[0]?.error || "GitHub skill update failed");
+			}
+			if (ghRes.updated.length === 0 && ghRes.skipped.length === 0) {
+				throw new NshHostError("UPDATE_UNAVAILABLE", "Skill has no updatable package");
+			}
+			const updated = (await skills()).find((s) => s.id === skillId);
 			if (!updated) throw Error("Updated skill missing");
 			return updated;
 		},

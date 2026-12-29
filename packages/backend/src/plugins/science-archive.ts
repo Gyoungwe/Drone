@@ -2,7 +2,7 @@ import { gunzipSync } from "node:zlib";
 import { isPrototypeKey } from "../nsh-host/handlers/settings-guards";
 import { fetchSafeHttpsBuffer } from "../nsh-host/handlers/skills-fetch";
 import { NshHostError } from "../nsh-host/types";
-import { SCIENCE_SKILLS_COMMIT, SCIENCE_SKILLS_REPO } from "./science-packs";
+import { SCIENCE_SKILLS_BASELINE_COMMIT, SCIENCE_SKILLS_REPO } from "./science-packs";
 import { assertSafeTreeRelativePath, type SafeSourceFile, validateSourceTreeEntries } from "./source-tree";
 
 export type ScienceArchiveFetcher = (archiveUrl: string) => Promise<Buffer>;
@@ -18,9 +18,17 @@ const TAR_BLOCK_SIZE = 512;
 const ARCHIVE_ALLOWED_HOSTS = ["codeload.github.com", "github.com"] as const;
 const FORBIDDEN_TAR_TYPES = new Set(["1", "2", "3", "4", "6"]);
 const ENCODED_TRAVERSAL_RE = /%2e%2e|%2e\.|\.%2e|%2f|%5c|%00/iu;
+const SCIENCE_COMMIT_SHA_40_RE = /^[0-9a-f]{40}$/u;
 
-export function defaultScienceArchiveUrl(): string {
-	return `https://codeload.github.com/${SCIENCE_SKILLS_REPO}/tar.gz/${SCIENCE_SKILLS_COMMIT}`;
+export function assertValidScienceCommit(commitSha?: string): string {
+	const raw = (commitSha ?? SCIENCE_SKILLS_BASELINE_COMMIT).trim();
+	if (raw === SCIENCE_SKILLS_BASELINE_COMMIT || SCIENCE_COMMIT_SHA_40_RE.test(raw)) return raw;
+	throw new NshHostError("INVALID_ARGS", `Invalid science-skills commit SHA: ${commitSha ?? ""}`);
+}
+
+export function defaultScienceArchiveUrl(commitSha = SCIENCE_SKILLS_BASELINE_COMMIT): string {
+	const validCommit = assertValidScienceCommit(commitSha);
+	return `https://codeload.github.com/${SCIENCE_SKILLS_REPO}/tar.gz/${validCommit}`;
 }
 
 function readTarString(buf: Buffer, offset: number, length: number): string {
@@ -199,8 +207,9 @@ export function extractSkillsFromTarGz(gzipped: Buffer): ReadonlyMap<string, rea
 
 export async function fetchScienceSkillsArchive(
 	archiveFetcher?: ScienceArchiveFetcher,
+	commitSha = SCIENCE_SKILLS_BASELINE_COMMIT,
 ): Promise<ReadonlyMap<string, readonly SafeSourceFile[]>> {
-	const url = defaultScienceArchiveUrl();
+	const url = defaultScienceArchiveUrl(commitSha);
 	const buf = archiveFetcher
 		? await archiveFetcher(url)
 		: (

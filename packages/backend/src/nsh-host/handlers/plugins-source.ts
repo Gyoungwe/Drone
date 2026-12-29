@@ -3,13 +3,18 @@ import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { hasControlChar } from "@gyoungwe/drone-contracts";
 import {
+	assertValidScienceCommit,
 	buildBuiltinPackManifest,
 	type DronePluginManifest,
 	getSciencePack,
 	materializeBuiltinPackFiles,
+	type PluginUpstreamMeta,
 	parsePluginManifestFromTree,
 	readSafeSourceTree,
 	type SafeSourceFile,
+	SCIENCE_SKILLS_BASELINE_COMMIT,
+	SCIENCE_SKILLS_DEFAULT_REF,
+	SCIENCE_SKILLS_REPO,
 	type ScienceArchiveFetcher,
 	type ScienceSkillFetcher,
 	validateSourceTreeEntries,
@@ -21,17 +26,21 @@ import {
 	isPrototypeKey,
 	isWithinDirectory,
 } from "./settings-guards";
-import { fetchRemoteSkillBundle } from "./skills-fetch";
+import { fetchRemoteSkillBundle, type SafeFetchOptions } from "./skills-fetch";
 import { isProtectedRoot } from "./workspace";
 
 export interface ResolvePluginSourceDeps {
 	readonly sciencePackFetcher?: ScienceSkillFetcher;
 	readonly scienceArchiveFetcher?: ScienceArchiveFetcher;
+	readonly upstreamFetchOpts?: SafeFetchOptions;
 }
 
 export interface ResolvePluginSourceOptions {
 	readonly allowOfflineDegrade?: boolean;
+	readonly targetCommit?: string;
 }
+
+const HEX_SHA_40_RE = /^[0-9a-f]{40}$/u;
 
 const GITHUB_OWNER_REPO_RE = /^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/u;
 const GITHUB_OWNER_REPO_REF_RE = /^[^/\s@]+\/[^/\s@]+@/u;
@@ -133,52 +142,98 @@ async function resolveSafeLocalPluginDir(rawPath: string, agentDir: string): Pro
 	return realRoot;
 }
 
+async function resolveBuiltinPluginSource(
+	ctx: NshHostContext,
+	builtinPack: NonNullable<ReturnType<typeof getSciencePack>>,
+	deps: ResolvePluginSourceDeps,
+	options: ResolvePluginSourceOptions,
+) {
+	const commitSha =
+		options.targetCommit !== undefined
+			? assertValidScienceCommit(options.targetCommit)
+			: SCIENCE_SKILLS_BASELINE_COMMIT;
+	const materialized = await materializeBuiltinPackFiles(ctx.agentDir, builtinPack, {
+		fetcher: deps.sciencePackFetcher,
+		archiveFetcher: deps.scienceArchiveFetcher,
+		commitSha,
+		allowOfflineDegrade: options.allowOfflineDegrade ?? false,
+	});
+	const manifest = buildBuiltinPackManifest(builtinPack);
+	const risks = materialized.degradedReason
+		? [
+				...manifest.risks,
+				{ severity: "warn" as const, code: "SCIENCE_SKILLS_OFFLINE", message: materialized.degradedReason },
+			]
+		: manifest.risks;
+	const upstream: PluginUpstreamMeta | undefined =
+		builtinPack.skills.length > 0
+			? { repo: SCIENCE_SKILLS_REPO, ref: SCIENCE_SKILLS_DEFAULT_REF, commitSha }
+			: undefined;
+	return { manifest: { ...manifest, risks }, files: materialized.files, ...(upstream ? { upstream } : {}) };
+}
+
+async function resolveRemotePluginSource(
+	remoteUrl: string,
+	subPackage: string | undefined,
+	deps: ResolvePluginSourceDeps,
+	options: ResolvePluginSourceOptions,
+) {
+	let pinnedUrl = remoteUrl;
+	if (options.targetCommit !== undefined) {
+		const cleanCommit = options.targetCommit.trim();
+		if (!HEX_SHA_40_RE.test(cleanCommit)) {
+			throw new NshHostError("INVALID_ARGS", `Invalid target commit SHA: ${options.targetCommit}`);
+		}
+		if (GITHUB_REPO_ROOT_URL_RE.test(remoteUrl)) {
+			pinnedUrl = `${remoteUrl.replace(/\.git\/?$/iu, "").replace(/\/+$/u, "")}/tree/${cleanCommit}`;
+		} else if (/^https:\/\/github\.com\/[^/]+\/[^/]+\/tree\/[^/]+/iu.test(remoteUrl)) {
+			pinnedUrl = remoteUrl.replace(
+				/^(https:\/\/github\.com\/[^/]+\/[^/]+\/tree\/)[^/]+/iu,
+				`$1${cleanCommit}`,
+			);
+		}
+	}
+	const bundle = await fetchRemoteSkillBundle(pinnedUrl, deps.upstreamFetchOpts);
+	const files = validateSourceTreeEntries(
+		bundle.files.map((f) => ({ relativePath: f.relativePath, content: f.content })),
+	);
+	const sourceKey = bundle.sourceRepo
+		? `github:${bundle.sourceRepo}${bundle.subdirPath && bundle.subdirPath !== "." ? `/${bundle.subdirPath}` : ""}`
+		: `remote:${bundle.sourceUrl}`;
+	const resolvedCommit = (bundle.commitSha ?? options.targetCommit)?.trim().toLowerCase();
+	const upstream: PluginUpstreamMeta | undefined =
+		bundle.sourceRepo && resolvedCommit
+			? {
+					repo: bundle.sourceRepo,
+					ref: bundle.ref && !HEX_SHA_40_RE.test(bundle.ref) ? bundle.ref : "HEAD",
+					...(bundle.subdirPath && bundle.subdirPath !== "." ? { subdirPath: bundle.subdirPath } : {}),
+					commitSha: resolvedCommit,
+				}
+			: undefined;
+	return {
+		manifest: parsePluginManifestFromTree({ sourceKind: "github", sourceKey, files, subPackage }),
+		files,
+		...(upstream ? { upstream } : {}),
+	};
+}
+
 export async function resolvePluginSource(
 	ctx: NshHostContext,
 	source: string,
 	subPackage?: string,
 	deps: ResolvePluginSourceDeps = {},
 	options: ResolvePluginSourceOptions = {},
-): Promise<{ readonly manifest: DronePluginManifest; readonly files: readonly SafeSourceFile[] }> {
+): Promise<{
+	readonly manifest: DronePluginManifest;
+	readonly files: readonly SafeSourceFile[];
+	readonly upstream?: PluginUpstreamMeta;
+}> {
 	const trimmed = source.trim();
 	if (!trimmed) throw new NshHostError("INVALID_ARGS", "Plugin source is required");
-
 	const builtinPack = getSciencePack(trimmed);
-	if (builtinPack) {
-		const materialized = await materializeBuiltinPackFiles(ctx.agentDir, builtinPack, {
-			fetcher: deps.sciencePackFetcher,
-			archiveFetcher: deps.scienceArchiveFetcher,
-			allowOfflineDegrade: options.allowOfflineDegrade ?? false,
-		});
-		const manifest = buildBuiltinPackManifest(builtinPack);
-		const risks = materialized.degradedReason
-			? [
-					...manifest.risks,
-					{
-						severity: "warn" as const,
-						code: "SCIENCE_SKILLS_OFFLINE",
-						message: materialized.degradedReason,
-					},
-				]
-			: manifest.risks;
-		return { manifest: { ...manifest, risks }, files: materialized.files };
-	}
-
+	if (builtinPack) return resolveBuiltinPluginSource(ctx, builtinPack, deps, options);
 	const remoteUrl = normalizeRemotePluginSource(trimmed, subPackage);
-	if (remoteUrl) {
-		const bundle = await fetchRemoteSkillBundle(remoteUrl);
-		const files = validateSourceTreeEntries(
-			bundle.files.map((f) => ({ relativePath: f.relativePath, content: f.content })),
-		);
-		const sourceKey = bundle.sourceRepo
-			? `github:${bundle.sourceRepo}${bundle.subdirPath && bundle.subdirPath !== "." ? `/${bundle.subdirPath}` : ""}`
-			: `remote:${bundle.sourceUrl}`;
-		return {
-			manifest: parsePluginManifestFromTree({ sourceKind: "github", sourceKey, files, subPackage }),
-			files,
-		};
-	}
-
+	if (remoteUrl) return resolveRemotePluginSource(remoteUrl, subPackage, deps, options);
 	const realRoot = await resolveSafeLocalPluginDir(trimmed, ctx.agentDir);
 	const files = await readSafeSourceTree(realRoot);
 	return {

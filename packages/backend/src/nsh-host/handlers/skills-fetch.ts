@@ -29,6 +29,7 @@ export interface SafeFetchOptions {
 	readonly maxBytes?: number;
 	readonly timeoutMs?: number;
 	readonly accept?: string;
+	readonly ifNoneMatch?: string;
 	readonly allowedHosts?: readonly string[];
 	readonly fetchImpl?: typeof fetch;
 	readonly lookupImpl?: DnsLookupFn;
@@ -126,7 +127,7 @@ async function assertSafeDns(hostname: string, lookupImpl?: DnsLookupFn): Promis
 export async function fetchSafeHttpsBuffer(
 	rawUrl: string,
 	options: SafeFetchOptions = {},
-): Promise<{ buffer: Buffer; url: string }> {
+): Promise<{ buffer: Buffer; url: string; status: number; etag?: string }> {
 	const maxBytes = options.maxBytes ?? MAX_REMOTE_API_BYTES;
 	const fetchImpl = options.fetchImpl ?? fetch;
 	const ghToken = readSafeGithubToken();
@@ -134,6 +135,7 @@ export async function fetchSafeHttpsBuffer(
 	const allowedHosts = options.allowedHosts?.map((h) => h.toLowerCase());
 	const baseHeaders: Record<string, string> = { "User-Agent": "Drone-NSH" };
 	if (options.accept) baseHeaders.Accept = options.accept;
+	if (options.ifNoneMatch) baseHeaders["If-None-Match"] = options.ifNoneMatch;
 	if (ghToken && start.origin === GITHUB_API_ORIGIN) baseHeaders.Authorization = `Bearer ${ghToken}`;
 
 	const safeFetcher: HttpsDownloadFetcher = async (url, init) => {
@@ -178,6 +180,11 @@ export async function fetchSafeHttpsBuffer(
 			missingLocationError: () => new NshHostError("NETWORK_ERROR", "Too many redirects"),
 			tooManyRedirectsError: () => new NshHostError("NETWORK_ERROR", "Too many redirects"),
 		});
+		const etag = response.headers?.get("etag")?.trim() || undefined;
+		if (response.status === 304) {
+			await response.body?.cancel().catch(() => undefined);
+			return { buffer: Buffer.alloc(0), url: url.href, status: 304, ...(etag ? { etag } : {}) };
+		}
 		if (!response.ok) {
 			await response.body?.cancel().catch(() => undefined);
 			throw new NshHostError("HTTP_ERROR", `HTTP ${response.status ?? 0} from ${url.hostname}`);
@@ -187,7 +194,7 @@ export async function fetchSafeHttpsBuffer(
 			maxBytes,
 			() => new NshHostError("RESPONSE_TOO_LARGE", `Remote response exceeds ${maxBytes} byte limit.`),
 		);
-		return { buffer, url: url.href };
+		return { buffer, url: url.href, status: response.status ?? 200, ...(etag ? { etag } : {}) };
 	} finally {
 		clearTimeout(timer);
 	}
