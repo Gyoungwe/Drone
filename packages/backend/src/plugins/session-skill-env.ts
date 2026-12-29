@@ -14,6 +14,17 @@ export interface HostPluginSecurityContext {
 	readonly injector: SecretInjector;
 	readonly redactor: SecretRedactor;
 	readonly registry: PluginRegistryStore;
+	readonly warmAccount?: (accountId: string) => Promise<void>;
+	readonly disposeMcpServer?: (serverId: string) => Promise<void>;
+	readonly reloadMcpSessions?: (cwd?: string) => Promise<unknown>;
+	readonly emitAccountsChanged?: (payload: {
+		readonly scope: "global" | "project";
+		readonly revision: number;
+		readonly provider?: string;
+		readonly accountId?: string;
+		readonly grantId?: string;
+		readonly status?: "active" | "revoked";
+	}) => void;
 }
 
 export interface SessionSkillEnvResult {

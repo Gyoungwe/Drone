@@ -1,5 +1,14 @@
 import { createHmac } from "node:crypto";
 import { join } from "node:path";
+import type {
+	ApprovalScenario,
+	ApproveActionOptionPayload,
+	ContextualApprovalOption,
+	ContextualDecisionEffect,
+	PermissionCredentialConsumer,
+	PermissionCredentialContext,
+	PermissionResourceProposalContext,
+} from "../nsh-protocol/types-approval.ts";
 import type { PermissionMode } from "./config.ts";
 import type { McpToolPolicyMeta } from "./mcp-policy.ts";
 import { matchTextFor } from "./pattern.ts";
@@ -13,6 +22,15 @@ export * from "./irreversible.ts";
 export * from "./mcp-policy.ts";
 export * from "./pattern.ts";
 export * from "./taint-tier.ts";
+export type {
+	ApprovalScenario,
+	ApproveActionOptionPayload,
+	ContextualApprovalOption,
+	ContextualDecisionEffect,
+	PermissionCredentialConsumer,
+	PermissionCredentialContext,
+	PermissionResourceProposalContext,
+};
 export interface PermissionAuditEntry {
 	/** ISO 时间 */
 	t: string;
@@ -36,10 +54,32 @@ export function permissionAuditPath(agentDir: string): string {
 
 export type PermissionRequestKind = "path" | "command" | "bot-definition" | "other";
 
+export interface PermissionContextualOutcome {
+	readonly allowed: boolean;
+	readonly optionId?: string;
+	readonly effect?: ContextualDecisionEffect;
+	readonly feedback?: string;
+	readonly extraConsumerIds?: readonly string[];
+}
+
 export interface PermissionRequestMeta {
 	kind: PermissionRequestKind;
 	explicit?: boolean;
 	sessionOnly?: boolean;
+	scenario?: ApprovalScenario;
+	intentSummary?: string;
+	options?: readonly ContextualApprovalOption[];
+	allowDenyFeedback?: boolean;
+	credentialContext?: PermissionCredentialContext;
+	resourceProposalContext?: PermissionResourceProposalContext;
+	mcpServer?: string;
+	mcpTool?: string;
+	mcpReadOnly?: boolean;
+	irreversible?: boolean;
+	protectedWrite?: boolean;
+	projectName?: string;
+	/** In-process non-wire callback receiving contextual selection or user deny feedback. */
+	onContextualOutcome?: (outcome: PermissionContextualOutcome) => void;
 }
 
 export type PermissionConfirm = (

@@ -6,6 +6,7 @@ import { createVaultCredentialProvider, hostNeedsSsh2 } from "../../compute/ssh-
 import { mapSharedComputeJob } from "../events-bridge";
 import { privateState } from "../state";
 import {
+	type ApproveActionOptionPayload,
 	type ComputeHostAuthType,
 	type ComputeJob,
 	type NshHostContext,
@@ -167,22 +168,97 @@ function createComputeOps(ctx: NshHostContext): Record<string, RpcHandler> {
 	};
 }
 
+function parseContextualOptionPayload(raw: unknown): ApproveActionOptionPayload | null {
+	if (raw === undefined || typeof raw === "string") return null;
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+		throw new NshHostError("INVALID_ARGS", "Invalid permission decision");
+	}
+	const rec = raw as Record<string, unknown>;
+	if (
+		typeof rec.optionId !== "string" ||
+		!rec.optionId.trim() ||
+		rec.optionId.length > 128 ||
+		hasControlChar(rec.optionId)
+	) {
+		throw new NshHostError("INVALID_ARGS", "Invalid approval optionId");
+	}
+	if (rec.feedback !== undefined) {
+		if (
+			typeof rec.feedback !== "string" ||
+			rec.feedback.length > 2000 ||
+			hasControlChar(rec.feedback, { allowTabNewline: true })
+		) {
+			throw new NshHostError("INVALID_ARGS", "Invalid approval feedback");
+		}
+	}
+	if (
+		rec.extraConsumerIds !== undefined &&
+		(!Array.isArray(rec.extraConsumerIds) ||
+			rec.extraConsumerIds.length > 32 ||
+			!rec.extraConsumerIds.every(
+				(item) => typeof item === "string" && item.length > 0 && item.length <= 128 && !hasControlChar(item),
+			))
+	) {
+		throw new NshHostError("INVALID_ARGS", "Invalid extraConsumerIds");
+	}
+	// Security invariant: NEVER read client-supplied effect or scopeSummary.
+	return {
+		optionId: rec.optionId.trim(),
+		...(typeof rec.feedback === "string" ? { feedback: rec.feedback } : {}),
+		...(Array.isArray(rec.extraConsumerIds) ? { extraConsumerIds: rec.extraConsumerIds } : {}),
+	};
+}
+
+function resolveTrustApproval(
+	ctx: NshHostContext,
+	requestId: string,
+	rawDecision: unknown,
+	contextual: ApproveActionOptionPayload | null,
+): boolean {
+	const sessions = ctx.backend.sessions;
+	const trust = sessions?.listPendingTrusts?.().find((t) => t.id === requestId);
+	if (!trust || !sessions) return false;
+	const decision: PermissionDecision = contextual
+		? contextual.optionId === "trust" || contextual.optionId === "allow_always"
+			? "always"
+			: contextual.optionId === "deny"
+				? "deny"
+				: (() => {
+						throw new NshHostError("INVALID_ARGS", "Project trust needs explicit trust or deny option");
+					})()
+		: (String(rawDecision ?? "deny") as PermissionDecision);
+	const index = trust.options.findIndex((o) => o.key === (decision === "always" ? "trust" : "deny"));
+	if (index < 0 || !(decision === "deny" || decision === "always"))
+		throw new NshHostError("INVALID_ARGS", "Project trust needs explicit always or deny");
+	sessions.respondTrust(requestId, index);
+	ctx.emitEvent({ type: "permission_resolved", requestId, decision });
+	return true;
+}
+
 function createApprovalOps(ctx: NshHostContext): Record<string, RpcHandler> {
 	return {
 		"ops.approveAction": async (rawRequestId, rawDecision): Promise<void> => {
 			const requestId = String(rawRequestId ?? "");
-			const decision = String(rawDecision ?? "deny") as PermissionDecision;
-			const answer = mapPermissionDecision(decision);
-			const sessions = ctx.backend.sessions;
-			const trust = sessions?.listPendingTrusts?.().find((t) => t.id === requestId);
-			if (trust && sessions) {
-				const index = trust.options.findIndex((o) => o.key === (decision === "always" ? "trust" : "deny"));
-				if (index < 0 || !(decision === "deny" || decision === "always"))
-					throw new NshHostError("INVALID_ARGS", "Project trust needs explicit always or deny");
-				sessions.respondTrust(requestId, index);
-				ctx.emitEvent({ type: "permission_resolved", requestId, decision });
+			const contextual = parseContextualOptionPayload(rawDecision);
+			if (resolveTrustApproval(ctx, requestId, rawDecision, contextual)) return;
+			if (contextual) {
+				const approvals = ctx.backend.approvals;
+				if (!approvals) throw new NshHostError("NOT_FOUND", "Approval expired");
+				const result = approvals.respondContextual(requestId, contextual);
+				if (!result.ok) throw new NshHostError(result.code, result.error);
+				ctx.telemetry?.notePermissionDecision?.(requestId, result.decision.allowed);
+				ctx.telemetry?.clearPermissionDecision?.(requestId);
+				if (!approvals.onResolved) {
+					ctx.emitEvent({
+						type: "permission_resolved",
+						requestId,
+						decision: result.decision.wireDecision,
+					});
+				}
 				return;
 			}
+			const decision = String(rawDecision ?? "deny") as PermissionDecision;
+			const answer = mapPermissionDecision(decision);
 			ctx.telemetry?.notePermissionDecision?.(requestId, decision !== "deny");
 			let resolved: string | undefined;
 			try {

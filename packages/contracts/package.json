@@ -14,6 +14,7 @@
 		"./json-utils": "./src/json-utils.ts",
 		"./nsh-protocol": "./src/nsh-protocol/index.ts",
 		"./nsh-protocol/shared-types": "./src/nsh-protocol/shared-types.ts",
+		"./nsh-protocol/types-approval": "./src/nsh-protocol/types-approval.ts",
 		"./permissions": "./src/permissions/index.ts",
 		"./memory-sanitize": "./src/router/memory-sanitize.ts",
 		"./recall-filter": "./src/router/recall-filter.ts",

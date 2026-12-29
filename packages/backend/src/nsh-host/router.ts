@@ -172,6 +172,10 @@ function wireHostPluginAccountDeps(ctx: NshHostContext) {
 		injector: pluginSecurityRuntime.injector,
 		redactor: pluginSecurityRuntime.redactor,
 		registry: new PluginRegistryStore(ctx.agentDir),
+		warmAccount: (accountId) => pluginSecurityRuntime.warmAccount(accountId),
+		disposeMcpServer: (serverId) => hostMcpTransportPool.disposeServer(serverId),
+		reloadMcpSessions: (cwd) => ctx.backend.sessions?.reloadMcpSessions?.(cwd) ?? Promise.resolve(undefined),
+		emitAccountsChanged: (payload) => ctx.emitEvent({ type: "accounts.changed", ...payload }),
 	});
 	ctx.onClose?.(() => {
 		unregisterSkillSecurity();

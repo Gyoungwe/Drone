@@ -8,6 +8,7 @@ import type { BackendServices } from "../create-backend";
 import { subscribeLabTaskUpdated, subscribeMemoryGroomSuggested } from "../extensions/host-ui-event-bridges";
 import type { SessionActivityTracker } from "./activity-classifier";
 import type {
+	AskQuestionOption,
 	AskRequest,
 	DroneEvent,
 	PermissionDecision,
@@ -17,17 +18,87 @@ import type {
 
 const SCHEDULE_RUN_KINDS = new Set<DispatchEvent["kind"]>(["started", "completed", "failed", "skipped"]);
 
+const VALID_ASK_KINDS = new Set<NonNullable<AskRequest["kind"]>>(["clarification", "authorization"]);
+const VALID_ASK_CONFIDENCE = new Set<"high" | "medium" | "low">(["high", "medium", "low"]);
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+	return Boolean(value && typeof value === "object" && !Array.isArray(value));
+}
+
+function mapAskOption(raw: unknown): AskQuestionOption | null {
+	if (typeof raw === "string") return raw.length > 0 ? raw : null;
+	if (!isPlainRecord(raw)) return null;
+	const label = typeof raw.label === "string" ? raw.label : "";
+	if (!label) return null;
+	const description = typeof raw.description === "string" && raw.description ? raw.description : undefined;
+	const recommended = raw.recommended === true;
+	if (!description && !recommended) return label;
+	return {
+		label,
+		...(description ? { description } : {}),
+		...(recommended ? { recommended: true } : {}),
+	};
+}
+
+function mapAskSource(raw: unknown): AskRequest["source"] | undefined {
+	if (!isPlainRecord(raw)) return undefined;
+	const botName = typeof raw.botName === "string" ? raw.botName.trim() : "";
+	if (!botName) return undefined;
+	const taskSummary = typeof raw.taskSummary === "string" && raw.taskSummary ? raw.taskSummary : undefined;
+	return { botName, ...(taskSummary ? { taskSummary } : {}) };
+}
+
+function mapAskRecommendation(raw: unknown): AskRequest["questions"][number]["recommendation"] | undefined {
+	if (!isPlainRecord(raw)) return undefined;
+	const value = typeof raw.value === "string" ? raw.value : "";
+	const reason = typeof raw.reason === "string" ? raw.reason : "";
+	if (!value || !reason) return undefined;
+	const confidence =
+		typeof raw.confidence === "string" &&
+		VALID_ASK_CONFIDENCE.has(raw.confidence as "high" | "medium" | "low")
+			? (raw.confidence as "high" | "medium" | "low")
+			: undefined;
+	const basedOn = Array.isArray(raw.basedOn)
+		? raw.basedOn.filter((item): item is string => typeof item === "string" && item.length > 0)
+		: undefined;
+	return {
+		value,
+		reason,
+		...(confidence ? { confidence } : {}),
+		...(basedOn && basedOn.length > 0 ? { basedOn } : {}),
+	};
+}
+
 export function mapAskRequest(req: SharedAskRequest): AskRequest {
+	const rawQuestions = Array.isArray(req.questions) ? req.questions : [];
+	const questions = rawQuestions
+		.filter((q): q is SharedAskRequest["questions"][number] => isPlainRecord(q))
+		.map((q) => {
+			const rawOpts = Array.isArray(q.options) ? q.options : [];
+			const options = rawOpts.map(mapAskOption).filter((opt): opt is AskQuestionOption => opt !== null);
+			const recommendation = mapAskRecommendation(q.recommendation);
+			return {
+				id: typeof q.id === "string" ? q.id : "",
+				prompt: typeof q.prompt === "string" ? q.prompt : "",
+				options,
+				multiSelect: q.type === "multi",
+				...(recommendation ? { recommendation } : {}),
+				...(typeof q.allowCustomText === "boolean" ? { allowCustomText: q.allowCustomText } : {}),
+			};
+		});
+	const kind =
+		typeof req.kind === "string" && VALID_ASK_KINDS.has(req.kind as NonNullable<AskRequest["kind"]>)
+			? (req.kind as NonNullable<AskRequest["kind"]>)
+			: undefined;
+	const source = mapAskSource(req.source);
+	const title = typeof req.title === "string" && req.title ? req.title : questions[0]?.prompt || "Question";
 	return {
 		requestId: req.id,
 		sessionId: req.sessionId,
-		title: req.title ?? req.questions[0]?.prompt ?? "Question",
-		questions: req.questions.map((q) => ({
-			id: q.id,
-			prompt: q.prompt,
-			options: q.options.map((opt) => opt.label),
-			multiSelect: q.type === "multi",
-		})),
+		title,
+		...(kind ? { kind } : {}),
+		...(source ? { source } : {}),
+		questions,
 	};
 }
 
@@ -37,17 +108,32 @@ export function mapResolvedDecision(res: SharedPermissionResolved): PermissionDe
 	return res.answer === "allowSession" ? "session" : "once";
 }
 
+function resolvePermissionRisk(req: SharedPermissionRequest): PermissionRequest["risk"] {
+	if (req.scenario === "credential_grant") return "low";
+	if (req.scenario === "bash_irreversible" || req.scenario === "protected_write") return "high";
+	if ((req.scenario === "mcp_read" || req.scenario === "bash_read") && !req.sessionOnly && !req.explicit) {
+		return "low";
+	}
+	return req.kind === "command" || req.sessionOnly === true ? "high" : "medium";
+}
+
 export function mapPermissionRequest(req: SharedPermissionRequest): PermissionRequest {
 	return {
 		requestId: req.id,
 		sessionId: req.sessionId,
 		action: req.kind ?? "tool",
 		subject: req.title,
-		risk: req.kind === "command" || req.sessionOnly === true ? "high" : "medium",
+		risk: resolvePermissionRisk(req),
 		sessionOnly: req.sessionOnly,
 		explicit: req.explicit,
 		sessionScope: req.sessionScope,
 		notes: typeof req.message === "string" ? req.message : undefined,
+		...(req.scenario ? { scenario: req.scenario } : {}),
+		...(req.intentSummary ? { intentSummary: req.intentSummary } : {}),
+		...(req.options ? { options: req.options } : {}),
+		...(req.allowDenyFeedback !== undefined ? { allowDenyFeedback: req.allowDenyFeedback } : {}),
+		...(req.credentialContext ? { credentialContext: req.credentialContext } : {}),
+		...(req.resourceProposalContext ? { resourceProposalContext: req.resourceProposalContext } : {}),
 	};
 }
 
