@@ -19,6 +19,10 @@ import { gateSearchableCatalog } from "./turn-gate.ts";
 /** Deferred domain tools automatically unlocked when a turn routes into the matching domain. */
 export const DOMAIN_AUTO_UNLOCK_TOOLS: Readonly<Record<string, readonly string[]>> = {
 	"figures-presentation": SLIDES_TOOLS,
+	"data-compute": ["bio_environment", "ssh_hosts"],
+	"literature-web": ["literature_search", "citation_verify"],
+	"knowledge-base": ["knowledge_search", "knowledge_status"],
+	"writing-review": ["evidence_validate_manifest"],
 };
 
 /** Detect whether `cwd` itself is a Slide Studio deck directory (`.drone-history/manifest.json` or `svg_output/*.svg`). */
@@ -123,8 +127,9 @@ function readExplicitSkills(hint: RoutedHint): string[] {
 function shouldUnlock(hint: RoutedHint, domains: readonly string[]): boolean {
 	const explicit = hint.details.explicitCapabilityRequest === true;
 	const confidence = hint.details.confidence;
-	const confidentSingleDomain = domains.length === 1 && typeof confidence === "number" && confidence >= 0.8;
-	return domains.length > 0 && (explicit || confidentSingleDomain || readExplicitSkills(hint).length > 0);
+	const confidentMatchedDomains =
+		domains.length >= 1 && domains.length <= 2 && typeof confidence === "number" && confidence >= 0.8;
+	return domains.length > 0 && (explicit || confidentMatchedDomains || readExplicitSkills(hint).length > 0);
 }
 
 function reportLoadedCapabilities(
@@ -157,13 +162,12 @@ function pickSyncSkills(
 		});
 		return { skills: res.skills.map((entry) => entry.name), prefiltered: true };
 	}
+	const allowedExplicit = explicitSkills.filter((name) =>
+		entries.some((e) => e.kind === "skill" && e.name === name),
+	);
+	const ranked = rankSkills(entries, { domains, query, maxSkills: 2 }).map((entry) => entry.name);
 	return {
-		skills: [
-			...new Set([
-				...explicitSkills.filter((name) => entries.some((e) => e.kind === "skill" && e.name === name)),
-				...rankSkills(entries, { domains, query, maxSkills: 2 }).map((entry) => entry.name),
-			]),
-		],
+		skills: [...new Set([...allowedExplicit, ...ranked])].slice(0, MAX_TURN_DISCLOSED_SKILLS),
 		prefiltered: false,
 	};
 }
@@ -186,16 +190,13 @@ function applyUnlockSelection(
 	const missingExplicit = explicitSkills.filter(
 		(name) => !existingSkills.has(name) && entries.some((e) => e.kind === "skill" && e.name === name),
 	);
+	const useSelected = selected.prefiltered || explicitSkills.length > 0;
 	const record =
 		newDomains.length || missingExplicit.length
 			? expandDomains(pi, entries, newDomains.length ? newDomains : domains, "auto", {
 					query,
-					maxSkills: selected.prefiltered ? selected.skills.length : 2,
-					...(selected.prefiltered
-						? { explicitSkills: selected.skills }
-						: explicitSkills.length
-							? { explicitSkills }
-							: {}),
+					maxSkills: useSelected ? Math.max(1, selected.skills.length) : 2,
+					...(useSelected && selected.skills.length ? { explicitSkills: selected.skills } : {}),
 				})
 			: undefined;
 	const skills = [

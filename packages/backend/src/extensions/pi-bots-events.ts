@@ -1,3 +1,5 @@
+export const PI_BOTS_BATCH_SETTLED_TOPIC = "pi-bots:batch.settled/v1" as const;
+
 export const PI_BOTS_EVENTS = Object.freeze({
 	bundledVerify: "pi-bots:bundled.verify/v1",
 	approvalConfirm: "pi-bots:approval.confirm/v1",
@@ -14,6 +16,5 @@ export const PI_BOTS_EVENTS = Object.freeze({
 	sessionCompacted: "pi-bots:session.compacted/v1",
 	budgetSoftLimit: "pi-bots:budget.soft_limit/v1",
 	budgetExtension: "pi-bots:budget.extension/v1",
-	batchRegister: "pi-bots:batch.register/v1",
-	batchHeartbeat: "pi-bots:batch.heartbeat/v1",
+	batchSettled: PI_BOTS_BATCH_SETTLED_TOPIC,
 });

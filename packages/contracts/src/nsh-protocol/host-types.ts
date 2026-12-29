@@ -23,7 +23,11 @@ import type { ComputerUseProgressEvent, NshComputerUseRpcMethods } from "./types
 import type { ChatInlineImage } from "./types-inline-media.ts";
 import type { KnowledgeActivityEvent, NshKnowledgeRpcMethods } from "./types-knowledge.ts";
 import type { LocalEmbedProgressEvent, NshLocalEmbedRpcMethods } from "./types-local-embed.ts";
-import type { MemoryLedgerChangedEvent, NshMemoryLifecycleRpcMethods } from "./types-memory.ts";
+import type {
+	MemoryGroomSuggestedEvent,
+	MemoryLedgerChangedEvent,
+	NshMemoryLifecycleRpcMethods,
+} from "./types-memory.ts";
 import type { AccountsChangedEvent, NshPluginAccountsRpcMethods } from "./types-plugin-accounts.ts";
 import type {
 	NshPluginsRpcMethods,
@@ -324,6 +328,7 @@ export type DroneEvent =
 	| SlideDeckUpdatedEvent
 	| SlideRuntimeProgressEvent
 	| MemoryLedgerChangedEvent
+	| MemoryGroomSuggestedEvent
 	| KnowledgeActivityEvent
 	| RemoteBindingUpdatedEvent
 	| PluginsChangedEvent

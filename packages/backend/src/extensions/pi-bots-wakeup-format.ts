@@ -1,4 +1,6 @@
 import {
+	CONTROL_CHAR_ALLOW_TAB_NEWLINE_RE,
+	hasControlChar,
 	redactSecrets,
 	resolveTrustTier,
 	sanitizeUntrustedText,
@@ -151,4 +153,56 @@ export function formatWakeupSummary(
 			: tailText.slice(0, Math.max(0, bodyBudget - usedBeforeTail));
 	const body = `${headerText}${summaryLine ? `\n${summaryLine}` : ""}${assembledTail}`.slice(0, bodyBudget);
 	return `${body}\n${instruction}`.slice(0, WAKEUP_SUMMARY_MAX_CHARS);
+}
+
+const BATCH_CTRL_RE = new RegExp(CONTROL_CHAR_ALLOW_TAB_NEWLINE_RE.source, "gu");
+
+export interface ParsedBatchSettledEvent {
+	readonly batchId: string;
+	readonly parentSessionId: string;
+	readonly key: string;
+	readonly summary: string;
+	readonly untrusted: boolean;
+	readonly claim?: () => void;
+}
+
+export function parseBatchSettledEvent(value: unknown): ParsedBatchSettledEvent | undefined {
+	try {
+		if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+		const r = value as Record<string, unknown>;
+		const own = (k: string) => (Object.hasOwn(r, k) ? r[k] : undefined);
+		const id = (k: string) => {
+			const v = own(k);
+			return typeof v === "string" && v.trim() && v.trim().length <= 256 && !hasControlChar(v)
+				? v.trim()
+				: undefined;
+		};
+		const [batchId, parentSessionId, key, rawSummary] = [
+			id("batchId"),
+			id("parentSessionId"),
+			id("key"),
+			own("summary"),
+		];
+		if (own("v") !== 1 || !batchId || !parentSessionId || !key || typeof rawSummary !== "string")
+			return undefined;
+		const rawClaim = own("claim");
+		const trustTier = own("trustTier");
+		return {
+			batchId,
+			parentSessionId,
+			key,
+			summary: rawSummary,
+			untrusted: own("tainted") === true || (typeof trustTier === "string" && trustTier !== "internal"),
+			claim: typeof rawClaim === "function" ? (rawClaim as () => void) : undefined,
+		};
+	} catch {
+		return undefined;
+	}
+}
+
+export function sanitizeBatchSummary(raw: string, untrusted: boolean): string | undefined {
+	const cleaned = safeWakeupText(raw.replaceAll(BATCH_CTRL_RE, ""), 4000);
+	if (!cleaned) return undefined;
+	if (!untrusted) return cleaned;
+	return `${UNTRUSTED_DATA_START}\n${sanitizeUntrustedText(cleaned).slice(0, 3900)}\n${UNTRUSTED_DATA_END}`;
 }

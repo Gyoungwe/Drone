@@ -101,6 +101,11 @@ export interface FigureRecipeLexicalMatch {
 	readonly skill?: typeof FIGURE_RECIPE_SKILL;
 }
 
+/** True when the prompt explicitly asks to extract/apply a plotting aesthetic recipe or reference figure style. */
+export function isExplicitFigureRecipeCue(text: string): boolean {
+	return FIGURE_RECIPE_STRONG_RE.test(text);
+}
+
 /** Matches plotting aesthetic recipe and reference-figure cues to plotting + knowledge domains and skill. */
 export function matchFigureRecipeLexical(text: string): FigureRecipeLexicalMatch {
 	if (FIGURE_RECIPE_STRONG_RE.test(text) || FIGURE_RECIPE_CHART_RE.test(text)) {

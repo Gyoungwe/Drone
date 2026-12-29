@@ -214,6 +214,13 @@ export interface MemoryLedgerChangedEvent {
 	readonly activityId?: string;
 }
 
+export interface MemoryGroomSuggestedEvent {
+	readonly type: "memory_groom_suggested";
+	readonly projectCwd: string;
+	readonly applicableCount: number;
+	readonly suggestedAt: number;
+}
+
 export interface ListCoreProfileInput {
 	readonly projectCwd?: string;
 }

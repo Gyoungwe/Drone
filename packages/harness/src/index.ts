@@ -30,10 +30,9 @@ export * from "./compaction/index.ts";
 export * from "./custom-override/index.ts";
 export {
 	DELIVER_TOOL,
-	DELIVERY_CHECK_CHANNEL,
-	type DeliveryCheckRequest,
-	type DeliveryCheckResponse,
 	makeDeliverFilesTool,
+	PI_BOTS_HANDOFF_QUERY_CHANNEL,
+	PI_BOTS_HANDOFF_VERIFY_CHANNEL,
 	registerDeliverFiles,
 } from "./deliver-files/index.ts";
 export {

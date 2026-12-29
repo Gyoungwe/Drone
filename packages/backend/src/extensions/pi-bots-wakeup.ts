@@ -8,13 +8,15 @@ import { notifyBatchProgress, wakeParentWithBatch } from "../services/child-batc
 import type { SessionRegistry } from "../session/registry";
 import type { EventBus } from "../session-engine/sdk";
 import { getChildEventCaller } from "./child-event-bus";
-import { PI_BOTS_EVENTS } from "./pi-bots-events";
+import { PI_BOTS_BATCH_SETTLED_TOPIC, PI_BOTS_EVENTS } from "./pi-bots-events";
 import type { PiBotsHandoffRecord, PiBotsRunRecord } from "./pi-bots-store";
 import {
 	formatWakeupSummary,
+	parseBatchSettledEvent,
 	type ReceiptVerification,
 	resolveWakeupTrustTier,
 	safeWakeupText as safeText,
+	sanitizeBatchSummary,
 } from "./pi-bots-wakeup-format";
 
 type RunEvent = {
@@ -181,6 +183,7 @@ interface SeenRunProgress {
 interface SettledWakeupState {
 	readonly inFlight: Set<string>;
 	readonly accepted: Set<string>;
+	readonly hostManagedBatches: Set<string>;
 }
 
 function normalizeActivitySeq(value: unknown): number {
@@ -248,8 +251,61 @@ async function handleRunEvent(
 		const lifecycle = snapshot ? Object.assign(base, { receiptSnapshot: snapshot }) : base;
 		deps.emitSessionEvent(parentId, lifecycle);
 	}
+	const runBatchId =
+		typeof run.batchId === "string" && run.batchId.trim()
+			? run.batchId.trim()
+			: typeof run.batchRootRunId === "string" && run.batchRootRunId.trim()
+				? run.batchRootRunId.trim()
+				: undefined;
+	if (runBatchId) settledState.hostManagedBatches.add(runBatchId);
 	if (!settled) return notifyBatchProgress(deps, parentId, run);
 	await dispatchSettledWakeup(deps, parentId, run, verified, settledState);
+}
+
+function safeClaim(claim?: () => void): void {
+	try {
+		claim?.();
+	} catch {
+		/* isolate throwing claim callback */
+	}
+}
+
+async function handleBatchSettledEvent(
+	deps: LifecycleDeps,
+	raw: unknown,
+	settledState: SettledWakeupState,
+): Promise<void> {
+	const event = parseBatchSettledEvent(raw);
+	if (!event) return;
+	const boundId = deps.boundSessionId?.();
+	if (!boundId) return;
+	const caller = getChildEventCaller(raw);
+	if (caller) {
+		if (caller !== event.parentSessionId) return;
+		const live = deps.registry?.get(caller);
+		if (deps.registry && (live?.sessionKind !== "subagent" || live.readOnly)) return;
+	} else if (boundId !== event.parentSessionId) {
+		return;
+	}
+	if (settledState.hostManagedBatches.has(event.batchId)) {
+		safeClaim(event.claim);
+		return;
+	}
+	if (!deps.wakeParentSession) return;
+	const summary = sanitizeBatchSummary(event.summary, event.untrusted);
+	if (!summary) return;
+	if (settledState.accepted.has(event.key) || settledState.inFlight.has(event.key)) {
+		safeClaim(event.claim);
+		return;
+	}
+	safeClaim(event.claim);
+	settledState.inFlight.add(event.key);
+	try {
+		const accepted = await deps.wakeParentSession(event.parentSessionId, event.key, summary);
+		if (accepted) settledState.accepted.add(event.key);
+	} finally {
+		settledState.inFlight.delete(event.key);
+	}
 }
 
 async function dispatchSettledWakeup(
@@ -298,7 +354,11 @@ async function dispatchSettledWakeup(
 /** Verify pi-bots event claims against the authoritative run store, then project and wake once. */
 export function attachPiBotsRunLifecycle(bus: EventBus, deps: LifecycleDeps): () => void {
 	const seenState = new Map<string, SeenRunProgress>();
-	const settledState: SettledWakeupState = { inFlight: new Set<string>(), accepted: new Set<string>() };
+	const settledState: SettledWakeupState = {
+		inFlight: new Set<string>(),
+		accepted: new Set<string>(),
+		hostManagedBatches: new Set<string>(),
+	};
 	let attached = true;
 	const handle = (raw: unknown, settled: boolean) => {
 		void handleRunEvent(deps, raw, settled, seenState, settledState).catch((error: unknown) => {
@@ -307,9 +367,18 @@ export function attachPiBotsRunLifecycle(bus: EventBus, deps: LifecycleDeps): ()
 	};
 	const offState = bus.on(PI_BOTS_EVENTS.runState, (raw) => handle(raw, false));
 	const offSettled = bus.on(PI_BOTS_EVENTS.runSettled, (raw) => handle(raw, true));
+	const offBatchSettled = bus.on(PI_BOTS_BATCH_SETTLED_TOPIC, (raw) => {
+		void handleBatchSettledEvent(deps, raw, settledState).catch((error: unknown) => {
+			if (attached) log.error("pi-bots batch.settled event rejected", error);
+		});
+	});
 	return () => {
 		attached = false;
 		offState();
 		offSettled();
+		offBatchSettled();
+		settledState.hostManagedBatches.clear();
+		settledState.accepted.clear();
+		settledState.inFlight.clear();
 	};
 }

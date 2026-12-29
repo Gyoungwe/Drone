@@ -13,20 +13,15 @@ export const DRONE_FAM_RE = /^(?:slide|harness|channel|deliver|capability|comput
 export const ALL_FAM_RE =
 	/^(?:research|knowledge|evidence|analysis|discovery|inquiry|experiment|provenance|studio|slide|bot|item|channel|harness|compute|bio|ssh|task|omics|literature|citation|citations|dataset|web|fetch|connector|deliver|capability|memory|ask|subagent|workbench|drone)_/;
 export const CROSS_REPO_DRONE = new Set(["drone:literature/lookup-text/v1", "drone:memory-conflict/v1"]);
+// Documented optional extension hooks / intentional one-way broadcasts (including `pi-lab-tools:task.remote/v1`,
+// which falls back transparently to registered `ssh_hosts` with `executionMode: "direct_ssh"` and `remote-policy/v1`).
 export const INTENTIONAL_UNPAIRED_EVENTS = new Set(
-	`drone:capability-index/contribute/v1 drone:files-delivered/v1 drone:harness/local-embed/v1 drone:harness/memory-access/v1 drone:harness/skill-vector-scorer/v1 drone:harness/turn-gate-policy/v1 drone:memory-ledger-changed/v1 drone:permission.mode/v1 drone:permission.state/v1 pi-bots:plan.human-confirm/v1 pi-bots:agents.dirs/v1 pi-bots:bot.receipt/v1 pi-bots:candidate.adopt/v1 pi-bots:handoff-recorded/v1 pi-bots:handoff.query/v1 pi-bots:handoff.verify/v1 pi-core:journal.reconciled pi-core:memory.activity.v1 pi-core:memory.changed pi-core:memory.groom.preview pi-core:memory.groom.suggested pi-evidence:capture/v1 pi-knowledge:credential pi-knowledge:host.context-evicted pi-knowledge:read pi-lab-tools:ssh-download/v1 pi-lab-tools:ssh-upload/v1 pi-lab-tools:task.updated/v1 pi-research:host.context-evicted pi-research:read`.split(
+	`drone:capability-index/contribute/v1 drone:files-delivered/v1 drone:harness/turn-gate-policy/v1 drone:memory-ledger-changed/v1 drone:permission.mode/v1 drone:permission.state/v1 pi-bots:plan.human-confirm/v1 pi-bots:bot.message/v1 pi-bots:bot.receipt/v1 pi-bots:budget.soft_limit/v1 pi-bots:handoff-recorded/v1 pi-core:journal.reconciled pi-core:memory.activity.v1 pi-core:memory.changed pi-core:memory.groom.preview pi-evidence:capture/v1 pi-knowledge:credential pi-knowledge:host.context-evicted pi-knowledge:read pi-lab-tools:ssh-download/v1 pi-lab-tools:ssh-upload/v1 pi-lab-tools:task.remote/v1 pi-research:host.context-evicted pi-research:read`.split(
 		" ",
 	),
 );
-// Stage 2 TODO: fix/retire these broken bridges and delete every entry below.
-export const STAGE2_KNOWN_BROKEN_EVENTS_TODO = new Set(
-	`drone:delivery-check/v1 pi-bots:plan.freeze/v1 pi-bots:batch.settled/v1 pi-knowledge:local-embed/v1 pi-lab-tools:task.remote/v1`.split(
-		" ",
-	),
-);
-// Stage 2 TODO: sidecar citations_*/dataset_* receive explicit domain.* namespaces in Stage 2.
 export const EXEMPT_INTERNAL_DEFERRED = new Set(
-	`harness_inspect harness_propose_edit harness_apply_override harness_reset harness_recall read_tool_output channel_subscribe channel_unsubscribe channel_post channel_list item_open item_update item_note item_close item_list item_show bot_wait bot_propose bot_send bot_reply subagent_control handoff_candidates workbench_status compute_rerun compute_sandbox_run capability_acquire studio_check studio_verify studio_import studio_distill_skill research_plan citations_load_audit citations_get_state dataset_open_run dataset_get_progress dataset_get_state dataset_update_run dataset_clear_run dataset_set_view`.split(
+	`harness_inspect harness_propose_edit harness_apply_override harness_reset harness_recall read_tool_output channel_subscribe channel_unsubscribe channel_post channel_list item_open item_update item_note item_close item_list item_show bot_wait bot_propose bot_send bot_reply subagent_control handoff_candidates workbench_status compute_rerun compute_sandbox_run capability_acquire studio_check studio_verify studio_import studio_distill_skill research_plan`.split(
 		" ",
 	),
 );
@@ -124,20 +119,38 @@ export function scanEvents(roots) {
 	const consts = new Map();
 	const emits = new Map();
 	const ons = new Map();
-	for (const f of files)
-		for (const m of readFileSync(f, "utf8").matchAll(
-			/\b([A-Z][A-Z0-9_]+)\s*=\s*["']((?:pi-[a-z-]+|drone):[a-z0-9_./:-]+)["']/g,
-		))
-			consts.set(m[1], m[2]);
+	const objRefs = [];
 	for (const f of files) {
-		for (const m of readFileSync(f, "utf8").matchAll(
-			/(?:events|bus|eventBus)\??\.(emit|on)\(\s*([^,)\n]+)/g,
-		)) {
+		const txt = readFileSync(f, "utf8");
+		for (const m of txt.matchAll(/\b([A-Z][A-Z0-9_]+)\s*=\s*["']((?:pi-[a-z-]+|drone):[a-z0-9_./:-]+)["']/g))
+			consts.set(m[1], m[2]);
+		for (const obj of txt.matchAll(/\b([A-Z][A-Z0-9_]+)\s*=\s*(?:Object\.freeze\s*\(\s*)?\{([\s\S]*?)\}/g)) {
+			for (const prop of obj[2].matchAll(
+				/\b([a-zA-Z0-9_]+)\s*:\s*(?:["']((?:pi-[a-z-]+|drone):[a-z0-9_./:-]+)["']|([A-Z][A-Z0-9_]+))/g,
+			)) {
+				if (prop[2]) consts.set(`${obj[1]}.${prop[1]}`, prop[2]);
+				else if (prop[3]) objRefs.push([`${obj[1]}.${prop[1]}`, prop[3]]);
+			}
+		}
+	}
+	for (const [key, ref] of objRefs) {
+		const resolved = consts.get(ref);
+		if (resolved) consts.set(key, resolved);
+	}
+	for (const f of files) {
+		const txt = readFileSync(f, "utf8");
+		for (const m of txt.matchAll(/(?:events|bus|eventBus)\??\.(emit|on)(?:\?\.)?\(\s*([^,)\n]+)/g)) {
 			const raw = m[2].trim();
 			const topic = raw.match(/^["']((?:pi-[a-z-]+|drone):[^"']+)["']$/)?.[1] ?? consts.get(raw);
 			if (!topic) continue;
 			const target = m[1] === "emit" ? emits : ons;
 			target.set(topic, [...(target.get(topic) ?? []), f]);
+		}
+		for (const m of txt.matchAll(/\brequest(?:Single|Many)(?:<[^()]+>)?\(\s*[^,]+,\s*([^,)\n]+)/g)) {
+			const raw = m[1].trim();
+			const topic = raw.match(/^["']((?:pi-[a-z-]+|drone):[^"']+)["']$/)?.[1] ?? consts.get(raw);
+			if (!topic) continue;
+			emits.set(topic, [...(emits.get(topic) ?? []), f]);
 		}
 	}
 	return { emits, ons };

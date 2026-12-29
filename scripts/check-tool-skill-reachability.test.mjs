@@ -105,10 +105,10 @@ it("R4: flags unguarded direct tools that would deadlock in main session", () =>
 	);
 });
 
-it("R5: flags unpaired drone:* event emitters and listeners", () => {
+it("R5: flags unpaired drone:* event emitters and listeners, including Object.freeze constant references", () => {
 	withFixture(
 		{
-			"packages/harness/src/events.ts": `export function f(pi) { pi.events.emit("drone:unpaired-emit/v1", {}); pi.events.on("drone:unpaired-on/v1", () => {}); }\n`,
+			"packages/harness/src/events.ts": `const INDIRECT_TOPIC = "drone:indirect-ref/v1";\nconst TOPICS = Object.freeze({ indirect: INDIRECT_TOPIC });\nexport function f(pi) { pi.events.emit("drone:unpaired-emit/v1", {}); pi.events.on("drone:unpaired-on/v1", () => {}); pi.events.on(TOPICS.indirect, () => {}); }\n`,
 		},
 		(root) => {
 			const { errors } = runReachabilityCheck({ droneRoot: root });
@@ -116,6 +116,7 @@ it("R5: flags unpaired drone:* event emitters and listeners", () => {
 				errors.some((e) => e.includes("[R5-orphan-emitter]") && e.includes("drone:unpaired-emit/v1")),
 			);
 			assert.ok(errors.some((e) => e.includes("[R5-dead-listener]") && e.includes("drone:unpaired-on/v1")));
+			assert.ok(errors.some((e) => e.includes("[R5-dead-listener]") && e.includes("drone:indirect-ref/v1")));
 		},
 	);
 });

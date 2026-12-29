@@ -305,23 +305,18 @@ export function attachLocalEmbedEventBus(
 ): () => void {
 	const isObj = (v: unknown): v is Record<string, unknown> =>
 		Boolean(v) && typeof v === "object" && !Array.isArray(v);
-	const onV1 = (ch: string, fn: (raw: Record<string, unknown>) => void) =>
-		bus.on(ch, (raw) => {
-			if (isObj(raw) && raw.v === 1) fn(raw);
-		});
-	const bindings: Array<[string, string, () => unknown]> = [
-		[LOCAL_EMBED_BRIDGE_CHANNEL, "embedder", () => bridge.createRecallEmbedder()],
-		[SKILL_VECTOR_SCORER_CHANNEL, "scorer", () => bridge.createSkillVectorScorer()],
-		[PI_KNOWLEDGE_LOCAL_EMBED_CHANNEL, "embedder", () => bridge.createKnowledgeLocalEmbedder()],
-	];
 	const offs = [
-		...bindings.map(([ch, key, getter]) =>
-			onV1(ch, (r) => {
-				r[key] = getter();
-			}),
-		),
-		onV1(MEMORY_ACCESS_RECORD_CHANNEL, (r) => {
-			if (!options?.recordAccess || !Array.isArray(r.keys)) return;
+		bus.on(LOCAL_EMBED_BRIDGE_CHANNEL, (r) => {
+			if (isObj(r) && r.v === 1) r.embedder = bridge.createRecallEmbedder();
+		}),
+		bus.on(SKILL_VECTOR_SCORER_CHANNEL, (r) => {
+			if (isObj(r) && r.v === 1) r.scorer = bridge.createSkillVectorScorer();
+		}),
+		bus.on(PI_KNOWLEDGE_LOCAL_EMBED_CHANNEL, (r) => {
+			if (isObj(r) && r.v === 1) r.embedder = bridge.createKnowledgeLocalEmbedder();
+		}),
+		bus.on(MEMORY_ACCESS_RECORD_CHANNEL, (r) => {
+			if (!isObj(r) || r.v !== 1 || !options?.recordAccess || !Array.isArray(r.keys)) return;
 			const keys = r.keys.filter((k): k is string => typeof k === "string" && k.length > 0);
 			if (keys.length === 0) return;
 			const cands = Array.isArray(r.candidates) ? r.candidates.filter(isObj) : undefined;

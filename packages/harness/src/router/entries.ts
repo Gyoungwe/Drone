@@ -1,5 +1,6 @@
 import { closeSync, openSync, readSync } from "node:fs";
 import type { Skill, ToolInfo } from "@earendil-works/pi-coding-agent";
+import { DOMAIN_IDS } from "@gyoungwe/drone-contracts";
 import { fingerprintOf } from "./fingerprint.ts";
 
 type EntryKind = "skill" | "tool" | "mcp" | "connector";
@@ -138,17 +139,24 @@ function mcpServerEntries(tools: readonly ToolInfo[]): CapabilityEntry[] {
 	);
 }
 
-/** Extension and package tools, plus one entry per MCP server. Pi's core tools and SDK host tools stay out. */
+/** Extension and package tools, domain-namespaced SDK host tools, plus one entry per MCP server. */
 export function toolEntries(tools: readonly ToolInfo[], ownTools: ReadonlySet<string>): CapabilityEntry[] {
 	const toolList = tools
-		.filter(
-			(tool) =>
-				!MCP_TOOL.test(tool.name) &&
-				!ownTools.has(tool.name) &&
-				tool.exposure !== "hidden" &&
-				tool.sourceInfo.source !== BUILTIN_SOURCE &&
-				tool.sourceInfo.source !== "sdk",
-		)
+		.filter((tool) => {
+			if (
+				MCP_TOOL.test(tool.name) ||
+				ownTools.has(tool.name) ||
+				tool.exposure === "hidden" ||
+				tool.sourceInfo.source === BUILTIN_SOURCE
+			) {
+				return false;
+			}
+			if (tool.sourceInfo.source === "sdk") {
+				const declared = tool.namespace?.name.match(DOMAIN_NAMESPACE)?.[1];
+				return Boolean(declared && DOMAIN_IDS.has(declared));
+			}
+			return true;
+		})
 		.map((tool) =>
 			createCapabilityEntry({
 				kind: "tool",

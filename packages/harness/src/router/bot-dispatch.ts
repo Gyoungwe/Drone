@@ -36,11 +36,10 @@ export function domainToBotRoute(domains: readonly string[], prompt?: string): s
 	const cleaned = prompt ? stripQuotedSegments(prompt).trim() : undefined;
 	if (cleaned && EXPLICIT_FLYWHEEL_RE.test(cleaned)) return "analysis/evidence-flywheel";
 	if (domains.includes("writing-review") && isActionableReviewCleaned(cleaned)) return "review/result-review";
-	for (const domain of domains) {
-		const route = DOMAIN_TO_BOT_ROUTE[domain];
-		if (route) return `${route.botId}/${route.playbook}`;
-	}
-	return "none";
+	const primary = domains[0];
+	if (!primary) return "none";
+	const route = DOMAIN_TO_BOT_ROUTE[primary];
+	return route ? `${route.botId}/${route.playbook}` : "none";
 }
 
 const EXPLICIT_REVIEW_RE =
@@ -136,12 +135,12 @@ export function botDispatchSuggestion(
 	if (cleaned && EXPLICIT_FLYWHEEL_RE.test(cleaned)) {
 		return formatSuggestion("analysis", "evidence-flywheel");
 	}
-	for (const domain of domains) {
-		if (domain === "writing-review") {
-			if (isActionableReviewCleaned(cleaned)) return formatSuggestion("review", "result-review");
-			continue;
-		}
-		const route = DOMAIN_TO_BOT_ROUTE[domain];
+	if (domains.includes("writing-review") && isActionableReviewCleaned(cleaned)) {
+		return formatSuggestion("review", "result-review");
+	}
+	const primary = domains[0];
+	if (primary) {
+		const route = DOMAIN_TO_BOT_ROUTE[primary];
 		if (route) return formatSuggestion(route.botId, route.playbook);
 	}
 	return undefined;
