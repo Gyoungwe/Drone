@@ -74,14 +74,16 @@ export function scanTools(roots) {
 			roFiles.add(f);
 			for (const m of txt.matchAll(/from\s+["'](\.[^"']+)["']/g)) {
 				const base = resolve(dirname(f), m[1].replace(/\.js$/, ""));
-				for (const ext of ["", ".ts", ".js", ".mjs", "/index.ts"])
-					if (existsSync(base + ext)) roFiles.add(base + ext);
+				for (const candidate of [base, `${base}.ts`, `${base}.js`, `${base}.mjs`, join(base, "index.ts")])
+					if (existsSync(candidate)) roFiles.add(candidate);
 			}
 		}
 	}
 	const tools = new Map();
 	const pat =
 		/(?:\bname:\s*(?:["']([a-z][a-z0-9_]+)["']|([A-Z][A-Z0-9_]*TOOL[A-Z0-9_]*))|(?:\bname\s*=\s*|\bname\s*\?\?\s*)["']([a-z][a-z0-9_]+)["'])[\s\S]{0,2500}?(?:parameters|execute|inputSchema|schema|handler)/g;
+	const nextToolRe =
+		/(?:\r?\nexport\s+(?:async\s+)?function\b|\bname:\s*(?:["'](?!domain\.)[a-z]|[A-Z][A-Z0-9_]*TOOL))/;
 	for (const f of files) {
 		const txt = readFileSync(f, "utf8");
 		if (!/registerTool|ToolDefinition|_SPEC|toolMeta|makeTool|read-tools|-tool\./.test(txt + f)) continue;
@@ -90,17 +92,21 @@ export function scanTools(roots) {
 		for (const m of txt.matchAll(pat)) {
 			const name = m[1] ?? toolConsts.get(m[2]) ?? m[3];
 			if (!name) continue;
-			const blk = m[0];
+			const start = m.index ?? 0;
+			const rest = txt.slice(start + m[0].length, start + 2500);
+			const nextIdx = rest.search(nextToolRe);
+			const win = m[0] + (nextIdx >= 0 ? rest.slice(0, nextIdx) : rest);
 			const exp =
-				blk.match(/\bexposure:\s*["']([a-z-]+)["']/)?.[1] ??
+				win.match(/\bexposure:\s*["']([a-z-]+)["']/)?.[1] ??
 				(txt.includes('exposure: "deferred"') || pkgDef.has(pkg) ? "deferred" : "direct");
-			const nsRef = blk.match(/\bnamespace:\s*([A-Z][A-Z0-9_]+)/)?.[1];
+			const nsRef = win.match(/\bnamespace:\s*([A-Z][A-Z0-9_]+)/)?.[1];
 			const dom =
-				blk.match(/domain\.([a-z0-9-]+)/)?.[1] ??
+				win.match(/domain\.([a-z0-9-]+)/)?.[1] ??
 				(nsRef ? nsConsts.get(nsRef) : undefined) ??
 				txt.match(/name:\s*["']domain\.([a-z0-9-]+)["']/)?.[1] ??
 				(pkg.startsWith("pi-") ? pkgDom.get(pkg) : undefined);
-			const ro = (isRoFile && !/readOnlyHint:\s*false/.test(blk)) || /readOnlyHint:\s*true/.test(blk);
+			const ro =
+				isRoFile && !/\breadOnlyHint:\s*false\b|\bannotations:\s*(?:write\b|\{\s*\.\.\.write\b)/.test(win);
 			const prev = tools.get(name);
 			tools.set(name, {
 				file: f,

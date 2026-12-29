@@ -4,7 +4,7 @@
  * Works in standalone Drone-only mode (CI) and dual-repo mode (when `drone-plugins` is present or passed).
  */
 import { existsSync, readFileSync } from "node:fs";
-import { join, relative, resolve } from "node:path";
+import { basename, join, relative, resolve } from "node:path";
 import process from "node:process";
 import { isMainModule } from "./is-main-module.mjs";
 import {
@@ -36,8 +36,8 @@ function checkSkills(skillFiles, { droneRoot, domains, knownTools, hasPlugins, e
 		if (Buffer.byteLength(txt, "utf8") > MAX_SKILL_BYTES)
 			errors.push(`[R1-size] ${rel} > ${MAX_SKILL_BYTES}B`);
 		const fm = txt.match(/^---\r?\n([\s\S]*?)\r?\n---/)?.[1] ?? "";
-		const name = fm.match(/^\s*name:\s*(\S+)/m)?.[1];
-		const domain = fm.match(/^\s*domain:\s*(\S+)/m)?.[1]?.replace(/^["']|["']$/g, "");
+		const name = fm.match(/^\s*name:\s*(\S+)/m)?.[1]?.replaceAll(/^["']|["']$/g, "");
+		const domain = fm.match(/^\s*domain:\s*(\S+)/m)?.[1]?.replaceAll(/^["']|["']$/g, "");
 		if (name) knownSkills.add(name);
 		if (!domain) errors.push(`[R1-missing-domain] ${rel}: missing metadata.domain`);
 		else if (!domains.has(domain)) errors.push(`[R1-bad-domain] ${rel}: unknown domain "${domain}"`);
@@ -59,18 +59,25 @@ function checkSkills(skillFiles, { droneRoot, domains, knownTools, hasPlugins, e
 function checkPlaybooksAndAgents(droneRoot, { knownSkills, knownTools, tools, hasPlugins, errors }) {
 	const delFile = join(droneRoot, "packages/harness/skills/main-delegate/SKILL.md");
 	if (existsSync(delFile)) {
-		const step2 = readFileSync(delFile, "utf8").match(/^2\..*$/m)?.[0] ?? "";
-		for (const m of step2.matchAll(
-			/`(?:(?:analysis|review|literature|knowledge):\s*)?([a-z0-9]+(?:-[a-z0-9]+)+)`/g,
-		))
-			if (!knownSkills.has(m[1])) errors.push(`[R2-ghost-playbook] main-delegate: unknown "${m[1]}"`);
+		const delTxt = readFileSync(delFile, "utf8");
+		const step2 = delTxt.match(/^2\..*$/m)?.[0] ?? "";
+		const playbooks = new Set([
+			...[
+				...step2.matchAll(/`(?:(?:analysis|review|literature|knowledge):\s*)?([a-z0-9]+(?:-[a-z0-9]+)+)`/g),
+			].map((m) => m[1]),
+			...[
+				...delTxt.matchAll(/`(?:analysis|review|literature|knowledge):\s*([a-z0-9]+(?:-[a-z0-9]+)+)`/g),
+			].map((m) => m[1]),
+		]);
+		for (const pb of playbooks)
+			if (!knownSkills.has(pb)) errors.push(`[R2-ghost-playbook] main-delegate: unknown "${pb}"`);
 	}
 	const dispFile = join(droneRoot, "packages/harness/src/router/bot-dispatch.ts");
 	if (existsSync(dispFile)) {
 		const pat =
-			/playbook:\s*["']([a-z0-9-]+)["']|["'](?:analysis|review|literature|knowledge)\/([a-z0-9-]+)["']/g;
+			/playbook:\s*["']([a-z0-9-]+)["']|["'](?:analysis|review|literature|knowledge)\/([a-z0-9-]+)["']|formatSuggestion\(\s*["'][^"']+["']\s*,\s*["']([a-z0-9-]+)["']/g;
 		for (const m of readFileSync(dispFile, "utf8").matchAll(pat)) {
-			const pb = m[1] ?? m[2];
+			const pb = m[1] ?? m[2] ?? m[3];
 			if (!knownSkills.has(pb)) errors.push(`[R2-ghost-playbook] bot-dispatch.ts: unknown "${pb}"`);
 		}
 	}
@@ -82,7 +89,7 @@ function checkPlaybooksAndAgents(droneRoot, { knownSkills, knownTools, tools, ha
 		const parseList = (k) =>
 			(txt.match(new RegExp(`^${k}:\\s*\\[([^\\]]*)\\]`, "m"))?.[1] ?? "")
 				.split(",")
-				.map((s) => s.trim())
+				.map((s) => s.trim().replaceAll(/^["']|["']$/g, ""))
 				.filter(Boolean);
 		const listed = parseList("tools");
 		if (id === "main") mainTools = new Set(listed);
@@ -100,6 +107,25 @@ function checkPlaybooksAndAgents(droneRoot, { knownSkills, knownTools, tools, ha
 	return mainTools;
 }
 
+const MAIN_GUARD_LIST_NAMES = [
+	"MAIN_CORE_HARNESS_TOOLS",
+	"MAIN_SESSION_DEFERRED_TOOLS",
+	"MAIN_SESSION_RETIRED_TOOLS",
+	"MAIN_SESSION_CHILD_ONLY_DIRECT_TOOLS",
+];
+
+function parseMainGuardTools(src) {
+	const out = new Set();
+	for (const listName of MAIN_GUARD_LIST_NAMES) {
+		const m = src.match(
+			new RegExp(`\\b${listName}\\b[^=]*=\\s*(?:new\\s+Set\\s*\\()?\\s*\\[([\\s\\S]*?)\\]`),
+		);
+		if (!m) continue;
+		for (const item of m[1].matchAll(/["']([a-z][a-z0-9_]*)["']/g)) out.add(item[1]);
+	}
+	return out;
+}
+
 export function runReachabilityCheck({ droneRoot, pluginsRoot } = {}) {
 	const root = resolve(droneRoot ?? process.cwd());
 	const hasPlugins = Boolean(pluginsRoot && existsSync(join(resolve(pluginsRoot), "packages")));
@@ -111,7 +137,7 @@ export function runReachabilityCheck({ droneRoot, pluginsRoot } = {}) {
 	const skillFiles = [
 		...walk(join(root, "packages/harness/skills")),
 		...(hasPlugins ? walk(join(resolve(pluginsRoot), "packages")) : []),
-	].filter((f) => f.endsWith("/SKILL.md"));
+	].filter((f) => basename(f) === "SKILL.md");
 	const { knownSkills, joinedSkills } = checkSkills(skillFiles, {
 		droneRoot: root,
 		domains,
@@ -124,7 +150,7 @@ export function runReachabilityCheck({ droneRoot, pluginsRoot } = {}) {
 		join(root, "packages/backend/src/services/session-codemode-and-tools.ts"),
 		"utf8",
 	);
-	const mainGuards = new Set([...cmSrc.matchAll(/"([a-z0-9_]+)"/g)].map((m) => m[1]));
+	const mainGuards = parseMainGuardTools(cmSrc);
 	for (const [name, info] of tools) {
 		if (
 			info.exposure === "direct" &&
@@ -145,7 +171,7 @@ export function runReachabilityCheck({ droneRoot, pluginsRoot } = {}) {
 		if (
 			info.exposure === "deferred" &&
 			!info.domain &&
-			!joinedSkills.includes(name) &&
+			!new RegExp(`\\b${name}\\b`).test(joinedSkills) &&
 			!EXEMPT_INTERNAL_DEFERRED.has(name)
 		)
 			errors.push(`[R6-orphan-deferred] ${name} has no domain.* namespace and 0 SKILL.md references`);
