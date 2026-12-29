@@ -17,17 +17,22 @@ import {
 import {
 	BIOCONTEXT_OFFLINE_TOP_12,
 	type CachedBioContextItem,
+	filterBioContextCatalog,
 	probeLocalRuntimes,
 } from "./biocontext-classifier";
 import {
 	type BioContextToolsSummaryEntry,
 	compressBioContextToolsPayload,
-	filterBioContextCatalog,
 	joinBioContextRegistryAndMcp,
 } from "./biocontext-parser";
 import { asRecord, trimmedString } from "./connectors-registry-parsers";
 import { resolveProjectScope } from "./project-scope";
-import { isBlockedMcpHost, isIpLiteralHost, isProxyFakeIpAddress } from "./settings-guards";
+import {
+	assertNoSymlinkAncestors,
+	isBlockedMcpHost,
+	isIpLiteralHost,
+	isProxyFakeIpAddress,
+} from "./settings-guards";
 import { assertSafeHttpsUrl, MAX_REMOTE_API_BYTES, type SafeFetchOptions } from "./skills-fetch";
 
 export { probeLocalRuntimes, resetBioContextRuntimeProbeCache } from "./biocontext-classifier";
@@ -63,12 +68,13 @@ export interface BioContextRegistryOptions extends SafeFetchOptions {
 type CondRes = { status: 304; etag?: string } | { status: 200; text: string; etag?: string };
 
 async function openStores(agentDir: string) {
-	const [base, cacheDir] = [droneDir(agentDir), join(droneDir(agentDir), "cache")];
+	const cacheDir = join(droneDir(agentDir), "cache");
 	const [catalogPath, toolsPath] = [
 		join(cacheDir, "biocontext-catalog.json"),
 		join(cacheDir, "biocontext-tools-index.json"),
 	];
-	for (const p of [base, cacheDir, catalogPath, toolsPath]) {
+	await assertNoSymlinkAncestors(catalogPath);
+	for (const p of [catalogPath, toolsPath]) {
 		const info = await lstat(p).catch((e: NodeJS.ErrnoException) =>
 			e.code === "ENOENT" ? null : Promise.reject(e),
 		);
@@ -126,7 +132,15 @@ async function fetchCond(
 					throw new NshHostError("SSRF_BLOCKED", `Blocked resolved address for ${host}`);
 				}
 			},
-			validateRedirect: (loc, cur) => assertSafeHttpsUrl(new URL(loc, cur).href),
+			validateRedirect: (loc, cur) => {
+				let nextHref: string;
+				try {
+					nextHref = new URL(loc, cur).href;
+				} catch {
+					throw new NshHostError("INVALID_URL", "Malformed redirect URL");
+				}
+				return assertSafeHttpsUrl(nextHref);
+			},
 		});
 		const etag = response.headers?.get("etag")?.trim() || undefined;
 		if (response.status === 304) {
@@ -154,23 +168,35 @@ async function syncFromRemote(
 		fetchCond(MCP_URL, { ...opts, maxBytes: MAX_REMOTE_API_BYTES, ifNoneMatch: disk?.mcpEtag }),
 	]);
 	const fetchedAt = new Date(ts).toISOString();
-	let toolsIndex = (await stores.toolsStore.read())?.servers ?? {};
-	let toolsEtag = disk?.toolsEtag;
-	if (!toolsEtag || regRes.status === 200 || mcpRes.status === 200) {
-		try {
-			const tRes = await fetchCond(TOOLS_URL, { ...opts, maxBytes: MAX_TOOLS_BYTES, ifNoneMatch: toolsEtag });
-			if (tRes.status === 200) {
-				toolsIndex = compressBioContextToolsPayload(tRes.text);
-				toolsEtag = tRes.etag;
-				await stores.toolsStore.write({ version: 1, toolsEtag, updatedAt: fetchedAt, servers: toolsIndex });
-			}
-		} catch {
-			// Retain existing local tools index on transient failure
+	const toolsDisk = await stores.toolsStore.read();
+	let toolsIndex = toolsDisk?.servers ?? {};
+	let toolsEtag = toolsDisk?.toolsEtag ?? disk?.toolsEtag;
+	let toolsUpdated = false;
+	try {
+		const tRes = await fetchCond(TOOLS_URL, { ...opts, maxBytes: MAX_TOOLS_BYTES, ifNoneMatch: toolsEtag });
+		if (tRes.status === 200) {
+			toolsIndex = compressBioContextToolsPayload(tRes.text);
+			toolsEtag = tRes.etag;
+			toolsUpdated = true;
+			await stores.toolsStore.write({ version: 1, toolsEtag, updatedAt: fetchedAt, servers: toolsIndex });
+		} else {
+			toolsEtag = tRes.etag ?? toolsEtag;
 		}
+	} catch {
+		// Retain existing local tools index on transient failure
 	}
 	const is304Hit = regRes.status === 304 && mcpRes.status === 304 && Boolean(disk?.items.length);
+	const countsMap = toolsUpdated
+		? new Map(Object.entries(toolsIndex).map(([k, v]) => [k.toLowerCase(), v.toolCount]))
+		: null;
 	const items = is304Hit
-		? (disk?.items ?? [])
+		? (disk?.items ?? []).map((it) => {
+				if (!countsMap) return it;
+				const nextCount = countsMap.get(it.id.toLowerCase()) ?? it.toolCount;
+				const nextExp: "codemode" | "deferred" =
+					nextCount >= 100 || it.id.toLowerCase() === "mims-harvard/tooluniverse" ? "codemode" : "deferred";
+				return { ...it, toolCount: nextCount, defaultExposure: nextExp };
+			})
 		: joinBioContextRegistryAndMcp(
 				regRes.status === 200
 					? regRes.text
@@ -191,7 +217,7 @@ async function syncFromRemote(
 		expiresAt: ts + CACHE_TTL_MS,
 		items,
 	});
-	return { items, cached: is304Hit, fetchedAt };
+	return { items, cached: is304Hit && !toolsUpdated, fetchedAt };
 }
 
 export async function browseBioContextCatalog(

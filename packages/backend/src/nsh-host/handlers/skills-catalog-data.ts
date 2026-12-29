@@ -6,6 +6,7 @@ import {
 	type SkillCatalogSourceInfo,
 } from "../types";
 import { CURATED_SKILL_SEEDS } from "./skills-catalog-seeds";
+import { isValidSkillSlug } from "./skills-security";
 
 export const SAFE_GITHUB_REPO_RE = /^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/u;
 
@@ -291,13 +292,55 @@ export function buildInstalledSkillEntry(
 		id: slug,
 		repo: bundle.sourceRepo ?? bundle.sourceUrl,
 		name: meta.name || slug,
-		version: bundle.commitSha ?? "",
+		version: bundle.commitSha ? bundle.commitSha.slice(0, 8) : "",
 		summarySource: "original",
 		summaryZh: meta.description || slug,
 		summaryEn: meta.description || slug,
 		detailMarkdown: skillText || meta.description,
-		updatable: false,
+		updatable: Boolean(bundle.sourceRepo),
 		source: scope === "project" ? "project" : "user",
 		removable: true,
 	};
+}
+
+export function dedupeCatalogItems(items: readonly RawCatalogItem[]): RawCatalogItem[] {
+	const seenIds = new Set<string>();
+	const seenPaths = new Set<string>();
+	const out: RawCatalogItem[] = [];
+	for (const item of items) {
+		const pathKey = `${item.sourceRepo.toLowerCase()}::${item.subdirPath.toLowerCase()}`;
+		if (seenPaths.has(pathKey) || seenIds.has(item.id)) continue;
+		seenPaths.add(pathKey);
+		seenIds.add(item.id);
+		out.push(item);
+	}
+	return out;
+}
+
+export function resolveUniqueSlug(
+	baseSlug: string,
+	category: string | null | undefined,
+	usedSlugs: Set<string>,
+): string {
+	let slug = baseSlug;
+	if (usedSlugs.has(slug) && category) {
+		const candidate = `${category.toLowerCase()}-${slug}`.replaceAll(/[^a-z0-9._-]+/gu, "-");
+		if (isValidSkillSlug(candidate) && !usedSlugs.has(candidate)) slug = candidate;
+	}
+	if (usedSlugs.has(slug)) {
+		const prefix = category
+			? `${category.toLowerCase()}-${baseSlug}`.replaceAll(/[^a-z0-9._-]+/gu, "-")
+			: baseSlug;
+		const root = isValidSkillSlug(prefix) ? prefix : baseSlug;
+		for (let n = 2; n < 1000; n += 1) {
+			const suffix = `-${n}`;
+			const candidate = `${root.slice(0, Math.max(1, 128 - suffix.length))}${suffix}`;
+			if (isValidSkillSlug(candidate) && !usedSlugs.has(candidate)) {
+				slug = candidate;
+				break;
+			}
+		}
+	}
+	usedSlugs.add(slug);
+	return slug;
 }

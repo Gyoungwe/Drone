@@ -149,7 +149,7 @@ it("rejects unsafe targets and symlinked cache path", async () => {
 	});
 
 	await mkdir(join(agentDir, "drone", "cache"), { recursive: true });
-	await symlink("/tmp/nonexistent-target", tracker.cachePath);
+	await symlink(join(agentDir, "nonexistent-target"), tracker.cachePath);
 	await expect(tracker.checkCommit({ owner: "OrgA", repo: "Repo1", ref: "main" })).rejects.toMatchObject({
 		code: "INVALID_PATH",
 	});

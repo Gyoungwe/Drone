@@ -13,6 +13,7 @@ import type {
 import { skillSettings } from "./skills";
 import { createSkillRepoUpdater } from "./skills-repo-update";
 import { DRONE_SOURCE_LOCK_FILENAME } from "./skills-security";
+import { buildSkillUpdateSourceUrl, type InstalledRepoSkillMeta } from "./skills-update-diff";
 
 const tempDirs: string[] = [];
 const OLD_SHA = "1111111111111111111111111111111111111111";
@@ -297,4 +298,28 @@ it("supports skills.update({ previewOnly: true }) diff + newScripts without muta
 	expect(lockAfter.updatedAt).toBeTruthy();
 	expect(lockAfter.lastCheckedAt).toBeTruthy();
 	expect(lockAfter.etag).toBe('"etag-skills-2"');
+});
+
+it("allows root-level GitHub skills with raw.githubusercontent.com sourceUrl while blocking non-GitHub hosts", () => {
+	const base = {
+		slug: "root-skill",
+		scope: "global",
+		skillDir: "/tmp/root-skill",
+		repo: "OrgA/root-skill",
+		owner: "OrgA",
+		repoName: "root-skill",
+		ref: "main",
+		subdirPath: ".",
+		installedCommit: OLD_SHA,
+		lock: {} as InstalledRepoSkillMeta["lock"],
+	} as const;
+	expect(
+		buildSkillUpdateSourceUrl(
+			{ ...base, sourceUrl: `https://raw.githubusercontent.com/OrgA/root-skill/${OLD_SHA}/SKILL.md` },
+			NEW_SHA,
+		),
+	).toBe(`https://github.com/OrgA/root-skill/tree/${NEW_SHA}`);
+	expect(() =>
+		buildSkillUpdateSourceUrl({ ...base, sourceUrl: "https://evil.example/SKILL.md" }, NEW_SHA),
+	).toThrow(/SSRF_BLOCKED|Refused non-GitHub/u);
 });

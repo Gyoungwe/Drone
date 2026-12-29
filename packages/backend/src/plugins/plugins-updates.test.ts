@@ -24,6 +24,7 @@ import {
 	SCIENCE_SKILLS_BASELINE_COMMIT,
 	SCIENCE_SKILLS_COMMIT,
 } from "./index";
+import { pruneOldScienceCacheDirs } from "./science-fetch";
 
 const tempDirs: string[] = [];
 const NEW_SHA_1 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -175,6 +176,14 @@ it("detects science-skills update from baseline 370f8f33, deduplicates upstream 
 	await expect(
 		handlers["plugins.update"]?.({
 			installId: installed.installId,
+			previewDigest: "   ",
+			targetCommit: NEW_SHA_1,
+		}),
+	).rejects.toMatchObject({ code: "INVALID_ARGS" });
+
+	await expect(
+		handlers["plugins.update"]?.({
+			installId: installed.installId,
 			previewDigest: preview1.previewDigest,
 			targetCommit: "../../etc/passwd",
 		}),
@@ -276,4 +285,61 @@ it("rolls back atomically when transaction fails mid-update, preserving previous
 	const afterRollback = tx.store.read().plugins.find((p) => p.installId === installed.installId);
 	expect(afterRollback?.activeRevision).toBe(prevRecord.activeRevision);
 	expect(afterRollback?.upstream?.commitSha).toBe(SCIENCE_SKILLS_BASELINE_COMMIT);
+});
+
+it("rejects non-string previewDigest with INVALID_ARGS and freezes grants when a provider is removed", async () => {
+	const [agentDir, localDir] = [
+		await mkdtemp(join(tmpdir(), "plugins-provider-rm-")),
+		await mkdtemp(join(tmpdir(), "local-plugin-rm-")),
+	];
+	tempDirs.push(agentDir, localDir);
+	await seedLocalPlugin(localDir, ["eutils.ncbi.nlm.nih.gov"]);
+	const ctx = makeCtx(agentDir);
+	const accountDeps = createDefaultPluginAccountsDeps(agentDir);
+	const accountHandlers = createPluginAccountHandlers(ctx, accountDeps);
+	const handlers = createPluginHandlers(ctx, { grantService: accountDeps.grantService });
+	await expect(
+		handlers["plugins.install"]?.({ source: localDir, previewDigest: 12345 as unknown as string }),
+	).rejects.toMatchObject({ code: "INVALID_ARGS" });
+	const p1 = (await handlers["plugins.preview"]?.({ source: localDir })) as PluginPreviewResult;
+	const inst = (await handlers["plugins.install"]?.({
+		source: localDir,
+		previewDigest: p1.previewDigest,
+	})) as PluginsInstallResult;
+	const conn = (await accountHandlers["accounts.connect"]?.({
+		provider: "ncbi",
+		method: "api_key",
+		secret: "secret-key-456",
+		consumerId: inst.pluginKey,
+		domains: ["eutils.ncbi.nlm.nih.gov"],
+	})) as { grant: { grantId: string } };
+	await expect(
+		handlers["plugins.update"]?.({
+			installId: inst.installId,
+			previewDigest: { bad: 1 } as unknown as string,
+		}),
+	).rejects.toMatchObject({ code: "INVALID_ARGS" });
+	await writeFile(join(localDir, "auth.json"), JSON.stringify({ providers: {} }), "utf8");
+	const p2 = (await handlers["plugins.preview"]?.({ source: localDir })) as PluginPreviewResult;
+	const updated = (await handlers["plugins.update"]?.({
+		installId: inst.installId,
+		previewDigest: p2.previewDigest,
+	})) as PluginsInstallResult;
+	expect(updated.driftedGrantsFrozen).toBe(1);
+	expect(accountDeps.grantService.getGrant(conn.grant.grantId)?.status).toBe("paused_domain_drift");
+});
+
+it("handles concurrent ENOENT cleanly in pruneOldScienceCacheDirs", async () => {
+	const agentDir = await mkdtemp(join(tmpdir(), "science-prune-enoent-"));
+	tempDirs.push(agentDir);
+	const cacheParent = join(agentDir, "drone", "plugins", "cache");
+	for (const sha of [SCIENCE_SKILLS_BASELINE_COMMIT, NEW_SHA_1, NEW_SHA_2])
+		await mkdir(join(cacheParent, `science-skills-${sha}`), { recursive: true });
+	const realpathWithRace = ((p: string) => {
+		if (String(p).includes(`science-skills-${SCIENCE_SKILLS_BASELINE_COMMIT}`)) {
+			throw Object.assign(new Error("ENOENT: raced deletion"), { code: "ENOENT" });
+		}
+		return String(p);
+	}) as unknown as typeof import("node:fs").realpathSync;
+	await expect(pruneOldScienceCacheDirs(agentDir, NEW_SHA_2, realpathWithRace)).resolves.toBeUndefined();
 });

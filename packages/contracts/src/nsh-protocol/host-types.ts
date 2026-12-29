@@ -38,6 +38,7 @@ import type {
 } from "./types-plugins.ts";
 import type { NshResearchLedgerRpcMethods, ResearchLedgerUpdatedEvent } from "./types-research-ledger.ts";
 import type {
+	NshSkillsRpcMethods,
 	SkillRepoUpdateCheckResult,
 	SkillRepoUpdateInput,
 	SkillRepoUpdateResult,
@@ -347,6 +348,7 @@ export interface NshRpcV0403Methods
 		NshPluginsRpcMethods,
 		NshRemoteRpcMethods,
 		NshResearchLedgerRpcMethods,
+		NshSkillsRpcMethods,
 		NshSlidesRpcMethods,
 		NshUpdatesRpcMethods {
 	"ops.deleteJob": (input: OpsDeleteJobInput | string) => Promise<OpsDeleteJobResult>;

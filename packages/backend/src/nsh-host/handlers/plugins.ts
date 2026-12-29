@@ -152,7 +152,7 @@ async function runInstall(
 	raw: unknown,
 ) {
 	const input = asObj<PluginsInstallInput>(raw);
-	if (!input.previewDigest?.trim()) {
+	if (typeof input.previewDigest !== "string" || !input.previewDigest.trim()) {
 		throw new NshHostError("INVALID_ARGS", "previewDigest is required for plugins.install");
 	}
 	const scope: PluginScope = input.scope === "project" ? "project" : "global";
@@ -216,6 +216,9 @@ async function runUpdate(
 	raw: unknown,
 ) {
 	const input = asObj<PluginsUpdateInput>(raw);
+	if (typeof input.previewDigest !== "string" || !input.previewDigest.trim()) {
+		throw new NshHostError("INVALID_ARGS", "previewDigest is required for plugins.update");
+	}
 	const existing = tx.store.read().plugins.find((p) => p.installId === input.installId);
 	if (!existing) throw new NshHostError("NOT_FOUND", `Installed plugin not found: ${input.installId}`);
 	const parsed = input.source ? { source: input.source } : parseUpdateSourceFromSourceKey(existing.sourceKey);

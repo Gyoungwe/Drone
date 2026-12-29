@@ -1,6 +1,12 @@
 import { accessSync, constants as fsConstants } from "node:fs";
 import { delimiter, join } from "node:path";
-import type { BioContextCatalogItem, BioContextDirectionId, BioContextRuntimeAvailability } from "../types";
+import type {
+	BioContextBrowseParams,
+	BioContextCatalogItem,
+	BioContextDirectionId,
+	BioContextDirectionMeta,
+	BioContextRuntimeAvailability,
+} from "../types";
 
 export interface BioContextDirectionDefinition {
 	readonly id: BioContextDirectionId;
@@ -155,4 +161,39 @@ function hasCmd(cmd: string): boolean {
 export function probeLocalRuntimes(): BioContextRuntimeAvailability {
 	runtimeCache.value ??= { uvx: hasCmd("uvx"), uv: hasCmd("uv"), npx: hasCmd("npx") };
 	return runtimeCache.value;
+}
+
+export function filterBioContextCatalog(
+	hydrated: readonly BioContextCatalogItem[],
+	params?: BioContextBrowseParams,
+): {
+	readonly items: readonly BioContextCatalogItem[];
+	readonly directions: readonly BioContextDirectionMeta[];
+	readonly installableCount: number;
+	readonly cloudCount: number;
+} {
+	const visible = params?.includeMetadataOnly
+		? hydrated
+		: hydrated.filter((i) => i.installability !== "metadata-only");
+	const counts = new Map<string, number>();
+	for (const i of visible) counts.set(i.direction, (counts.get(i.direction) ?? 0) + 1);
+	const q = (params?.query ?? "").trim().toLowerCase().slice(0, 120);
+	const items = visible.filter(
+		(i) =>
+			(!params?.cloudOnly || i.installMode === "cloud-https") &&
+			(!params?.direction || params.direction === "all" || i.direction === params.direction) &&
+			(!q ||
+				[i.id, i.name, i.description, i.license, ...(i.keywords ?? [])].join(" ").toLowerCase().includes(q)),
+	);
+	return {
+		items,
+		directions: BIOCONTEXT_DIRECTIONS.map(({ id, labelZh, labelEn }) => ({
+			id,
+			labelZh,
+			labelEn,
+			count: counts.get(id) ?? 0,
+		})),
+		installableCount: visible.filter((i) => i.installability === "installable").length,
+		cloudCount: visible.filter((i) => i.installMode === "cloud-https").length,
+	};
 }

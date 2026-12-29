@@ -141,3 +141,103 @@ it("provides offline curated seeds for all 7 primary sources and handles legacy 
 	expect(legacyPi.items).toEqual([]);
 	expect(legacyPi.warning).toContain("拓展");
 });
+
+it("disambiguates 1-level vs 2-level slug collisions and merges inline + fallbackPrefix marketplace plugins", async ({
+	onTestFinished,
+}) => {
+	const { ctx } = await makeCtx(onTestFinished);
+	const fetchImpl = vi.fn(async (input: string | URL | Request) => {
+		const url = String(input);
+		if (url.includes("GPTomics/bioSkills")) {
+			return new Response(
+				JSON.stringify({
+					sha: "1".repeat(40),
+					tree: [
+						{ path: "rna-seq/shared/SKILL.md", type: "blob", mode: "100644" },
+						{ path: "shared/SKILL.md", type: "blob", mode: "100644" },
+					],
+				}),
+				{ status: 200 },
+			);
+		}
+		if (url.includes("posit-dev/skills/main/.claude-plugin/marketplace.json")) {
+			return new Response(
+				JSON.stringify({
+					plugins: [
+						{ name: "inline-plug", source: "./p1", skills: ["./skills/s1"] },
+						{ name: "scan-plug", source: "./p2" },
+					],
+				}),
+				{ status: 200 },
+			);
+		}
+		return new Response(
+			JSON.stringify({
+				sha: "2".repeat(40),
+				tree: [{ path: "p2/skills/s2/SKILL.md", type: "blob", mode: "100644" }],
+			}),
+			{ status: 200 },
+		);
+	}) as unknown as typeof fetch;
+	const browse = createSkillCatalogBrowser(ctx, { fetchImpl, lookupImpl: publicDns });
+	const bio = await browse({ source: "gptomics-bioskills" });
+	expect(bio.items.map((i) => i.slug).sort()).toEqual(["rna-seq-shared", "shared"]);
+	const mp = await browse({ source: "posit-skills" });
+	expect(mp.items.map((i) => i.slug).sort()).toEqual(["s1", "s2"]);
+});
+
+it("deduplicates colliding nested tree slugs and mixed marketplace items so every returned id is unique", async ({
+	onTestFinished,
+}) => {
+	const { ctx } = await makeCtx(onTestFinished);
+	const fetchImpl = vi.fn(async (input: string | URL | Request) => {
+		const url = String(input);
+		if (url.includes("GPTomics/bioSkills")) {
+			return new Response(
+				JSON.stringify({
+					sha: "3".repeat(40),
+					tree: [
+						{ path: "shared/SKILL.md", type: "blob", mode: "100644" },
+						{ path: "rna-seq-shared/SKILL.md", type: "blob", mode: "100644" },
+						{ path: "rna-seq/shared/SKILL.md", type: "blob", mode: "100644" },
+					],
+				}),
+				{ status: 200 },
+			);
+		}
+		if (url.includes("posit-dev/skills/main/.claude-plugin/marketplace.json")) {
+			return new Response(
+				JSON.stringify({
+					plugins: [
+						{ name: "p1", source: "./p1", skills: ["./skills/dup", "./skills/dup"] },
+						{ name: "p2", source: "./p2" },
+						{ name: "p3", source: "./p3" },
+					],
+				}),
+				{ status: 200 },
+			);
+		}
+		return new Response(
+			JSON.stringify({
+				sha: "4".repeat(40),
+				tree: [
+					{ path: "p2/skills/dup/SKILL.md", type: "blob", mode: "100644" },
+					{ path: "p3/skills/dup/SKILL.md", type: "blob", mode: "100644" },
+					{ path: "p3/skills/unique-skill/SKILL.md", type: "blob", mode: "100644" },
+				],
+			}),
+			{ status: 200 },
+		);
+	}) as unknown as typeof fetch;
+
+	const browse = createSkillCatalogBrowser(ctx, { fetchImpl, lookupImpl: publicDns });
+	const bio = await browse({ source: "gptomics-bioskills" });
+	const bioIds = bio.items.map((i) => i.id);
+	expect(new Set(bioIds).size).toBe(bioIds.length);
+	expect(bio.items.map((i) => i.slug).sort()).toEqual(["rna-seq-shared", "rna-seq-shared-2", "shared"]);
+
+	const mp = await browse({ source: "posit-skills" });
+	const mpIds = mp.items.map((i) => i.id);
+	expect(new Set(mpIds).size).toBe(mpIds.length);
+	expect(mp.items.map((i) => i.slug).sort()).toEqual(["dup", "unique-skill"]);
+});

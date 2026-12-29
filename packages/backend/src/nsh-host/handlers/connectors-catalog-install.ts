@@ -76,13 +76,36 @@ export function resolveMcpServerName(rawId?: string, rawName?: string): string {
 
 const LARGE_TOOLSET_THRESHOLD = 100;
 
-function isToolUniverseId(id: string): boolean {
-	const lower = id.trim().toLowerCase();
-	return lower === "tooluniverse" || lower === "mims-harvard/tooluniverse";
+function stripConnectorPkgSpec(raw: string): string {
+	const trimmed = raw.trim().toLowerCase();
+	const val =
+		trimmed.startsWith("-") && trimmed.includes("=") ? trimmed.slice(trimmed.indexOf("=") + 1) : trimmed;
+	return val.replace(/(?!^)(?:@|==|\[).*$/u, "");
+}
+
+const TOOLUNIVERSE_TOKENS = new Set([
+	"tooluniverse",
+	"tooluniverse-smcp",
+	"tooluniverse-smcp-stdio",
+	"tooluniverse-smcp-server",
+	"tooluniverse-mcp",
+]);
+
+function isToolUniverseConnector(identifiers: readonly string[], args: readonly string[]): boolean {
+	if (
+		identifiers.some((v) => {
+			const norm = stripConnectorPkgSpec(v);
+			return TOOLUNIVERSE_TOKENS.has(norm) || norm === "mims-harvard/tooluniverse";
+		})
+	) {
+		return true;
+	}
+	return args.some((a) => TOOLUNIVERSE_TOKENS.has(stripConnectorPkgSpec(a)));
 }
 
 function resolveSafeExposure(
-	id: string,
+	identifiers: readonly string[],
+	args: readonly string[],
 	rawExposure: unknown,
 	sourceId: string,
 	toolCount?: number,
@@ -90,12 +113,17 @@ function resolveSafeExposure(
 	if (rawExposure !== undefined && rawExposure !== "deferred" && rawExposure !== "codemode") {
 		throw new NshHostError("INVALID_ARGS", "Catalog connectors only allow 'deferred' or 'codemode' exposure");
 	}
-	if (isToolUniverseId(id) || (typeof toolCount === "number" && toolCount >= LARGE_TOOLSET_THRESHOLD)) {
+	if (
+		isToolUniverseConnector(identifiers, args) ||
+		(typeof toolCount === "number" && toolCount >= LARGE_TOOLSET_THRESHOLD)
+	) {
 		return "codemode";
 	}
 	if (sourceId === "biocontext-registry") return "deferred";
 	if (rawExposure === undefined)
-		return CURATED_RESEARCH_CONNECTORS.find((item) => item.id === id)?.defaultExposure ?? "deferred";
+		return (
+			CURATED_RESEARCH_CONNECTORS.find((item) => item.id === identifiers[0])?.defaultExposure ?? "deferred"
+		);
 	return rawExposure;
 }
 
@@ -266,7 +294,8 @@ export async function installCatalogConnector(
 	const toolCount =
 		typeof rec.toolCount === "number" && Number.isFinite(rec.toolCount) ? rec.toolCount : undefined;
 	const exposure = resolveSafeExposure(
-		rawId || serverName,
+		[rawId || serverName, rawName, serverName].filter(Boolean),
+		argsList,
 		rec.exposure,
 		trimmedString(rec.sourceId),
 		toolCount,

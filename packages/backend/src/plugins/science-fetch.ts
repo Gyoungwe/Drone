@@ -89,8 +89,26 @@ export function resolveScienceCacheDir(agentDir: string, commitSha = SCIENCE_SKI
 	return join(agentDir, "drone", "plugins", "cache", `science-skills-${validCommit}`);
 }
 
-async function pruneOldScienceCacheDirs(agentDir: string, activeCommit: string): Promise<void> {
+function realpathIfExists(path: string, realpathFn: typeof realpathSync = realpathSync): string | null {
+	try {
+		return realpathFn(path);
+	} catch (err) {
+		if ((err as NodeJS.ErrnoException)?.code === "ENOENT") return null;
+		throw err;
+	}
+}
+
+export async function pruneOldScienceCacheDirs(
+	agentDir: string,
+	activeCommit: string,
+	realpathFn: typeof realpathSync = realpathSync,
+): Promise<void> {
 	const cacheParent = join(agentDir, "drone", "plugins", "cache");
+	const parentSt = lstatSync(cacheParent, { throwIfNoEntry: false });
+	if (!parentSt || parentSt.isSymbolicLink() || !parentSt.isDirectory()) return;
+	await assertNoSymlinkAncestors(cacheParent);
+	const realParent = realpathIfExists(cacheParent, realpathFn);
+	if (!realParent) return;
 	const entries = await readdir(cacheParent).catch(() => [] as string[]);
 	const activeName = `science-skills-${activeCommit}`;
 	const others: Array<{ name: string; mtimeMs: number }> = [];
@@ -101,7 +119,10 @@ async function pruneOldScienceCacheDirs(agentDir: string, activeCommit: string):
 	}
 	others.sort((a, b) => b.mtimeMs - a.mtimeMs);
 	for (const stale of others.slice(MAX_SCIENCE_CACHE_DIRS - 1)) {
-		await rm(join(cacheParent, stale.name), { recursive: true, force: true }).catch(() => undefined);
+		const stalePath = resolve(cacheParent, stale.name);
+		const realStale = realpathIfExists(stalePath, realpathFn);
+		if (realStale && isStrictlyInside(realStale, realParent))
+			await rm(stalePath, { recursive: true, force: true }).catch(() => undefined);
 	}
 }
 
@@ -117,6 +138,12 @@ function defaultSkillSourceUrl(skillId: string, commitSha = SCIENCE_SKILLS_BASEL
 	const validCommit = assertValidScienceCommit(commitSha);
 	return `https://github.com/${SCIENCE_SKILLS_REPO}/tree/${validCommit}/skills/${skillId}`;
 }
+
+const prefixSkillFiles = (skillId: string, files: readonly SafeSourceFile[]): SafeSourceFile[] =>
+	files.map((entry) => ({
+		...entry,
+		relativePath: assertSafeTreeRelativePath(`skills/${skillId}/${entry.relativePath}`),
+	}));
 
 async function readCachedSkillFiles(
 	cacheDir: string,
@@ -138,11 +165,7 @@ async function readCachedSkillFiles(
 	if (!isStrictlyInside(realpathSync(skillDir), realpathSync(cacheDir))) {
 		throw new NshHostError("INVALID_PATH", `Cached skill directory escapes cache root: ${skillId}`);
 	}
-	const entries = await readSafeSourceTree(skillDir);
-	return entries.map((entry) => ({
-		...entry,
-		relativePath: assertSafeTreeRelativePath(`skills/${skillId}/${entry.relativePath}`),
-	}));
+	return prefixSkillFiles(skillId, await readSafeSourceTree(skillDir));
 }
 
 async function fetchAndCacheSkill(
@@ -159,16 +182,10 @@ async function fetchAndCacheSkill(
 		throw new NshHostError("INVALID_MANIFEST", `Fetched skill "${skillId}" is missing SKILL.md`);
 	}
 	await atomicReplaceDir(join(cacheDir, "skills"), skillId, normalized);
-	return normalized.map((entry) => ({
-		...entry,
-		relativePath: assertSafeTreeRelativePath(`skills/${skillId}/${entry.relativePath}`),
-	}));
+	return prefixSkillFiles(skillId, normalized);
 }
 
-/**
- * Materializes real `skills/<id>/**` files for a built-in science pack from
- * `<agentDir>/drone/plugins/cache/science-skills-370f8f33/` or via GitHub fetch.
- */
+/** Materializes real `skills/<id>/**` files from `<agentDir>/drone/plugins/cache/science-skills-370f8f33/` or GitHub. */
 export async function materializeBuiltinPackFiles(
 	agentDir: string,
 	pack: SciencePackDefinition,
@@ -196,8 +213,7 @@ export async function materializeBuiltinPackFiles(
 		};
 	}
 
-	// Default production path: single tarball archive download caches all 37 skills in 1 HTTP request
-	// (eliminates 37*2=74 GitHub API calls that hit the 60/hr unauthenticated rate limit).
+	// Single tarball archive download caches all 37 skills in 1 HTTP request (avoids GitHub API rate limits).
 	if (!options.fetcher) {
 		try {
 			const archiveSkills = await fetchScienceSkillsArchive(options.archiveFetcher, commitSha);
@@ -213,12 +229,7 @@ export async function materializeBuiltinPackFiles(
 						`Skill "${skillId}" not found in science-skills@${commitSha} archive`,
 					);
 				}
-				collected.push(
-					...files.map((entry) => ({
-						...entry,
-						relativePath: assertSafeTreeRelativePath(`skills/${skillId}/${entry.relativePath}`),
-					})),
-				);
+				collected.push(...prefixSkillFiles(skillId, files));
 			}
 			return {
 				files: validateSourceTreeEntries(collected, PACK_MATERIALIZE_LIMITS),
@@ -255,10 +266,7 @@ export async function materializeBuiltinPackFiles(
 	};
 }
 
-/**
- * Reconciles `<projectionRoot>/<skillId>` on disk when a plugin or individual skill is toggled.
- * Only touches skills with `managedByDrone: true`; never deletes unmanaged user skills.
- */
+/** Reconciles `<projectionRoot>/<skillId>` on disk for Drone-managed skills when toggled; never deletes unmanaged user skills. */
 export async function syncToggledSkillProjections(options: {
 	readonly projectionRoot: string;
 	readonly pluginsRootDir: string;
@@ -297,19 +305,12 @@ export async function syncToggledSkillProjections(options: {
 		if (!isStrictlyInside(realpathSync(revisionSkillDir), realpathSync(options.pluginsRootDir))) {
 			throw new NshHostError("INVALID_PATH", `Revision skill directory escapes plugins root: ${skillId}`);
 		}
-		const entries = await readSafeSourceTree(revisionSkillDir);
-		const prefixed = entries.map((e) => ({
-			...e,
-			relativePath: assertSafeTreeRelativePath(`skills/${skillId}/${e.relativePath}`),
-		}));
+		const prefixed = prefixSkillFiles(skillId, await readSafeSourceTree(revisionSkillDir));
 		await projectManagedSkills(options.projectionRoot, prefixed, options.componentOwners);
 	}
 }
 
-/**
- * Detects skill directories that already exist on disk outside Drone plugin management
- * so install never overwrites user-authored skills and uninstall never deletes them.
- */
+/** Detects pre-existing unmanaged user skills on disk so install never overwrites and uninstall never deletes them. */
 export function detectPreExistingUserSkills(
 	projectionRoot: string,
 	skillIds: readonly string[],
@@ -328,10 +329,7 @@ export function detectPreExistingUserSkills(
 	return userKeys;
 }
 
-/**
- * Projects managed plugin skill files into `<projectionRoot>/<skillId>/` so `loadSkills()`
- * discovers them immediately. Never overwrites unmanaged user skill directories or symlinks.
- */
+/** Projects managed plugin skill files into `<projectionRoot>/<skillId>/`; never overwrites unmanaged user skills or symlinks. */
 export async function projectManagedSkills(
 	projectionRoot: string,
 	files: readonly SafeSourceFile[],

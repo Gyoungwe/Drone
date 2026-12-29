@@ -149,16 +149,21 @@ export async function freezeDriftedGrantsOnUpdate(
 	if (grants.length === 0) return 0;
 
 	let frozenCount = 0;
+	const prevProviderIds = new Set(prevManifest.providers.map((p) => canonicalizeProviderId(p.provider)));
 	const providerByCanon = new Map(nextManifest.providers.map((p) => [canonicalizeProviderId(p.provider), p]));
 	for (const grant of grants) {
-		const provDecl = providerByCanon.get(canonicalizeProviderId(grant.provider));
+		const canon = canonicalizeProviderId(grant.provider);
+		const provDecl = providerByCanon.get(canon);
+		const providerRemoved = !provDecl && prevProviderIds.has(canon);
 		const policy = getTrustedProvider(grant.provider);
-		const domains = provDecl
-			? provDecl.domains
-			: nextManifest.domains.length > 0
-				? nextManifest.domains
-				: grant.domains;
-		const envKeys = provDecl ? provDecl.envKeys : grant.envKeys;
+		const domains = providerRemoved
+			? []
+			: provDecl
+				? provDecl.domains
+				: nextManifest.domains.length > 0 || prevManifest.domains.length > 0
+					? nextManifest.domains
+					: grant.domains;
+		const envKeys = providerRemoved ? [] : provDecl ? provDecl.envKeys : grant.envKeys;
 		const delivery = provDecl ? provDecl.delivery : grant.delivery;
 		const res = await grantService.checkDeclarationAndFreeze(grant.grantId, {
 			domains,

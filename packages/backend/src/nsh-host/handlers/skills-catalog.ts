@@ -11,11 +11,13 @@ import {
 } from "../types";
 import { isWithinDirectory } from "./settings-guards";
 import {
+	dedupeCatalogItems,
 	getOfflineCuratedItems,
 	makeCatalogItem,
 	PRESET_SKILL_CATALOG_SOURCES,
 	type RawCatalogItem,
 	resolveSourceInfo,
+	resolveUniqueSlug,
 	SAFE_GITHUB_REPO_RE,
 } from "./skills-catalog-data";
 import {
@@ -49,7 +51,8 @@ type GitTreeEntry = { path?: string; type?: string; mode?: string };
 
 function normalizeRootPrefix(raw?: string): string {
 	const cleaned = raw?.trim().replace(/^\.\//u, "").replace(/^\/+/u, "").replace(/\/+$/u, "") ?? "";
-	return cleaned ? `${cleaned}/` : "";
+	if (!cleaned) return "";
+	return `${assertSafeBundleRelativePath(cleaned)}/`;
 }
 
 function isSafeTreeCategory(segment: string): boolean {
@@ -111,28 +114,28 @@ function parseGitHubTreeItems(
 	const prefix = explicitPrefix || (useSkillsPrefix ? "skills/" : "");
 	const dirs = collectTreeSkillDirs(tree, prefix);
 	const usedSlugs = new Set<string>();
-	return [...dirs.entries()]
-		.sort(([a], [b]) => a.localeCompare(b))
-		.map(([, info]) => {
-			let slug = info.slug;
-			if (usedSlugs.has(slug) && info.category) {
-				const candidate = `${info.category.toLowerCase()}-${slug}`.replaceAll(/[^a-z0-9._-]+/gu, "-");
-				if (isValidSkillSlug(candidate)) slug = candidate;
-			}
-			usedSlugs.add(slug);
-			return makeCatalogItem({
-				sourceId: source.id,
-				sourceRepo: source.repo,
-				slug,
-				name: info.category ? `${info.category}/${info.slug}` : slug,
-				description: `${source.label} · ${info.category ? `${info.category}/${info.slug}` : slug}`,
-				subdirPath: info.subdirPath,
-				license: source.license,
-				tags: info.category ? [source.id, info.category] : [source.id],
-				hasScripts: info.hasScripts,
-				commitSha,
-			});
-		});
+	return dedupeCatalogItems(
+		[...dirs.entries()]
+			.sort(
+				([a, ai], [b, bi]) =>
+					Number(Boolean(ai.category)) - Number(Boolean(bi.category)) || a.localeCompare(b),
+			)
+			.map(([, info]) => {
+				const slug = resolveUniqueSlug(info.slug, info.category, usedSlugs);
+				return makeCatalogItem({
+					sourceId: source.id,
+					sourceRepo: source.repo,
+					slug,
+					name: info.category ? `${info.category}/${info.slug}` : slug,
+					description: `${source.label} · ${info.category ? `${info.category}/${info.slug}` : slug}`,
+					subdirPath: info.subdirPath,
+					license: source.license,
+					tags: info.category ? [source.id, info.category] : [source.id],
+					hasScripts: info.hasScripts,
+					commitSha,
+				});
+			}),
+	);
 }
 
 function resolveMarketplaceSource(rawSource: unknown, fallbackRepo: string) {
@@ -275,10 +278,10 @@ async function fetchSourceItems(
 		const url = `https://raw.githubusercontent.com/${source.repo}/main/.claude-plugin/marketplace.json`;
 		const { buffer } = await fetchSafeHttpsBuffer(url, { ...fetchOpts, maxBytes: MAX_REMOTE_API_BYTES });
 		const { items, fallbackPrefixes } = parseMarketplaceItems(buffer.toString("utf8"), source);
-		if (items.length > 0 || fallbackPrefixes.length === 0) return { items, warning: null };
+		if (fallbackPrefixes.length === 0) return { items: dedupeCatalogItems(items), warning: null };
 		const { tree, sha, warning } = await fetchGitHubTreePayload(source.repo, fetchOpts);
 		const scanned = fallbackPrefixes.flatMap((prefix) => parseGitHubTreeItems(tree, source, sha, prefix));
-		return { items: scanned, warning };
+		return { items: dedupeCatalogItems([...items, ...scanned]), warning };
 	}
 	return { items: [], warning: PI_PACKAGES_MIGRATED_WARNING };
 }

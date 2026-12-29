@@ -371,7 +371,7 @@ it("enforces LICENSE_BLOCKED, forced codemode/deferred exposure, and SECRET_IN_C
 		sourceId: "biocontext-registry" as const,
 		transport: "stdio" as const,
 		command: "uv",
-		args: ["run", "--with", "tooluniverse", "tooluniverse-smcp-stdio"],
+		args: ["tool", "run", "--with", "tooluniverse", "tooluniverse-smcp-stdio"],
 		exposure: "deferred" as const,
 		toolCount: 2915,
 	};

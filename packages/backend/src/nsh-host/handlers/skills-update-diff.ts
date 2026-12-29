@@ -79,7 +79,8 @@ export function buildSkillUpdateSourceUrl(skill: InstalledRepoSkillMeta, targetC
 		return `https://github.com/${skill.owner}/${skill.repoName}/tree/${targetCommit}/${encodedSubdir}`;
 	}
 	const parsedUrl = assertSafeHttpsUrl(skill.sourceUrl);
-	if (parsedUrl.hostname.toLowerCase() !== "github.com") {
+	const host = parsedUrl.hostname.toLowerCase();
+	if (host !== "github.com" && host !== "raw.githubusercontent.com") {
 		throw new NshHostError("SSRF_BLOCKED", `Refused non-GitHub skill source URL: ${parsedUrl.hostname}`);
 	}
 	return `https://github.com/${skill.owner}/${skill.repoName}/tree/${targetCommit}`;
