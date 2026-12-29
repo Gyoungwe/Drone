@@ -52,6 +52,7 @@ const methods = {
 	statusBar: "listItems quota",
 	telemetry: "listSessions getSession annotateRoutingTurn exportSummary",
 	uiOverrides: "get reset rollback safeModeStatus save",
+	uiViews: "applyImport delete exportBundle get list previewImport rollback save",
 	updates:
 		"status check applyHotUpdate upgradeHomebrew setChannel setPreferences skipVersion getInterruptedOnRestart clearInterruptedOnRestart rollback restartApp",
 };
@@ -74,8 +75,9 @@ async function workspace() {
 }
 it("rejects a missing private project folder before checking directory availability", async () => {
 	const { ctx } = await workspace();
-	const missing = join(ctx.agentDir, "not-created");
-	const pickFolder = createProjectOps(ctx, async () => missing)["workspace.pickProjectFolder"];
+	const pickFolder = createProjectOps(ctx, async () => join(ctx.agentDir, "not-created"))[
+		"workspace.pickProjectFolder"
+	];
 	await expect(pickFolder?.()).rejects.toMatchObject({ code: "PRIVATE_PATH" });
 });
 it("accepts only a chosen public project folder and grants access after saving", async () => {
@@ -364,11 +366,8 @@ it("dispatches to a real isolated backend, including unsaved sessions", async ()
 			expect.objectContaining({ id: session.id, title: "NSH" }),
 		);
 		expect(await call("sessions.get", [session.id])).toMatchObject({ messages: [] });
-		expect(await call("ops.createProject", [{ name: "Study", cwd, background: "Background" }])).toMatchObject(
-			{
-				background: "Background",
-			},
-		);
+		const proj = await call("ops.createProject", [{ name: "Study", cwd, background: "Background" }]);
+		expect(proj).toMatchObject({ background: "Background" });
 		const item = (await call("memory.upsert", [{ scope: "global", title: "Example", content: "Note" }])) as {
 			id: string;
 		};

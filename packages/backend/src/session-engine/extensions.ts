@@ -41,6 +41,7 @@ import {
 	ChildPermissionContextRegistry,
 	childPermissionMode,
 } from "../tools/subagent/child-permission-context";
+import { createUiCustomToolsExtension } from "../ui-custom/ui-custom-tools";
 import {
 	createPluginSecurityExtensions,
 	createPluginSkillBashTool,
@@ -333,6 +334,7 @@ export function buildSessionExtensionFactories(
 	});
 	factories.push(...createPluginSecurityExtensions(agentDir, cwd));
 	if (confirm) factories.push(createCredentialGrantExtension({ agentDir, cwd, confirm }));
+	factories.push(createUiCustomToolsExtension({ agentDir, cwd, confirm }));
 	if (permission) factories.push(permission.finalCheck);
 	return factories;
 }

@@ -1,10 +1,7 @@
-import { isAbsolute, join, resolve } from "node:path";
+import { join } from "node:path";
 import {
 	createSealedJsonLayer,
 	HISTORY_FILE_RE,
-	isDroneSafeMode,
-	realpathNative,
-	resolveCanonicalProjectTrust,
 	type SealedJsonLayerHandle,
 	scanHarnessText,
 	type UiOverrideScope,
@@ -12,18 +9,14 @@ import {
 	type UiOverridesSnapshot,
 	type UiOverridesV1,
 } from "@gyoungwe/drone-contracts";
-import { ProjectTrustStore } from "../session-engine/engine";
 import {
 	cloneDefaultUiOverridesEffective,
 	enforceUiOverridesInvariants,
 	validateUiOverridesPayload,
 } from "./ui-overrides-schema";
+import { resolveUiStoreContext, sanitizeUiTamperReason, type UiStoreContextOptions } from "./ui-store-paths";
 
-export interface UiOverridesStoreOptions {
-	readonly cwd?: string;
-	readonly safeMode?: boolean;
-	readonly lookupTrust?: (resolvedAgentDir: string, targetCwd: string) => boolean | null;
-}
+export type UiOverridesStoreOptions = UiStoreContextOptions;
 
 export interface UiOverridesStore {
 	get(): UiOverridesSnapshot;
@@ -51,14 +44,6 @@ function createUiLayer(root: string, scope: UiOverrideScope): SealedJsonLayerHan
 	});
 }
 
-function defaultLookupTrust(agentDir: string, targetCwd: string): boolean | null {
-	try {
-		return new ProjectTrustStore(agentDir).get(targetCwd);
-	} catch {
-		return null;
-	}
-}
-
 function collectHistory(
 	globalLayer: SealedJsonLayerHandle<UiOverridesV1>,
 	projectLayer: SealedJsonLayerHandle<UiOverridesV1> | undefined,
@@ -83,23 +68,6 @@ function collectHistory(
 	return history;
 }
 
-function sanitizeTamperReason(reason: string | undefined): string {
-	if (!reason) return "tampered";
-	if (reason.includes("Seal SHA-256 mismatch")) return "Seal SHA-256 mismatch";
-	if (reason.includes("symlink rejected")) return "Symlink rejected";
-	if (reason.includes("Invalid ui overrides file")) return "Invalid or oversized file";
-	if (reason.includes("Forbidden key") || reason.includes("non-plain object")) return "Forbidden object key";
-	if (
-		reason.includes("Unsafe ") ||
-		reason.includes("Invalid UI overrides") ||
-		reason.includes("Project UI overrides")
-	) {
-		return "Schema validation failed";
-	}
-	if (reason.includes("JSON")) return "Corrupted JSON";
-	return "Tampered or unreadable configuration";
-}
-
 function buildSnapshot(
 	globalLayer: SealedJsonLayerHandle<UiOverridesV1>,
 	projectLayer: SealedJsonLayerHandle<UiOverridesV1> | undefined,
@@ -113,10 +81,16 @@ function buildSnapshot(
 	const globalValue = globalLoad.status === "ok" ? globalLoad.value : null;
 	const projectValue = projectLoad?.status === "ok" ? projectLoad.value : null;
 	const tamperReasons: string[] = [];
-	if (globalLoad.status === "tampered")
-		tamperReasons.push(`global: ${sanitizeTamperReason(globalLoad.reason)}`);
-	if (projectLoad?.status === "tampered")
-		tamperReasons.push(`project: ${sanitizeTamperReason(projectLoad.reason)}`);
+	if (globalLoad.status === "tampered") {
+		tamperReasons.push(
+			`global: ${sanitizeUiTamperReason(globalLoad.reason, "Tampered or unreadable configuration")}`,
+		);
+	}
+	if (projectLoad?.status === "tampered") {
+		tamperReasons.push(
+			`project: ${sanitizeUiTamperReason(projectLoad.reason, "Tampered or unreadable configuration")}`,
+		);
+	}
 	const tamperReason = tamperReasons.length > 0 ? tamperReasons.join("; ") : undefined;
 	const base = {
 		global: globalValue,
@@ -152,36 +126,11 @@ export function createUiOverridesStore(
 	agentDir: string,
 	options: UiOverridesStoreOptions = {},
 ): UiOverridesStore {
-	const { cwd } = options;
-	if (cwd !== undefined && (!cwd || cwd.includes("\0") || !isAbsolute(cwd))) {
-		throw new Error("Invalid cwd: must be an absolute path");
-	}
-	const resolvedAgentDir = (() => {
-		try {
-			return realpathNative(resolve(agentDir));
-		} catch {
-			return resolve(agentDir);
-		}
-	})();
-	const projectCwd = cwd
-		? (() => {
-				try {
-					return realpathNative(cwd);
-				} catch {
-					throw new Error("Invalid cwd: directory does not exist or is inaccessible");
-				}
-			})()
-		: null;
-	const lookupTrust = options.lookupTrust ?? defaultLookupTrust;
-	const isSafeMode = () => options.safeMode ?? isDroneSafeMode();
-	const isProjectTrusted = () =>
-		Boolean(
-			cwd && projectCwd && resolveCanonicalProjectTrust(resolvedAgentDir, cwd, projectCwd, lookupTrust),
-		);
-	const globalLayer = createUiLayer(resolvedAgentDir, "global");
+	const ctx = resolveUiStoreContext(agentDir, options);
+	const globalLayer = createUiLayer(ctx.resolvedAgentDir, "global");
 	const requireProjectLayer = (): SealedJsonLayerHandle<UiOverridesV1> => {
-		if (!projectCwd || !isProjectTrusted()) throw new Error("PROJECT_UNTRUSTED");
-		return createUiLayer(projectCwd, "project");
+		if (!ctx.projectCwd || !ctx.isProjectTrusted()) throw new Error("PROJECT_UNTRUSTED");
+		return createUiLayer(ctx.projectCwd, "project");
 	};
 	const targetLayer = (scope: UiOverrideScope): SealedJsonLayerHandle<UiOverridesV1> => {
 		if (scope === "global") return globalLayer;
@@ -192,9 +141,9 @@ export function createUiOverridesStore(
 	const get = () =>
 		buildSnapshot(
 			globalLayer,
-			isProjectTrusted() ? requireProjectLayer() : undefined,
-			projectCwd,
-			isSafeMode(),
+			ctx.isProjectTrusted() ? requireProjectLayer() : undefined,
+			ctx.projectCwd,
+			ctx.isSafeMode(),
 		);
 	const save = (scope: UiOverrideScope, data: unknown, summary = "Save UI overrides") => {
 		if (typeof summary !== "string" || summary.length > 500) {

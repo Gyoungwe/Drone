@@ -9,10 +9,10 @@ const GLOBAL_PROTECTED_SUBDIRS = ["harness", "ui-overrides"] as const;
 
 const BASH_PROTECTED_PATTERNS = [
 	/drone\/(?:harness|ui-overrides)(?:\/|$|[\s"'`;|&>)])/iu,
-	/drone-(?:harness|ui)\.json/iu,
+	/drone-(?:harness|ui|ui-views)\.json/iu,
 	/drone-prompts(?:\/|$|[\s"'`;|&>)])/iu,
-	/(?:^|[\s/;|&><(=:`"'])(?:\.seal\.json|\.drone-ui\.seal\.json)(?:$|[\s"'`;|&>)])/iu,
-	/\.pi\/(?:\.history|\.drone-ui\.history)(?:\/|$|[\s"'`;|&>)])/iu,
+	/(?:^|[\s/;|&><(=:`"'])(?:\.seal\.json|\.drone-ui(?:-views)?\.seal\.json)(?:$|[\s"'`;|&>)])/iu,
+	/\.pi\/(?:\.history|\.drone-ui(?:-views)?\.history)(?:\/|$|[\s"'`;|&>)])/iu,
 	/\.pi\/(?:drone[-_*?[]|[^\s;|&><]*[*?[\]][^\s;|&><]*(?:harness|ui|prompt|seal|hist)|\.(?:sea|hist|drone-ui)[*?[])/iu,
 	/drone\/(?:[hu][*?[]|[*?[\]][^\s;|&><]*(?:arness|i-overrides|override|seal|hist))/iu,
 	/\.pi\/(?:\$|\$\{|`|\$\()/iu,
@@ -71,7 +71,10 @@ function isProtectedProjectSegment(path: string): boolean {
 			next === ".history" ||
 			next === "drone-ui.json" ||
 			next === ".drone-ui.seal.json" ||
-			next === ".drone-ui.history"
+			next === ".drone-ui.history" ||
+			next === "drone-ui-views.json" ||
+			next === ".drone-ui-views.seal.json" ||
+			next === ".drone-ui-views.history"
 		) {
 			return true;
 		}
@@ -154,6 +157,11 @@ function collectHardlinkProtectedFiles(agentDir: string, base: string | undefine
 		const globalDir = resolve(agentDir, "drone", subdir);
 		files.push(join(globalDir, "override.json"), join(globalDir, ".seal.json"));
 		pushDirFiles(join(globalDir, ".history"));
+		if (subdir === "ui-overrides") {
+			const viewsDir = join(globalDir, "views");
+			files.push(join(viewsDir, "views.json"), join(viewsDir, ".seal.json"));
+			pushDirFiles(join(viewsDir, ".history"));
+		}
 	}
 	if (base) {
 		const piDir = resolve(base, ".pi");
@@ -162,10 +170,13 @@ function collectHardlinkProtectedFiles(agentDir: string, base: string | undefine
 			join(piDir, ".seal.json"),
 			join(piDir, "drone-ui.json"),
 			join(piDir, ".drone-ui.seal.json"),
+			join(piDir, "drone-ui-views.json"),
+			join(piDir, ".drone-ui-views.seal.json"),
 		);
 		pushDirFiles(join(piDir, "drone-prompts"));
 		pushDirFiles(join(piDir, ".history"));
 		pushDirFiles(join(piDir, ".drone-ui.history"));
+		pushDirFiles(join(piDir, ".drone-ui-views.history"));
 	}
 	return files;
 }

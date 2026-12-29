@@ -222,7 +222,9 @@ function buildOptions(
 				? "仅允许这一次不可逆操作"
 				: scenario === "protected_write"
 					? "仅允许这一次受保护写入"
-					: "仅允许这一次操作";
+					: scenario === "ui_customization"
+						? "仅允许这一次界面定制"
+						: "仅允许这一次操作";
 		return [
 			opt("allow_once", "allow_once", lbl, "1", "warn", "高风险操作，不会记住此规则"),
 			opt("deny", "deny", "拒绝并说明更安全的替代方案", "Esc", "destructive", undefined, {
@@ -270,6 +272,7 @@ function buildIntentSummary(scenario: ApprovalScenario, input: ContextualApprova
 	if (scenario === "mcp_write" && mcp) return `调用外部 MCP 工具 ${mcp.server}/${mcp.tool}`;
 	if (scenario === "bash_irreversible") return `执行高风险不可逆命令：${input.title}`;
 	if (scenario === "protected_write") return `修改受保护路径：${input.title}`;
+	if (scenario === "ui_customization") return `应用声明式界面定制：${input.title}`;
 	if (scenario === "ssh_command") return `在远端主机执行命令：${input.title}`;
 	return scenario === "bash_exec" ? `在当前项目执行命令：${input.title}` : `请求执行：${input.title}`;
 }

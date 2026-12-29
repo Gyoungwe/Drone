@@ -11,6 +11,7 @@ export type ApprovalScenario =
 	| "project_trust"
 	| "bot_definition"
 	| "resource_proposal"
+	| "ui_customization"
 	| "other";
 
 export type ContextualDecisionEffect =

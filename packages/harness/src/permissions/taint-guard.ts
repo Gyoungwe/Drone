@@ -33,7 +33,14 @@ export interface TaintGuardDecision {
 
 export const TAINT_CONTEXT_PROP = "__droneTaintContext";
 
-const HARD_DENY_TAINTED_TOOLS = new Set(["harness_apply_override", "harness_reset"]);
+const HARD_DENY_TAINTED_TOOLS = new Set([
+	"harness_apply_override",
+	"harness_reset",
+	"ui_propose_customization",
+	"ui_apply_customization",
+	"ui_reset_customization",
+	"ui_import_view",
+]);
 
 const SAFE_READONLY_TOOLS = new Set([
 	"read",
@@ -55,6 +62,7 @@ const SAFE_READONLY_TOOLS = new Set([
 	"bot_report_done",
 	"bot_ask_parent",
 	"contact_supervisor",
+	"ui_inspect_customization",
 ]);
 
 export const WRITE_TOOL_NAMES = new Set([

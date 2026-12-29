@@ -36,6 +36,7 @@ export const NO_REMEMBER_SCENARIOS = new Set<ApprovalScenario>([
 	"bash_irreversible",
 	"protected_write",
 	"bot_definition",
+	"ui_customization",
 ]);
 
 const CONTROL_STRIP_RE = new RegExp(CONTROL_CHAR_RE.source, "gu");

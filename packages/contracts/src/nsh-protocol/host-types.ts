@@ -55,6 +55,7 @@ import type {
 	SlideRuntimeProgressEvent,
 } from "./types-slides.ts";
 import type { NshUiOverridesRpcMethods } from "./types-ui-overrides.ts";
+import type { NshUiViewsRpcMethods, UiCustomizationUpdatedEvent } from "./types-ui-spec.ts";
 import type { NshUpdatesRpcMethods, UpdateProgressEvent, UpdateStateChangedEvent } from "./types-updates.ts";
 
 export interface StatusBarItem {
@@ -343,7 +344,8 @@ export type DroneEvent =
 	| RemoteBindingUpdatedEvent
 	| PluginsChangedEvent
 	| AccountsChangedEvent
-	| SidecarStatusChangedEvent;
+	| SidecarStatusChangedEvent
+	| UiCustomizationUpdatedEvent;
 
 export interface NshRpcV0403Methods
 	extends NshAuthRpcMethods,
@@ -359,6 +361,7 @@ export interface NshRpcV0403Methods
 		NshSkillsRpcMethods,
 		NshSlidesRpcMethods,
 		NshUiOverridesRpcMethods,
+		NshUiViewsRpcMethods,
 		NshUpdatesRpcMethods {
 	"ops.deleteJob": (input: OpsDeleteJobInput | string) => Promise<OpsDeleteJobResult>;
 	"ops.clearFinishedJobs": () => Promise<OpsClearFinishedJobsResult>;

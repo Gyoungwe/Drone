@@ -21,7 +21,7 @@ export const INTENTIONAL_UNPAIRED_EVENTS = new Set(
 	),
 );
 export const EXEMPT_INTERNAL_DEFERRED = new Set(
-	`harness_inspect harness_propose_edit harness_apply_override harness_reset harness_recall read_tool_output channel_subscribe channel_unsubscribe channel_post channel_list item_open item_update item_note item_close item_list item_show bot_wait bot_propose bot_send bot_reply subagent_control handoff_candidates workbench_status compute_rerun compute_sandbox_run capability_acquire studio_check studio_verify studio_import studio_distill_skill research_plan`.split(
+	`harness_inspect harness_propose_edit harness_apply_override harness_reset harness_recall read_tool_output channel_subscribe channel_unsubscribe channel_post channel_list item_open item_update item_note item_close item_list item_show bot_wait bot_propose bot_send bot_reply subagent_control handoff_candidates workbench_status compute_rerun compute_sandbox_run capability_acquire studio_check studio_verify studio_import studio_distill_skill research_plan ui_inspect_customization ui_propose_customization`.split(
 		" ",
 	),
 );

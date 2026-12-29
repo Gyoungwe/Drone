@@ -6,6 +6,7 @@ import type {
 } from "@drone/shared";
 import type { BackendServices } from "../create-backend";
 import { subscribeLabTaskUpdated, subscribeMemoryGroomSuggested } from "../extensions/host-ui-event-bridges";
+import { subscribeUiCustomizationUpdated } from "../ui-custom/ui-custom-events";
 import type { SessionActivityTracker } from "./activity-classifier";
 import type {
 	AskQuestionOption,
@@ -329,4 +330,5 @@ export function subscribeApprovalAndAskBridgeEvents(
 export function subscribeHostBusUiEvents(emit: (event: DroneEvent) => void, unsubs: Array<() => void>): void {
 	unsubs.push(subscribeLabTaskUpdated((job) => emit({ type: "job_updated", job })));
 	unsubs.push(subscribeMemoryGroomSuggested((event) => emit(event)));
+	unsubs.push(subscribeUiCustomizationUpdated((event) => emit(event)));
 }

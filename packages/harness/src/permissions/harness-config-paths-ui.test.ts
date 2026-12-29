@@ -62,25 +62,36 @@ describe("UI overrides path write protection (T1-path)", () => {
 		const ctx = makeCtx(projectDir);
 
 		const globalDir = join(agentDir, "drone", "ui-overrides");
-		mkdirSync(globalDir, { recursive: true });
+		const globalViewsDir = join(globalDir, "views");
+		mkdirSync(globalViewsDir, { recursive: true });
 		const globalFile = join(globalDir, "override.json");
 		writeFileSync(globalFile, '{"schemaVersion":1}');
+		const globalViewsFile = join(globalViewsDir, "views.json");
+		writeFileSync(globalViewsFile, '{"schemaVersion":1,"views":[]}');
 
 		const symGlobal = join(projectDir, "link-ui-override.json");
 		const hasSymGlobal = trySymlinkFile(globalFile, symGlobal);
 		const hardGlobal = join(projectDir, "hard-ui-override.json");
 		linkSync(globalFile, hardGlobal);
+		const hardViews = join(projectDir, "hard-ui-views.json");
+		linkSync(globalViewsFile, hardViews);
 		const symProject = join(projectDir, "link-proj-ui.json");
 		const hasSymProject = trySymlinkFile(join(projectDir, ".pi", "drone-ui.json"), symProject);
 
 		const targets = [
 			globalFile,
+			globalViewsFile,
+			join(globalViewsDir, ".seal.json"),
 			join(globalDir, ".seal.json"),
 			join(globalDir, ".history", "1700000000000-snap.json"),
 			join(projectDir, ".pi", "drone-ui.json"),
 			join(projectDir, ".pi", ".drone-ui.seal.json"),
 			join(projectDir, ".pi", ".drone-ui.history", "1700000000000-snap.json"),
+			join(projectDir, ".pi", "drone-ui-views.json"),
+			join(projectDir, ".pi", ".drone-ui-views.seal.json"),
+			join(projectDir, ".pi", ".drone-ui-views.history", "1700000000000-snap.json"),
 			hardGlobal,
+			hardViews,
 			...(hasSymGlobal ? [symGlobal] : []),
 			...(hasSymProject ? [symProject] : []),
 		];

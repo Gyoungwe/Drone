@@ -56,6 +56,7 @@ export type { SessionActivityKind, SessionLiveActivity } from "./nsh-protocol/sh
 export * from "./nsh-protocol/types-harness-config.ts";
 export * from "./nsh-protocol/types-rsi-audit.ts";
 export * from "./nsh-protocol/types-ui-overrides.ts";
+export * from "./nsh-protocol/types-ui-spec.ts";
 export * from "./research-sources.ts";
 export * from "./settings.ts";
 export type RsiGateQuery = {

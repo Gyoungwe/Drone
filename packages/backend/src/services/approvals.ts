@@ -28,6 +28,7 @@ const NON_PERSISTENT_SCENARIOS = new Set([
 	"bot_definition",
 	"credential_grant",
 	"resource_proposal",
+	"ui_customization",
 ]);
 
 function normalizeMemoryTitle(title: string, botName: string | undefined): string {
@@ -93,7 +94,8 @@ function isExplicitOnlyApproval(built: BuiltContextualApproval | undefined): boo
 			(built.explicit ||
 				built.scenario === "bash_irreversible" ||
 				built.scenario === "protected_write" ||
-				built.scenario === "resource_proposal"),
+				built.scenario === "resource_proposal" ||
+				built.scenario === "ui_customization"),
 	);
 }
 
