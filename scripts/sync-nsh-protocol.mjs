@@ -50,6 +50,7 @@ const ORDERED_MODULES = [
 	"types-plugin-accounts.ts",
 	"types-plugins.ts",
 	"types-ui-overrides.ts",
+	"types-ui-spec.ts",
 	"host-types.ts",
 	"types-mcp.ts",
 	"types-connectors.ts",

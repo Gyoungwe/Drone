@@ -45,7 +45,8 @@ function isNoRememberRequest(meta: PermissionRequestMeta): boolean {
 		meta.protectedWrite === true ||
 		meta.scenario === "bash_irreversible" ||
 		meta.scenario === "protected_write" ||
-		meta.scenario === "bot_definition"
+		meta.scenario === "bot_definition" ||
+		meta.scenario === "ui_customization"
 	);
 }
 
