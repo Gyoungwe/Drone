@@ -16,7 +16,11 @@ import {
 	recallSteps,
 	toolStep,
 } from "./conversation-trace";
-import { subscribeApprovalAndAskBridgeEvents, subscribeScheduleBridgeEvents } from "./events-bridge-dispatch";
+import {
+	subscribeApprovalAndAskBridgeEvents,
+	subscribeHostBusUiEvents,
+	subscribeScheduleBridgeEvents,
+} from "./events-bridge-dispatch";
 import {
 	makeTraceEvent,
 	mapSharedComputeJob,
@@ -379,6 +383,7 @@ export function bridgeBackendEvents(
 		);
 	if (backend.onRemoteBindingUpdated) unsubs.push(backend.onRemoteBindingUpdated((event) => emit(event)));
 	subscribeScheduleBridgeEvents(backend, emit, unsubs);
+	subscribeHostBusUiEvents(emit, unsubs);
 	return () => {
 		for (const unsub of unsubs.splice(0)) {
 			try {

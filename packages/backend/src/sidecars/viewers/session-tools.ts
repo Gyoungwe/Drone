@@ -233,6 +233,7 @@ function makeViewerTool(
 		readonly name: string;
 		readonly label: string;
 		readonly description: string;
+		readonly namespace: { readonly name: "domain.literature-web" | "domain.data-compute" };
 		readonly pluginKey: "builtin:literature" | "builtin:compute";
 		readonly viewId: "citations" | "dataset";
 		readonly action: string;
@@ -244,6 +245,7 @@ function makeViewerTool(
 		label: spec.label,
 		description: spec.description,
 		exposure: "deferred",
+		namespace: spec.namespace,
 		parameters: spec.parameters,
 		execute: async (_id, raw, _signal, _update, ctx) => {
 			const payload = stripScopeOverrides(raw);
@@ -290,6 +292,7 @@ const VIEWER_TOOL_SPECS = [
 		name: "citations_load_audit",
 		label: "Citations · load audit",
 		description: "Load a citation audit report into the current session's Citations Viewer sidecar.",
+		namespace: { name: "domain.literature-web" },
 		pluginKey: "builtin:literature",
 		viewId: "citations",
 		action: "load_audit",
@@ -299,6 +302,7 @@ const VIEWER_TOOL_SPECS = [
 		name: "citations_get_state",
 		label: "Citations · get state",
 		description: "Read the current Citations Viewer state for this session.",
+		namespace: { name: "domain.literature-web" },
 		pluginKey: "builtin:literature",
 		viewId: "citations",
 		action: "get_state",
@@ -308,6 +312,7 @@ const VIEWER_TOOL_SPECS = [
 		name: "dataset_open_run",
 		label: "Dataset · open run",
 		description: "Open a new curated dataset run in the Curated Dataset Viewer sidecar.",
+		namespace: { name: "domain.data-compute" },
 		pluginKey: "builtin:compute",
 		viewId: "dataset",
 		action: "open_run",
@@ -317,6 +322,7 @@ const VIEWER_TOOL_SPECS = [
 		name: "dataset_get_progress",
 		label: "Dataset · get progress",
 		description: "Read curation progress counters and revision of the active dataset run.",
+		namespace: { name: "domain.data-compute" },
 		pluginKey: "builtin:compute",
 		viewId: "dataset",
 		action: "get_progress",
@@ -326,6 +332,7 @@ const VIEWER_TOOL_SPECS = [
 		name: "dataset_get_state",
 		label: "Dataset · get state",
 		description: "Read the current filtered dataset table and metadata.",
+		namespace: { name: "domain.data-compute" },
 		pluginKey: "builtin:compute",
 		viewId: "dataset",
 		action: "get_state",
@@ -335,6 +342,7 @@ const VIEWER_TOOL_SPECS = [
 		name: "dataset_update_run",
 		label: "Dataset · update run",
 		description: "Update dataset curation rows or progress with optimistic expectedRevision check.",
+		namespace: { name: "domain.data-compute" },
 		pluginKey: "builtin:compute",
 		viewId: "dataset",
 		action: "update_run",
@@ -344,6 +352,7 @@ const VIEWER_TOOL_SPECS = [
 		name: "dataset_clear_run",
 		label: "Dataset · clear run",
 		description: "Clear the active dataset curation run.",
+		namespace: { name: "domain.data-compute" },
 		pluginKey: "builtin:compute",
 		viewId: "dataset",
 		action: "clear_run",
@@ -353,6 +362,7 @@ const VIEWER_TOOL_SPECS = [
 		name: "dataset_set_view",
 		label: "Dataset · set view",
 		description: "Update search, sort, or column filters in the Curated Dataset Viewer.",
+		namespace: { name: "domain.data-compute" },
 		pluginKey: "builtin:compute",
 		viewId: "dataset",
 		action: "set_view",

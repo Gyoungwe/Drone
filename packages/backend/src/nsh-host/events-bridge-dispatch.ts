@@ -5,6 +5,7 @@ import type {
 	PermissionResolved as SharedPermissionResolved,
 } from "@drone/shared";
 import type { BackendServices } from "../create-backend";
+import { subscribeLabTaskUpdated, subscribeMemoryGroomSuggested } from "../extensions/host-ui-event-bridges";
 import type { SessionActivityTracker } from "./activity-classifier";
 import type {
 	AskRequest,
@@ -202,4 +203,10 @@ export function subscribeApprovalAndAskBridgeEvents(
 				),
 			),
 		);
+}
+
+/** Forwards session-bus UI notifications (`task.updated/v1` and `memory.groom.suggested`) to `DroneEvent`. */
+export function subscribeHostBusUiEvents(emit: (event: DroneEvent) => void, unsubs: Array<() => void>): void {
+	unsubs.push(subscribeLabTaskUpdated((job) => emit({ type: "job_updated", job })));
+	unsubs.push(subscribeMemoryGroomSuggested((event) => emit(event)));
 }

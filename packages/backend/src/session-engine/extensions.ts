@@ -25,6 +25,7 @@ import {
 	answerSlidesCommand,
 	bridgeResearchLedgerUpdated,
 } from "../extensions/host-bus-handlers";
+import { bridgeHostUiEvents } from "../extensions/host-ui-event-bridges";
 import { attachPiBotsHostListeners } from "../extensions/pi-bots-host";
 import { createLogger } from "../log";
 import type { PermissionGate } from "../permissions/gate";
@@ -304,6 +305,7 @@ export function createHostEventBus(
 		childContext,
 	});
 	bridgeResearchLedgerUpdated(bus, cwd);
+	bridgeHostUiEvents(bus, { cwd, getSessionId: () => bridge?.askGate?.boundSessionId?.() });
 	deps.onEventBusCreated?.(cwd, bus);
 	return bus;
 }

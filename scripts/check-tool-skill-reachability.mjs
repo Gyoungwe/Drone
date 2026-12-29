@@ -19,7 +19,6 @@ import {
 	PI_BUILTINS,
 	READONLY_BOTS,
 	readDomainIds,
-	STAGE2_KNOWN_BROKEN_EVENTS_TODO,
 	scanEvents,
 	scanTools,
 	walk,
@@ -163,7 +162,7 @@ export function runReachabilityCheck({ droneRoot, pluginsRoot } = {}) {
 	const { emits, ons } = scanEvents(roots);
 	for (const topic of new Set([...emits.keys(), ...ons.keys()])) {
 		if (!hasPlugins && (!topic.startsWith("drone:") || CROSS_REPO_DRONE.has(topic))) continue;
-		if (INTENTIONAL_UNPAIRED_EVENTS.has(topic) || STAGE2_KNOWN_BROKEN_EVENTS_TODO.has(topic)) continue;
+		if (INTENTIONAL_UNPAIRED_EVENTS.has(topic)) continue;
 		if (!emits.has(topic)) errors.push(`[R5-dead-listener] ${topic} has on() but 0 emit()`);
 		if (!ons.has(topic)) errors.push(`[R5-orphan-emitter] ${topic} has emit() but 0 on()`);
 	}

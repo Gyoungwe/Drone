@@ -21,7 +21,6 @@ import {
 
 export const DELIVER_TOOL = "deliver_files" as const;
 export const MAX_DELIVERED_FILES = 12;
-export const DELIVERY_CHECK_CHANNEL = "drone:delivery-check/v1" as const;
 export { DELIVERY_DOC_PROFILES, type DeliveryDocProfile } from "./doc-profile.ts";
 export {
 	type DanglingReference,
@@ -30,25 +29,6 @@ export {
 	PI_BOTS_HANDOFF_VERIFY_CHANNEL,
 	runDeliveryPreflight,
 };
-
-export interface DeliveryCheckResponse {
-	ok: boolean;
-	reviewed?: Record<string, { independent: boolean }>;
-	error?: string;
-}
-
-export interface DeliveryCheckRequest {
-	v: 1;
-	paths: string[];
-	ref: string;
-	cwd: string;
-	/**
-	 * Claim responsibility for checking this delivery synchronously during `emit`.
-	 * Returns a private single-use reply callback for this claimer so another listener on
-	 * `pi.events` cannot race or spoof `{ ok: true }` to bypass the host DeliveryGate.
-	 */
-	claim(): (response: DeliveryCheckResponse) => void;
-}
 
 export type DeliverableKind =
 	| "document"
@@ -209,55 +189,6 @@ export function resolveDeliverPath(rawPath: string, cwd: string, home: string = 
 	return isAbsolute(p) ? resolve(p) : resolve(cwd, p);
 }
 
-/**
- * Request host delivery-gate verification over `pi.events` (`drone:delivery-check/v1`).
- * - If no host listener calls `claim()` synchronously (plain Pi), resolves to `{ ok: true }`.
- * - Each `claim()` receives a private single-use `reply` callback; all claimers must reply
- *   and any `{ ok: false }` rejects delivery (never degraded or bypassed by another listener).
- */
-async function checkWithHost(
-	events: Pick<EventBus, "emit"> | undefined,
-	paths: string[],
-	ref: string,
-	cwd: string,
-): Promise<DeliveryCheckResponse> {
-	if (!events) return { ok: true };
-	const claims: Promise<DeliveryCheckResponse>[] = [];
-	const request: DeliveryCheckRequest = {
-		v: 1,
-		paths,
-		ref,
-		cwd,
-		claim() {
-			let settled = false;
-			let resolveClaim!: (response: DeliveryCheckResponse) => void;
-			claims.push(
-				new Promise<DeliveryCheckResponse>((res) => {
-					resolveClaim = res;
-				}),
-			);
-			return (response) => {
-				if (settled) return;
-				settled = true;
-				resolveClaim(response);
-			};
-		},
-	};
-	events.emit(DELIVERY_CHECK_CHANNEL, request);
-	if (claims.length === 0) return { ok: true };
-	const responses = await Promise.all(claims);
-	for (const response of responses) {
-		if (!response.ok) return response;
-	}
-	// Only the first claimer (host DeliveryGate, attached before any extensions load) may supply
-	// `reviewed` trust badges; later listeners may still veto via `{ ok: false }` but cannot forge
-	// or overwrite `independent: true`.
-	const hostReviewed = responses[0]?.reviewed;
-	return hostReviewed && Object.keys(hostReviewed).length > 0
-		? { ok: true, reviewed: { ...hostReviewed } }
-		: { ok: true };
-}
-
 async function collectDeliverFiles(
 	entries: ReadonlyArray<{
 		path: string;
@@ -296,8 +227,8 @@ async function collectDeliverFiles(
 }
 
 /**
- * `deliver_files` tool: validates files exist, checks with the host delivery gate if present,
- * and returns card metadata in `details`.
+ * `deliver_files` tool: validates files exist, verifies analysis deliverables against
+ * `pi-bots:handoff.query/v1` + `pi-bots:handoff.verify/v1`, and returns card metadata in `details`.
  */
 export function makeDeliverFilesTool(
 	events?: Pick<EventBus, "emit">,
@@ -311,7 +242,7 @@ export function makeDeliverFilesTool(
 		annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
 		parameters: deliverFilesParams,
 		execute: async (
-			toolCallId,
+			_toolCallId,
 			params,
 			_signal,
 			_onUpdate,
@@ -319,20 +250,13 @@ export function makeDeliverFilesTool(
 		): Promise<AgentToolResult<DeliverFilesDetails>> => {
 			const files = await collectDeliverFiles(params.files, ctx.cwd);
 			const paths = files.map((file) => file.path);
-			const check = await checkWithHost(events, paths, `deliver:${toolCallId}`, ctx.cwd);
-			if (!check.ok) {
-				throw new Error(check.error || "deliver_files refused by host delivery gate.");
-			}
-			const piBotsCheck = check.reviewed
-				? { ok: true, unsignedReview: false, unverifiedDraft: false }
-				: await checkReviewViaPiBots(events, paths);
+			const piBotsCheck = await checkReviewViaPiBots(events, paths);
 			if (!piBotsCheck.ok) {
 				throw new Error(piBotsCheck.error || "deliver_files refused by review delivery gate.");
 			}
-			const reviewMap = check.reviewed ?? piBotsCheck.reviewed;
-			if (reviewMap && !piBotsCheck.unverifiedDraft) {
+			if (piBotsCheck.reviewed && !piBotsCheck.unverifiedDraft) {
 				for (const file of files) {
-					const review = reviewMap[file.path];
+					const review = piBotsCheck.reviewed[file.path];
 					if (review) file.review = review;
 				}
 			}
