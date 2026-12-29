@@ -1,54 +1,14 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { AGENTS_DIRS_EVENT, HARNESS_AGENTS_DIR, registerHarnessAgentsDir } from "./bots/agents-dir.ts";
+import {
+	ensureHarnessAgentsDir,
+	getEntryGuards,
+	type HarnessEntryGuards,
+	PERM_PROBE_CHANNEL,
+} from "./entry-guards.ts";
 import { registerPermissions } from "./permissions/extension.ts";
 import { makeSlideInspectTool } from "./slides/index.ts";
 
-const ENTRY_GUARD_KEY = Symbol.for("@gyoungwe/drone-harness/entry-guards@1");
-const PERM_PROBE_CHANNEL = "@gyoungwe/drone-harness:perm-guard/v1";
-
-interface HarnessEntryGuards {
-	readonly agentsDirPis: WeakSet<object>;
-	readonly permissionsPis: WeakSet<object>;
-	readonly mainPermissionsPis?: WeakSet<object>;
-	readonly permissionsTokens: WeakSet<object>;
-}
-
 const slideInspectRegisteredPis = new WeakSet<object>();
-
-function getEntryGuards(): HarnessEntryGuards {
-	const g = globalThis as Record<PropertyKey, unknown>;
-	const existing = g[ENTRY_GUARD_KEY] as HarnessEntryGuards | undefined;
-	if (existing) return existing;
-	const created: HarnessEntryGuards = {
-		agentsDirPis: new WeakSet<object>(),
-		permissionsPis: new WeakSet<object>(),
-		mainPermissionsPis: new WeakSet<object>(),
-		permissionsTokens: new WeakSet<object>(),
-	};
-	Object.defineProperty(g, ENTRY_GUARD_KEY, { value: created, configurable: false, enumerable: false });
-	return created;
-}
-
-function ensureHarnessAgentsDir(pi: ExtensionAPI): void {
-	const guards = getEntryGuards();
-	if (guards.agentsDirPis.has(pi)) return;
-	let registered = false;
-	pi.events?.emit(AGENTS_DIRS_EVENT, {
-		v: 1,
-		reply: (res: unknown) => {
-			if (
-				res &&
-				typeof res === "object" &&
-				Array.isArray((res as { dirs?: unknown }).dirs) &&
-				(res as { dirs: unknown[] }).dirs.includes(HARNESS_AGENTS_DIR)
-			) {
-				registered = true;
-			}
-		},
-	});
-	guards.agentsDirPis.add(pi);
-	if (!registered) registerHarnessAgentsDir(pi);
-}
 
 function isTrustedMainToken(guards: HarnessEntryGuards, token: unknown): boolean {
 	return typeof token === "object" && token !== null && guards.permissionsTokens.has(token);
