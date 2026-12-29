@@ -1,334 +1,362 @@
+import { isPrototypeKey } from "../../nsh-host/handlers/settings-guards";
 import type { StructuredReviewPayload } from "../preload-bridge";
-import {
-	EMPTY_SESSION_PROMPT_EN,
-	EMPTY_SESSION_PROMPT_ZH,
-	isSameViewerScope,
-	sanitizeText,
-	ViewerEventHub,
-	type ViewerScope,
-	type ViewerStateListener,
-} from "./viewer-state";
+import * as fl from "./citations-file-loader";
+import * as vs from "./viewer-state";
+
+type OptStr<K extends string> = Readonly<Partial<Record<K, string>>>;
+type ReqStr<K extends string> = Readonly<Record<K, string>>;
+type ReviewMark = { readonly finding: string; readonly reviewedAt?: string };
+type RefVerdict = {
+	readonly refId: string;
+	readonly verdict: "SUPPORTED" | "INCONCLUSIVE" | "NO_FULLTEXT";
+	readonly evidence: string;
+	readonly rationale?: string;
+};
+type Caller = { readonly projectCwd?: string; readonly sessionId?: string };
 
 export type CitationVerdict = "supported" | "partial" | "contradicted" | "unverified";
+export type CitationsViewerTab = "BIBLIOGRAPHY" | "CLAIMS";
+export type AgVerificationStatus = "CORRECT" | "MINOR_INCONSISTENCY" | "MAJOR_INCONSISTENCY" | "SKIPPED";
+export type CitationReferenceAttachment = OptStr<"path" | "uploadedAt"> & {
+	readonly refId: string;
+	readonly exists: boolean;
+	readonly source: "default" | "mapped" | "uploaded";
+};
+export type CitationsReviewedState = Readonly<
+	Record<"references" | "attributedClaims", Readonly<Record<string, ReviewMark>>>
+>;
+export type CitationAuditSummary = Readonly<
+	Record<"total" | "supported" | "partial" | "contradicted" | "unverified", number>
+>;
+export type CitationManuscriptPage = { readonly page: number; readonly text: string };
+type DiskPathKeys = "extractionPath" | "verificationPath" | "factCheckPath" | "manuscriptPath";
+export type CitationsDiskPaths = OptStr<DiskPathKeys> & {
+	readonly referencesPaths?: Readonly<Record<string, string>>;
+};
+type ClaimOptKeys = "sourceTitle" | "evidenceQuote" | "notes" | "snippet" | "attributedKey" | "finding";
+export type CitationClaimItem = ReqStr<"id" | "claimText" | "citationKey" | "locator"> &
+	OptStr<ClaimOptKeys> & {
+		readonly verdict: CitationVerdict;
+		readonly page?: number;
+		readonly claimLabel?: "Supported" | "Inconclusive" | "No full text";
+		readonly referenceIds?: readonly string[];
+		readonly referenceVerdicts?: readonly RefVerdict[];
+	};
+export type CitationReferenceItem = ReqStr<"key" | "title"> &
+	OptStr<"authors" | "year" | "doi" | "finding" | "referencePath"> & {
+		readonly status: "verified" | "mismatch" | "missing" | "unverified";
+		readonly discrepancies: readonly string[];
+		readonly verificationStatus?: AgVerificationStatus;
+		readonly verificationLabel?: "Correct" | "Minor inconsistency" | "Major inconsistency" | "Skipped";
+		readonly matchedSource?: string | null;
+		readonly matchedFields?: Readonly<Record<string, unknown>> | null;
+		readonly pdfAvailable?: boolean;
+	};
+type PayloadOptKeys = "title" | "manuscriptName" | "manuscriptTitle" | "artifactId" | "artifactDir";
+export type CitationsAuditPayload = CitationsDiskPaths &
+	OptStr<PayloadOptKeys> & {
+		readonly claims?: readonly Partial<CitationClaimItem>[];
+		readonly references?: readonly Partial<CitationReferenceItem>[];
+		readonly pages?: readonly Partial<CitationManuscriptPage>[];
+		readonly tab?: CitationsViewerTab;
+	};
+type StateOptA = "projectCwd" | "sessionId" | "manuscriptName" | "manuscriptTitle";
+type StateOptB = "artifactId" | "selectedClaimId";
+export type CitationsViewerState = CitationsDiskPaths &
+	ReqStr<"emptyPrompt" | "emptyPromptEn" | "title"> &
+	OptStr<StateOptA | StateOptB> & {
+		readonly viewId: "citations";
+		readonly empty: boolean;
+		readonly revision: number;
+		readonly updatedAt: string | null;
+		readonly activeTab: CitationsViewerTab;
+		readonly reviewed: CitationsReviewedState;
+		readonly referenceAttachments: readonly CitationReferenceAttachment[];
+		readonly summary: CitationAuditSummary;
+		readonly filter: { readonly verdict?: CitationVerdict; readonly query: string };
+		readonly claims: readonly CitationClaimItem[];
+		readonly references: readonly CitationReferenceItem[];
+		readonly pages: readonly CitationManuscriptPage[];
+	};
 
-export interface CitationClaimItem {
-	readonly id: string;
-	readonly claimText: string;
-	readonly verdict: CitationVerdict;
-	readonly citationKey: string;
-	readonly sourceTitle?: string;
-	readonly locator: string;
-	readonly page?: number;
-	readonly evidenceQuote?: string;
-	readonly notes?: string;
-}
-
-export interface CitationReferenceItem {
-	readonly key: string;
-	readonly title: string;
-	readonly authors?: string;
-	readonly year?: string;
-	readonly doi?: string;
-	readonly status: "verified" | "mismatch" | "missing" | "unverified";
-	readonly discrepancies: readonly string[];
-}
-
-export interface CitationAuditSummary {
-	readonly total: number;
-	readonly supported: number;
-	readonly partial: number;
-	readonly contradicted: number;
-	readonly unverified: number;
-}
-
-export interface CitationManuscriptPage {
-	readonly page: number;
-	readonly text: string;
-}
-
-export interface CitationsAuditPayload {
-	readonly title?: string;
-	readonly manuscriptName?: string;
-	readonly manuscriptTitle?: string;
-	readonly artifactId?: string;
-	readonly claims?: readonly Partial<CitationClaimItem>[];
-	readonly references?: readonly Partial<CitationReferenceItem>[];
-	readonly pages?: readonly Partial<CitationManuscriptPage>[];
-}
-
-export interface CitationsViewerState {
-	readonly viewId: "citations";
-	readonly empty: boolean;
-	readonly emptyPrompt: string;
-	readonly emptyPromptEn: string;
-	readonly revision: number;
-	readonly updatedAt: string | null;
-	readonly projectCwd?: string;
-	readonly sessionId?: string;
-	readonly title: string;
-	readonly manuscriptName?: string;
-	readonly manuscriptTitle?: string;
-	readonly artifactId?: string;
-	readonly summary: CitationAuditSummary;
-	readonly filter: { readonly verdict?: CitationVerdict; readonly query: string };
-	readonly selectedClaimId?: string;
-	readonly claims: readonly CitationClaimItem[];
-	readonly references: readonly CitationReferenceItem[];
-	readonly pages: readonly CitationManuscriptPage[];
-}
-
-const VALID_VERDICTS = new Set<CitationVerdict>(["supported", "partial", "contradicted", "unverified"]);
-const VALID_REF_STATUS = new Set(["verified", "mismatch", "missing", "unverified"] as const);
-
-function normalizeVerdict(raw: unknown): CitationVerdict {
-	return typeof raw === "string" && VALID_VERDICTS.has(raw as CitationVerdict)
-		? (raw as CitationVerdict)
-		: "unverified";
-}
-
-function normalizeClaims(raw: readonly Partial<CitationClaimItem>[] | undefined): CitationClaimItem[] {
-	if (!Array.isArray(raw)) return [];
-	return raw.slice(0, 500).map((item, idx) => {
-		const id = sanitizeText(item.id, 64) || `claim-${idx + 1}`;
-		const page =
-			typeof item.page === "number" && Number.isInteger(item.page) && item.page > 0 ? item.page : undefined;
-		const locator = sanitizeText(item.locator, 256) || (page ? `p.${page}` : `item-${idx + 1}`);
-		return {
-			id,
-			claimText: sanitizeText(item.claimText, 1_200) || "(untitled claim)",
-			verdict: normalizeVerdict(item.verdict),
-			citationKey: sanitizeText(item.citationKey, 128) || `ref-${idx + 1}`,
-			...(item.sourceTitle ? { sourceTitle: sanitizeText(item.sourceTitle, 300) } : {}),
-			locator,
-			...(page !== undefined ? { page } : {}),
-			...(item.evidenceQuote ? { evidenceQuote: sanitizeText(item.evidenceQuote, 1_500) } : {}),
-			...(item.notes ? { notes: sanitizeText(item.notes, 800) } : {}),
-		};
-	});
-}
-
-function normalizeReferences(
-	raw: readonly Partial<CitationReferenceItem>[] | undefined,
-): CitationReferenceItem[] {
-	if (!Array.isArray(raw)) return [];
-	return raw.slice(0, 500).map((item, idx) => {
-		const rawStatus = typeof item.status === "string" ? item.status : "unverified";
-		const status = VALID_REF_STATUS.has(rawStatus as CitationReferenceItem["status"])
-			? (rawStatus as CitationReferenceItem["status"])
-			: "unverified";
-		const discrepancies = Array.isArray(item.discrepancies)
-			? item.discrepancies
-					.slice(0, 20)
-					.map((d: unknown) => sanitizeText(d, 300))
-					.filter(Boolean)
-			: [];
-		return {
-			key: sanitizeText(item.key, 128) || `ref-${idx + 1}`,
-			title: sanitizeText(item.title, 400) || "(untitled reference)",
-			...(item.authors ? { authors: sanitizeText(item.authors, 300) } : {}),
-			...(item.year ? { year: sanitizeText(item.year, 16) } : {}),
-			...(item.doi ? { doi: sanitizeText(item.doi, 128) } : {}),
-			status,
-			discrepancies,
-		};
-	});
-}
-
-const MAX_MANUSCRIPT_PAGES = 200;
-const MAX_MANUSCRIPT_PAGE_CHARS = 65_536;
+type MetaState = CitationsDiskPaths & {
+	title: string;
+	manuscriptName?: string;
+	manuscriptTitle?: string;
+	artifactId?: string;
+};
+const VERDICTS = new Set<CitationVerdict>(["supported", "partial", "contradicted", "unverified"]);
+const REF_STATUS = new Set(["verified", "mismatch", "missing", "unverified"] as const);
 // biome-ignore lint/suspicious/noControlCharactersInRegex: strip non-whitespace control chars from manuscript text
-const PAGE_CONTROL_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/gu;
+const PAGE_CTRL_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/gu;
+const s = vs.sanitizeText;
 
-function normalizePages(
-	raw: readonly Partial<CitationManuscriptPage>[] | undefined,
-): CitationManuscriptPage[] {
-	if (!Array.isArray(raw)) return [];
-	const byPage = new Map<number, string>();
-	for (const item of raw.slice(0, MAX_MANUSCRIPT_PAGES)) {
-		if (!item || typeof item !== "object") continue;
-		const page = item.page;
-		if (typeof page !== "number" || !Number.isInteger(page) || page < 1 || page > 100_000) continue;
-		if (typeof item.text !== "string") continue;
-		const cleaned = item.text
-			.replaceAll("\r\n", "\n")
-			.replaceAll("\r", "\n")
-			.replaceAll(PAGE_CONTROL_RE, "")
-			.slice(0, MAX_MANUSCRIPT_PAGE_CHARS);
-		byPage.set(page, cleaned);
+const emptyReviewed = () => ({
+	references: {} as Record<string, ReviewMark>,
+	attributedClaims: {} as Record<string, ReviewMark>,
+});
+const emptyStore = (artifactDir?: string) => {
+	const a = {
+		loaded: false,
+		meta: { title: "Citations Audit" } as MetaState,
+		refPaths: {} as Record<string, string>,
+	};
+	const b = {
+		artifactDir,
+		attachments: [] as CitationReferenceAttachment[],
+		activeTab: "BIBLIOGRAPHY" as CitationsViewerTab,
+	};
+	const c = {
+		reviewed: emptyReviewed(),
+		claims: [] as CitationClaimItem[],
+		references: [] as CitationReferenceItem[],
+	};
+	const d = {
+		pages: [] as CitationManuscriptPage[],
+		filterVerdict: undefined as CitationVerdict | undefined,
+	};
+	return { ...a, ...b, ...c, ...d, filterQuery: "", selectedClaimId: undefined as string | undefined };
+};
+const normPages = (raw: readonly Partial<CitationManuscriptPage>[] | undefined): CitationManuscriptPage[] => {
+	const map = new Map<number, string>();
+	for (const it of (Array.isArray(raw) ? raw : []).slice(0, 200)) {
+		const p = it?.page;
+		if (
+			typeof it?.text === "string" &&
+			typeof p === "number" &&
+			Number.isInteger(p) &&
+			p >= 1 &&
+			p <= 100_000
+		) {
+			const clean = it.text.replaceAll("\r\n", "\n").replaceAll("\r", "\n").replaceAll(PAGE_CTRL_RE, "");
+			map.set(p, clean.slice(0, 65_536));
+		}
 	}
-	return [...byPage.entries()].sort((a, b) => a[0] - b[0]).map(([page, text]) => ({ page, text }));
+	return [...map.entries()].sort((a, b) => a[0] - b[0]).map(([page, text]) => ({ page, text }));
+};
+function normInlineClaims(raw: readonly Partial<CitationClaimItem>[] | undefined): CitationClaimItem[] {
+	return (Array.isArray(raw) ? raw : []).slice(0, 500).map((it, i) => {
+		const page =
+			typeof it.page === "number" && Number.isInteger(it.page) && it.page > 0 ? it.page : undefined;
+		const claimText = s(it.claimText, 1_200) || "(untitled claim)";
+		const v = it.verdict as CitationVerdict;
+		const verdict: CitationVerdict = VERDICTS.has(v) ? v : "unverified";
+		const citationKey = s(it.citationKey, 128) || `ref-${i + 1}`;
+		const locator = s(it.locator, 256) || (page ? `p.${page}` : `item-${i + 1}`);
+		const attributedKey = it.attributedKey ?? fl.computeClaimReviewKey(it.snippet, claimText);
+		const finding = it.finding ?? `${citationKey} ${verdict.toUpperCase()}`;
+		const b1 = { id: s(it.id, 64) || `claim-${i + 1}`, claimText, verdict, citationKey, page, locator };
+		const sourceTitle = s(it.sourceTitle, 300) || undefined;
+		const evidenceQuote = s(it.evidenceQuote, 1_500) || undefined;
+		return Object.assign(b1, {
+			sourceTitle,
+			evidenceQuote,
+			notes: s(it.notes, 800) || undefined,
+			attributedKey,
+			finding,
+		});
+	});
 }
-
-function summarizeClaims(claims: readonly CitationClaimItem[]): CitationAuditSummary {
-	let supported = 0;
-	let partial = 0;
-	let contradicted = 0;
-	let unverified = 0;
-	for (const claim of claims) {
-		if (claim.verdict === "supported") supported += 1;
-		else if (claim.verdict === "partial") partial += 1;
-		else if (claim.verdict === "contradicted") contradicted += 1;
-		else unverified += 1;
-	}
-	return { total: claims.length, supported, partial, contradicted, unverified };
+function normInlineRefs(raw: readonly Partial<CitationReferenceItem>[] | undefined): CitationReferenceItem[] {
+	return (Array.isArray(raw) ? raw : []).slice(0, 500).map((it, i) => {
+		const st = it.status as CitationReferenceItem["status"];
+		const status = REF_STATUS.has(st) ? st : "unverified";
+		const [title, doi] = [s(it.title, 400) || "(untitled reference)", s(it.doi, 128) || undefined];
+		const rawDisc = Array.isArray(it.discrepancies) ? it.discrepancies.slice(0, 20) : [];
+		const discrepancies = rawDisc.map((d: unknown) => s(d, 300)).filter(Boolean);
+		const finding = it.finding ?? fl.computeReferenceFinding({ title, doi, status: status.toUpperCase() });
+		const [authors, year] = [s(it.authors, 300) || undefined, s(it.year, 16) || undefined];
+		const rawKey = s(it.key, 128);
+		const key = rawKey && !isPrototypeKey(rawKey) ? rawKey : `ref-${i + 1}`;
+		const b1 = { key, title, doi, status, discrepancies };
+		return Object.assign(b1, { authors, year, finding });
+	});
 }
 
 export class CitationsViewerEngine {
-	private readonly scope: ViewerScope;
-	private readonly events = new ViewerEventHub();
+	private readonly scope: vs.ViewerScope;
+	private readonly events = new vs.ViewerEventHub();
 	private revision = 0;
 	private updatedAt: string | null = null;
-	private loaded = false;
-	private title = "Citations Audit";
-	private manuscriptName: string | undefined;
-	private manuscriptTitle: string | undefined;
-	private artifactId: string | undefined;
-	private claims: CitationClaimItem[] = [];
-	private references: CitationReferenceItem[] = [];
-	private pages: CitationManuscriptPage[] = [];
-	private filterVerdict: CitationVerdict | undefined;
-	private filterQuery = "";
-	private selectedClaimId: string | undefined;
-
-	constructor(scope: ViewerScope) {
+	private st = emptyStore();
+	constructor(scope: vs.ViewerScope) {
 		this.scope = scope;
 	}
-
-	subscribe(listener: ViewerStateListener): () => void {
+	subscribe(listener: vs.ViewerStateListener): () => void {
 		return this.events.subscribe(listener);
 	}
-
-	loadAudit(
-		payload: CitationsAuditPayload,
-		callerScope?: { readonly projectCwd?: string; readonly sessionId?: string },
-	): CitationsViewerState {
-		if (!isSameViewerScope(this.scope, callerScope)) {
-			throw new Error("Cross-project or cross-session audit load is forbidden");
-		}
-		this.claims = normalizeClaims(payload.claims);
-		this.references = normalizeReferences(payload.references);
-		this.pages = normalizePages(payload.pages);
-		this.title = sanitizeText(payload.title, 200) || "Citations Audit";
-		this.manuscriptName = sanitizeText(payload.manuscriptName, 200) || undefined;
-		this.manuscriptTitle = sanitizeText(payload.manuscriptTitle, 200) || undefined;
-		const cleanArtId = sanitizeText(payload.artifactId, 64);
-		this.artifactId =
-			cleanArtId && /^[A-Za-z0-9_.-]{1,64}$/u.test(cleanArtId) && !cleanArtId.includes("..")
-				? cleanArtId
-				: undefined;
-		this.selectedClaimId = this.claims[0]?.id;
-		this.loaded = true;
+	private check(c: Caller | undefined, op: string): void {
+		if (!vs.isSameViewerScope(this.scope, c))
+			throw new Error(`Cross-project or cross-session audit ${op} is forbidden`);
+	}
+	private bump(type: "state_updated" | "cleared"): void {
 		this.revision += 1;
 		this.updatedAt = new Date().toISOString();
-		this.events.emit({
-			type: "state_updated",
-			viewId: "citations",
-			revision: this.revision,
-			updatedAt: this.updatedAt,
-		});
+		this.events.emit({ type, viewId: "citations", revision: this.revision, updatedAt: this.updatedAt });
+	}
+	loadAudit(payload: CitationsAuditPayload, caller?: Caller): CitationsViewerState {
+		this.check(caller, "load");
+		const { st } = this;
+		const prevKey = `${st.meta.extractionPath ?? ""}\0${st.meta.manuscriptPath ?? ""}`;
+		const art = s(payload.artifactId, 64);
+		const artifactId = art && /^[A-Za-z0-9_.-]{1,64}$/u.test(art) && !art.includes("..") ? art : undefined;
+		const manuscriptTitle = s(payload.manuscriptTitle, 200) || undefined;
+		if (typeof payload.extractionPath === "string" && payload.extractionPath.trim()) {
+			const safeArtDir =
+				payload.artifactDir !== undefined
+					? fl.resolveSafeArtifactDirSync(this.scope.projectCwd, payload.artifactDir)
+					: st.artifactDir;
+			st.artifactDir = safeArtDir;
+			const sc = { projectCwd: this.scope.projectCwd, artifactDir: st.artifactDir };
+			const d = fl.loadCitationsAuditFromDisk({ ...payload, extractionPath: payload.extractionPath }, sc);
+			const m1 = { title: d.title, manuscriptName: d.manuscriptName, manuscriptTitle, artifactId };
+			const m2 = { extractionPath: d.extractionPath, verificationPath: d.verificationPath };
+			const m3 = { factCheckPath: d.factCheckPath, manuscriptPath: d.manuscriptPath };
+			st.meta = Object.assign(m1, m2, m3);
+			st.refPaths = { ...d.referencesPaths };
+			st.attachments = [...d.referenceAttachments];
+			[st.claims, st.references, st.pages] = [[...d.claims], [...d.references], normPages(d.pages)];
+			if (prevKey !== `${d.extractionPath}\0${d.manuscriptPath ?? ""}`) st.reviewed = emptyReviewed();
+			else {
+				const rf = new Map(st.references.map((r) => [r.key, r.finding ?? ""]));
+				const cf = new Map(st.claims.map((c) => [c.attributedKey ?? c.id, c.finding ?? ""]));
+				for (const [k, e] of Object.entries(st.reviewed.references))
+					if (rf.get(k) !== e.finding) delete st.reviewed.references[k];
+				for (const [k, e] of Object.entries(st.reviewed.attributedClaims))
+					if (cf.get(k) !== e.finding) delete st.reviewed.attributedClaims[k];
+			}
+		} else {
+			const title = s(payload.title, 200) || "Citations Audit";
+			const manuscriptName = s(payload.manuscriptName, 200) || undefined;
+			st.meta = { title, manuscriptName, manuscriptTitle, artifactId };
+			st.refPaths = {};
+			st.attachments = [];
+			st.reviewed = emptyReviewed();
+			st.claims = normInlineClaims(payload.claims);
+			st.references = normInlineRefs(payload.references);
+			st.pages = normPages(payload.pages);
+		}
+		if (payload.tab === "BIBLIOGRAPHY" || payload.tab === "CLAIMS") st.activeTab = payload.tab;
+		st.selectedClaimId = st.claims[0]?.id;
+		st.loaded = true;
+		this.bump("state_updated");
 		return this.getState();
 	}
-
+	setActiveTab(tab: CitationsViewerTab, caller?: Caller): CitationsViewerState {
+		this.check(caller, "tab switch");
+		if (tab !== "BIBLIOGRAPHY" && tab !== "CLAIMS")
+			throw new Error(`Unsupported citations tab: ${String(tab)}`);
+		this.st.activeTab = tab;
+		return this.getState();
+	}
+	setReviewed(
+		input: { kind: "reference" | "claim"; key: string; reviewed: boolean },
+		caller?: Caller,
+	): CitationsViewerState {
+		this.check(caller, "review mark");
+		if (isPrototypeKey(input.key)) throw new Error(`Invalid review key: ${input.key}`);
+		const reviewedAt = new Date().toISOString();
+		if (input.kind === "reference") {
+			const r = this.st.references.find((x) => x.key === input.key);
+			if (!r || isPrototypeKey(r.key)) throw new Error(`Unknown reference key: ${input.key}`);
+			const defF = fl.computeReferenceFinding({ title: r.title, doi: r.doi, status: r.status.toUpperCase() });
+			if (input.reviewed) this.st.reviewed.references[r.key] = { finding: r.finding ?? defF, reviewedAt };
+			else delete this.st.reviewed.references[r.key];
+		} else {
+			const c = this.st.claims.find((x) => x.attributedKey === input.key || x.id === input.key);
+			if (!c) throw new Error(`Unknown claim key: ${input.key}`);
+			const rk = c.attributedKey ?? fl.computeClaimReviewKey(c.snippet, c.claimText);
+			if (isPrototypeKey(rk)) throw new Error(`Invalid review key: ${rk}`);
+			const fb = c.referenceVerdicts
+				? fl.computeClaimFinding(c.referenceVerdicts)
+				: `${c.citationKey} ${c.verdict.toUpperCase()}`;
+			if (input.reviewed) this.st.reviewed.attributedClaims[rk] = { finding: c.finding ?? fb, reviewedAt };
+			else delete this.st.reviewed.attributedClaims[rk];
+		}
+		return this.getState();
+	}
+	attachReferencePdf(input: { refId: string; filePath: string }, caller?: Caller) {
+		this.check(caller, "reference upload");
+		const { st } = this;
+		const sc = { projectCwd: this.scope.projectCwd, artifactDir: st.artifactDir };
+		const c = fl.validateReferenceUploadPath(input.refId, input.filePath, sc);
+		const uploadedAt = new Date().toISOString();
+		const att = {
+			refId: c.refId,
+			path: c.normalizedPath,
+			exists: c.exists,
+			source: "uploaded" as const,
+			uploadedAt,
+		};
+		st.refPaths[c.refId] = c.normalizedPath;
+		st.attachments = [...st.attachments.filter((a) => a.refId !== c.refId), att];
+		st.references = st.references.map((r) =>
+			r.key === c.refId ? { ...r, referencePath: c.normalizedPath, pdfAvailable: c.exists } : r,
+		);
+		this.bump("state_updated");
+		const out = { trigger: "Citation Audit Trigger" as const, refId: c.refId, filePath: c.normalizedPath };
+		return { ...out, revision: this.revision, state: this.getState() };
+	}
 	setFilter(
-		input: { readonly verdict?: CitationVerdict | ""; readonly query?: string },
-		callerScope?: { readonly projectCwd?: string; readonly sessionId?: string },
+		input: { verdict?: CitationVerdict | ""; query?: string },
+		caller?: Caller,
 	): CitationsViewerState {
-		if (!isSameViewerScope(this.scope, callerScope)) {
-			throw new Error("Cross-project or cross-session audit filter is forbidden");
-		}
-		this.filterVerdict =
-			input.verdict && VALID_VERDICTS.has(input.verdict as CitationVerdict)
-				? (input.verdict as CitationVerdict)
-				: undefined;
-		if (input.query !== undefined) this.filterQuery = sanitizeText(input.query, 200);
+		this.check(caller, "filter");
+		const v = input.verdict as CitationVerdict;
+		this.st.filterVerdict = input.verdict && VERDICTS.has(v) ? v : undefined;
+		if (input.query !== undefined) this.st.filterQuery = s(input.query, 200);
 		return this.getState();
 	}
-
 	selectClaim(claimId: string): CitationsViewerState {
-		if (this.claims.some((c) => c.id === claimId)) {
-			this.selectedClaimId = claimId;
-		}
+		if (this.st.claims.some((c) => c.id === claimId)) this.st.selectedClaimId = claimId;
 		return this.getState();
 	}
-
 	buildReviewPayload(claimId?: string): StructuredReviewPayload | null {
-		const target = this.claims.find((c) => c.id === (claimId ?? this.selectedClaimId));
-		if (!target) return null;
-		const quotePart = target.evidenceQuote ? ` — "${target.evidenceQuote}"` : "";
-		return {
-			reviewSnippet: `[${target.verdict}] ${target.claimText}${quotePart}`.slice(0, 4_000),
-			locator: target.locator,
-			viewId: "citations",
-			recordId: target.id,
-			sourceId: target.citationKey,
-			requiresUserReview: true,
-		};
+		const t = this.st.claims.find((c) => c.id === (claimId ?? this.st.selectedClaimId));
+		if (!t) return null;
+		const reviewSnippet =
+			`[${t.verdict}] ${t.claimText}${t.evidenceQuote ? ` — "${t.evidenceQuote}"` : ""}`.slice(0, 4_000);
+		const base = { reviewSnippet, locator: t.locator, viewId: "citations" as const };
+		return { ...base, recordId: t.id, sourceId: t.citationKey, requiresUserReview: true };
 	}
-
-	getState(callerScope?: {
-		readonly projectCwd?: string;
-		readonly sessionId?: string;
-	}): CitationsViewerState {
-		if (!isSameViewerScope(this.scope, callerScope)) {
-			throw new Error("Cross-project or cross-session audit read is forbidden");
-		}
-		const queryLower = this.filterQuery.toLowerCase();
-		const filteredClaims = this.claims.filter((c) => {
-			if (this.filterVerdict && c.verdict !== this.filterVerdict) return false;
-			if (!queryLower) return true;
-			return (
-				c.claimText.toLowerCase().includes(queryLower) ||
-				c.citationKey.toLowerCase().includes(queryLower) ||
-				(c.evidenceQuote?.toLowerCase().includes(queryLower) ?? false)
-			);
+	getState(caller?: Caller): CitationsViewerState {
+		this.check(caller, "read");
+		const { st } = this;
+		const q = st.filterQuery.toLowerCase();
+		const claims = st.claims.filter((c) => {
+			if (st.filterVerdict && c.verdict !== st.filterVerdict) return false;
+			if (!q) return true;
+			const hit = c.claimText.toLowerCase().includes(q) || c.citationKey.toLowerCase().includes(q);
+			return hit || Boolean(c.evidenceQuote?.toLowerCase().includes(q));
 		});
-		return {
-			viewId: "citations",
-			empty: !this.loaded,
-			emptyPrompt: EMPTY_SESSION_PROMPT_ZH,
-			emptyPromptEn: EMPTY_SESSION_PROMPT_EN,
-			revision: this.revision,
-			updatedAt: this.updatedAt,
-			...(this.scope.projectCwd ? { projectCwd: this.scope.projectCwd } : {}),
-			...(this.scope.sessionId ? { sessionId: this.scope.sessionId } : {}),
-			title: this.title,
-			...(this.manuscriptName ? { manuscriptName: this.manuscriptName } : {}),
-			...(this.manuscriptTitle ? { manuscriptTitle: this.manuscriptTitle } : {}),
-			...(this.artifactId ? { artifactId: this.artifactId } : {}),
-			summary: summarizeClaims(this.claims),
-			filter: {
-				...(this.filterVerdict ? { verdict: this.filterVerdict } : {}),
-				query: this.filterQuery,
-			},
-			...(this.selectedClaimId ? { selectedClaimId: this.selectedClaimId } : {}),
-			claims: filteredClaims,
-			references: this.references,
-			pages: this.pages,
+		const cnt = (v: CitationVerdict) => st.claims.filter((c) => c.verdict === v).length;
+		const sA = { total: st.claims.length, supported: cnt("supported"), partial: cnt("partial") };
+		const summary: CitationAuditSummary = {
+			...sA,
+			contradicted: cnt("contradicted"),
+			unverified: cnt("unverified"),
 		};
+		const rRefs = { ...st.reviewed.references };
+		const reviewed = { references: rRefs, attributedClaims: { ...st.reviewed.attributedClaims } };
+		const rp = Object.keys(st.refPaths).length ? { referencesPaths: { ...st.refPaths } } : {};
+		const [projectCwd, sessionId] = [this.scope.projectCwd, this.scope.sessionId];
+		const filter = { verdict: st.filterVerdict, query: st.filterQuery };
+		const s1 = { ...st.meta, ...rp, viewId: "citations" as const, empty: !st.loaded };
+		const s2 = { emptyPrompt: vs.EMPTY_SESSION_PROMPT_ZH, emptyPromptEn: vs.EMPTY_SESSION_PROMPT_EN };
+		const s3 = { revision: this.revision, updatedAt: this.updatedAt, projectCwd, sessionId };
+		const s4 = { activeTab: st.activeTab, reviewed, referenceAttachments: [...st.attachments], summary };
+		const s5 = {
+			filter,
+			selectedClaimId: st.selectedClaimId,
+			claims,
+			references: st.references,
+			pages: st.pages,
+		};
+		return { ...s1, ...s2, ...s3, ...s4, ...s5 };
 	}
-
-	clear(callerScope?: { readonly projectCwd?: string; readonly sessionId?: string }): void {
-		if (!isSameViewerScope(this.scope, callerScope)) {
-			throw new Error("Cross-project or cross-session audit clear is forbidden");
-		}
-		this.loaded = false;
-		this.title = "Citations Audit";
-		this.manuscriptName = undefined;
-		this.manuscriptTitle = undefined;
-		this.artifactId = undefined;
-		this.claims = [];
-		this.references = [];
-		this.pages = [];
-		this.selectedClaimId = undefined;
-		this.filterVerdict = undefined;
-		this.filterQuery = "";
-		this.revision += 1;
-		this.updatedAt = new Date().toISOString();
-		this.events.emit({
-			type: "cleared",
-			viewId: "citations",
-			revision: this.revision,
-			updatedAt: this.updatedAt,
-		});
+	clear(caller?: Caller): void {
+		this.check(caller, "clear");
+		this.st = emptyStore(this.st.artifactDir);
+		this.bump("cleared");
 	}
 }

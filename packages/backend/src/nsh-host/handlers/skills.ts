@@ -4,10 +4,17 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { type LoadedSkill, npmPackageName } from "@drone/shared";
 import { BUNDLED_EXTENSIONS } from "../../extensions/bundled";
+import { archiveRedundant, listArchives, restoreArchive } from "../../plugins/redundancy-archive";
+import { auditRedundancy } from "../../plugins/redundancy-auditor";
 import { privateState } from "../state";
 import { type NshHostContext, NshHostError, type RpcHandler, type SkillCatalogEntry } from "../types";
 import { type ProjectScope, resolveProjectScope } from "./project-scope";
-import { assertNoSymlinkAncestors, isProtectedPath, isWithinDirectory } from "./settings-guards";
+import {
+	assertNoSymlinkAncestors,
+	isProtectedPath,
+	isPrototypeKey,
+	isWithinDirectory,
+} from "./settings-guards";
 import { hydrateSkillsWithUsage } from "./settings-usage";
 import { createSkillCatalogBrowser } from "./skills-catalog";
 import { createSkillInstaller } from "./skills-install";
@@ -281,6 +288,47 @@ async function listSkillsEntries(
 	return buildSkillEntries(ctx, rows, saved, scope);
 }
 
+function assertPlainRecord(raw: unknown, allowedKeys: readonly string[]): Record<string, unknown> {
+	const proto = raw && typeof raw === "object" && !Array.isArray(raw) ? Object.getPrototypeOf(raw) : false;
+	if (proto !== Object.prototype && proto !== null)
+		throw new NshHostError("INVALID_ARGS", "Expected plain object");
+	const allowed = new Set(allowedKeys);
+	for (const k of Object.keys(raw as Record<string, unknown>))
+		if (isPrototypeKey(k) || !allowed.has(k)) throw new NshHostError("INVALID_ARGS", `Unexpected key: ${k}`);
+	return raw as Record<string, unknown>;
+}
+function parseIdList(raw: unknown, req: boolean): readonly string[] | undefined {
+	if (raw === undefined && !req) return undefined;
+	if (!Array.isArray(raw) || !raw.length || raw.some((v) => typeof v !== "string" || !v.trim()))
+		throw new NshHostError("INVALID_ARGS", "itemIds must be a non-empty string array");
+	return raw.map((v: string) => v.trim());
+}
+function createRedundancyHandlers(ctx: NshHostContext): Record<string, RpcHandler> {
+	const reload = () => ctx.backend.sessions?.reloadMcpSessions?.().catch(() => undefined);
+	return {
+		"skills.auditRedundancy": async (p?: unknown) => {
+			if (p !== undefined) assertPlainRecord(p, []);
+			return { ...auditRedundancy(ctx.agentDir), archives: await listArchives(ctx.agentDir) };
+		},
+		"skills.archiveRedundant": async (p?: unknown) => {
+			const res = await archiveRedundant(
+				ctx.agentDir,
+				parseIdList(assertPlainRecord(p, ["itemIds"]).itemIds, true) ?? [],
+			);
+			await reload();
+			return res;
+		},
+		"skills.restoreArchive": async (p?: unknown) => {
+			const rec = assertPlainRecord(p, ["archiveId", "itemIds"]);
+			if (typeof rec.archiveId !== "string" || !rec.archiveId.trim())
+				throw new NshHostError("INVALID_ARGS", "archiveId required");
+			const res = await restoreArchive(ctx.agentDir, rec.archiveId.trim(), parseIdList(rec.itemIds, false));
+			await reload();
+			return res;
+		},
+	};
+}
+
 export function skillSettings(ctx: NshHostContext): Record<string, RpcHandler> {
 	const cache = privateState<Record<string, string>>(ctx, "skill-summaries", () => ({}));
 	// The same loader as the session (askTrust:false): an untrusted project contributes no skills.
@@ -308,6 +356,7 @@ export function skillSettings(ctx: NshHostContext): Record<string, RpcHandler> {
 		"settings.installSkill": installSkill,
 		"settings.removeSkill": removeSkill,
 		...repoUpdater,
+		...createRedundancyHandlers(ctx),
 		"settings.updateSkill": async (id) => {
 			const skillId = typeof id === "string" ? id.trim() : "";
 			const entry = (await catalog()).find((s) => s.name === skillId);

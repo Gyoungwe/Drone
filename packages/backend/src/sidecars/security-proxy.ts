@@ -4,82 +4,76 @@ import type { PluginViewerKind } from "@gyoungwe/drone-contracts/nsh-protocol";
 import { NshHostError } from "../nsh-host/types";
 import type { ArtifactAccessRegistry } from "./artifact-access";
 import { type ApprovedCdnOrigin, buildSecurityHeaders, generateCspNonce } from "./asset-policy";
-import {
-	buildSidecarThemeTokens,
-	renderPreloadScript,
-	type SidecarThemeTokens,
-	type StructuredReviewPayload,
-	validateReviewBridgePayload,
-} from "./preload-bridge";
+import { type ExternalSidecarServerInfo, proxyExternalSidecarRequest } from "./external-runner";
+import * as pb from "./preload-bridge";
 import { type BootstrapTicketPayload, SessionTicketStore, timingSafeEqualUtf8 } from "./session-ticket";
+import { parseSafeJson } from "./viewers/citations-file-loader";
+import { OFFLINE_PDFJS_ROUTE_PREFIX, tryServeOfflinePdfjsRoute } from "./viewers/offline-pdfjs-assets";
 import { renderBootstrapHtml, renderViewerHtml } from "./viewers/viewer-html";
 import type { ViewerStateEvent } from "./viewers/viewer-state";
 
-const MAX_JSON_BODY_BYTES = 16 * 1024;
-const BLOCKED_PATH_PREFIXES = ["/mcp", "/workspace-file", "/rpc"] as const;
-const MUTATING_METHODS = new Set(["POST", "PUT", "DELETE", "PATCH"]);
+const [MAX_JSON_BYTES, MAX_UPLOAD_BYTES] = [16 * 1024, 14 * 1024 * 1024];
+const BLOCKED = ["/mcp", "/workspace-file", "/rpc"] as const;
+const MUTATING = new Set(["POST", "PUT", "DELETE", "PATCH"]);
+const errStatus = (c: string, fb: number) =>
+	c === "FORBIDDEN" || c === "SECURITY_ERROR"
+		? 403
+		: c === "PAYLOAD_TOO_LARGE"
+			? 413
+			: c === "NOT_FOUND"
+				? 404
+				: c === "REVISION_CONFLICT"
+					? 409
+					: c === "INVALID_ARGS" || c === "INVALID_PATH"
+						? 400
+						: fb;
 
 export interface SidecarProxyOptions {
 	readonly instanceId: string;
 	readonly viewId: PluginViewerKind;
 	readonly projectCwd?: string;
-	readonly theme?: SidecarThemeTokens;
+	readonly theme?: pb.SidecarThemeTokens;
 	readonly externalCdns?: readonly ApprovedCdnOrigin[];
+	readonly externalUpstream?: ExternalSidecarServerInfo;
 	readonly artifactRegistry: ArtifactAccessRegistry;
 	readonly getState: () => unknown;
-	readonly onMutate?: (payload: Readonly<Record<string, unknown>>) => Promise<unknown> | unknown;
+	readonly onMutate?: (p: Readonly<Record<string, unknown>>) => Promise<unknown> | unknown;
+	readonly onUploadReferencePdf?: (p: Readonly<Record<string, unknown>>) => Promise<unknown> | unknown;
 	readonly onExportCsv?: () => string | null;
-	readonly onReviewMessage?: (payload: StructuredReviewPayload) => void;
-	readonly subscribeEvents?: (listener: (ev: ViewerStateEvent) => void) => () => void;
+	readonly onExportXlsx?: () => Buffer | null;
+	readonly onReviewMessage?: (p: pb.StructuredReviewPayload) => void;
+	readonly subscribeEvents?: (l: (ev: ViewerStateEvent) => void) => () => void;
 	readonly now?: () => number;
 }
 
-const isLoopbackAddress = (addr: string | undefined): boolean =>
-	addr === "127.0.0.1" || addr === "::ffff:127.0.0.1" || addr === "::1";
+const isLoopback = (a: string | undefined) => a === "127.0.0.1" || a === "::ffff:127.0.0.1" || a === "::1";
+const isBlocked = (p: string) =>
+	BLOCKED.some((x) => p.toLowerCase() === x || p.toLowerCase().startsWith(`${x}/`));
+const hdr = (req: IncomingMessage, k: string) =>
+	typeof req.headers[k] === "string" ? req.headers[k] : undefined;
 
-function inspectRawHeaders(rawHeaders: readonly string[]): {
-	hostCount: number;
-	originCount: number;
-	hasForwarded: boolean;
-} {
-	let hostCount = 0;
-	let originCount = 0;
-	let hasForwarded = false;
-	for (let i = 0; i < rawHeaders.length; i += 2) {
-		const name = (rawHeaders[i] ?? "").toLowerCase();
-		if (name === "host") hostCount += 1;
-		if (name === "origin") originCount += 1;
-		if (name === "forwarded" || name.startsWith("x-forwarded-")) hasForwarded = true;
-	}
-	return { hostCount, originCount, hasForwarded };
-}
-
-const isBlockedPath = (pathname: string): boolean => {
-	const lower = pathname.toLowerCase();
-	return BLOCKED_PATH_PREFIXES.some((p) => lower === p || lower.startsWith(`${p}/`));
-};
-
-async function readBoundedJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+async function readBuf(req: IncomingMessage, max: number): Promise<Buffer> {
 	const chunks: Buffer[] = [];
 	let total = 0;
-	for await (const chunk of req) {
-		const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-		total += buf.length;
-		if (total > MAX_JSON_BODY_BYTES) throw new NshHostError("PAYLOAD_TOO_LARGE", "Body too large");
-		chunks.push(buf);
+	for await (const c of req) {
+		const b = Buffer.isBuffer(c) ? c : Buffer.from(c);
+		total += b.length;
+		if (total > max) throw new NshHostError("PAYLOAD_TOO_LARGE", "Body too large");
+		chunks.push(b);
 	}
-	const text = Buffer.concat(chunks).toString("utf8").trim();
+	return Buffer.concat(chunks, total);
+}
+
+async function readJson(req: IncomingMessage, max = MAX_JSON_BYTES): Promise<Record<string, unknown>> {
+	const text = (await readBuf(req, max)).toString("utf8").trim();
 	if (!text) return {};
-	let parsed: unknown;
 	try {
-		parsed = JSON.parse(text);
+		const parsed = parseSafeJson(text, "body");
+		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("not-obj");
+		return parsed as Record<string, unknown>;
 	} catch {
-		throw new NshHostError("INVALID_ARGS", "Malformed JSON body");
+		throw new NshHostError("INVALID_ARGS", "Invalid JSON object body");
 	}
-	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-		throw new NshHostError("INVALID_ARGS", "JSON body must be an object");
-	}
-	return parsed as Record<string, unknown>;
 }
 
 export class SidecarSecurityProxy {
@@ -87,47 +81,42 @@ export class SidecarSecurityProxy {
 	readonly ticketStore: SessionTicketStore;
 	private readonly options: SidecarProxyOptions;
 	private readonly sseClients = new Set<ServerResponse>();
-	private theme: SidecarThemeTokens;
+	private theme: pb.SidecarThemeTokens;
 	private server: Server | null = null;
 	private boundPort = 0;
-	private unsubscribeEvents: (() => void) | null = null;
+	private unsub: (() => void) | null = null;
 
 	constructor(options: SidecarProxyOptions) {
-		this.options = options;
-		this.instanceId = options.instanceId;
-		this.theme = options.theme ?? buildSidecarThemeTokens("warm-alabaster");
-		this.ticketStore = new SessionTicketStore({
-			instanceId: options.instanceId,
-			...(options.now ? { now: options.now } : {}),
-		});
+		[this.options, this.instanceId] = [options, options.instanceId];
+		this.theme = options.theme ?? pb.buildSidecarThemeTokens("warm-alabaster");
+		const cfg = { instanceId: options.instanceId, ...(options.now ? { now: options.now } : {}) };
+		this.ticketStore = new SessionTicketStore(cfg);
 	}
-
-	get port(): number {
+	get port() {
 		return this.boundPort;
 	}
-	get expectedHost(): string {
+	get expectedHost() {
 		return `127.0.0.1:${this.boundPort}`;
 	}
-	get expectedOrigin(): string {
+	get expectedOrigin() {
 		return `http://127.0.0.1:${this.boundPort}`;
 	}
-	get bootstrapUrl(): string {
+	get bootstrapUrl() {
 		return `${this.expectedOrigin}/bootstrap`;
 	}
-	get isListening(): boolean {
+	get isListening() {
 		return this.server !== null && this.boundPort > 0;
 	}
 	issueBootstrapTicket(ttlMs?: number): BootstrapTicketPayload {
 		return this.ticketStore.issueBootstrapTicket(ttlMs);
 	}
-	updateTheme(theme: SidecarThemeTokens): void {
+	updateTheme(theme: pb.SidecarThemeTokens): void {
 		this.theme = theme;
 	}
 
 	async start(): Promise<{ readonly port: number; readonly origin: string; readonly bootstrapUrl: string }> {
-		if (this.server) {
+		if (this.server)
 			return { port: this.boundPort, origin: this.expectedOrigin, bootstrapUrl: this.bootstrapUrl };
-		}
 		const server = createServer((req, res) => {
 			void this.handleRequest(req, res).catch(() => {
 				if (!res.headersSent) this.sendJson(res, 500, { error: "Internal proxy error" });
@@ -146,253 +135,265 @@ export class SidecarSecurityProxy {
 			server.close();
 			throw new Error("Failed to bind SidecarSecurityProxy on 127.0.0.1:0");
 		}
-		this.server = server;
-		this.boundPort = addr.port;
-		this.unsubscribeEvents = this.options.subscribeEvents?.((ev) => this.broadcastSse(ev)) ?? null;
+		[this.server, this.boundPort] = [server, addr.port];
+		const onEv = (ev: ViewerStateEvent) => {
+			const payload = `data: ${JSON.stringify(ev)}\n\n`;
+			for (const c of this.sseClients) if (!c.writableEnded) c.write(payload);
+		};
+		this.unsub = this.options.subscribeEvents?.(onEv) ?? null;
 		return { port: this.boundPort, origin: this.expectedOrigin, bootstrapUrl: this.bootstrapUrl };
 	}
 
 	async stop(): Promise<void> {
 		this.ticketStore.revokeAll();
-		this.unsubscribeEvents?.();
-		this.unsubscribeEvents = null;
-		for (const client of this.sseClients) client.end();
+		this.unsub?.();
+		this.unsub = null;
+		for (const c of this.sseClients) c.end();
 		this.sseClients.clear();
 		const active = this.server;
-		this.server = null;
-		this.boundPort = 0;
+		[this.server, this.boundPort] = [null, 0];
 		if (!active) return;
 		active.closeAllConnections?.();
 		await new Promise<void>((res) => active.close(() => res()));
 	}
 
-	private broadcastSse(event: ViewerStateEvent): void {
-		const payload = `data: ${JSON.stringify(event)}\n\n`;
-		for (const c of this.sseClients) if (!c.writableEnded) c.write(payload);
+	private secHeaders(nonce: string, ct: string, extra?: Record<string, string>) {
+		const base = buildSecurityHeaders({ nonce, externalCdns: this.options.externalCdns });
+		return { ...base, "Content-Type": ct, ...extra };
 	}
-
-	private secHeaders(nonce: string, contentType: string, extra?: Record<string, string>) {
-		return {
-			...buildSecurityHeaders({ nonce, externalCdns: this.options.externalCdns }),
-			"Content-Type": contentType,
-			...extra,
-		};
-	}
-
 	private sendJson(res: ServerResponse, status: number, body: unknown, extra?: Record<string, string>): void {
 		res.writeHead(status, this.secHeaders(generateCspNonce(), "application/json; charset=utf-8", extra));
 		res.end(JSON.stringify(body));
 	}
-
+	private sendErr(res: ServerResponse, err: unknown, fb = 400): void {
+		const code =
+			err instanceof NshHostError
+				? err.code
+				: err && typeof err === "object" && "code" in err
+					? String(err.code)
+					: "ERROR";
+		const msg = err instanceof Error ? err.message : String(err);
+		this.sendJson(res, errStatus(code, fb), { ok: false, errorCode: code, error: msg });
+	}
 	private verifyEnvelope(req: IncomingMessage): string | null {
-		if (!isLoopbackAddress(req.socket.remoteAddress)) return "Non-loopback peer rejected";
-		const { hostCount, originCount, hasForwarded } = inspectRawHeaders(req.rawHeaders);
-		if (hostCount !== 1 || originCount > 1 || hasForwarded || req.headers.host !== this.expectedHost) {
-			return "Invalid Host, duplicate Origin, or forbidden Forwarded header";
+		if (!isLoopback(req.socket.remoteAddress)) return "Non-loopback peer rejected";
+		let [hc, oc, fwd] = [0, 0, false];
+		for (let i = 0; i < req.rawHeaders.length; i += 2) {
+			const n = (req.rawHeaders[i] ?? "").toLowerCase();
+			if (n === "host") hc += 1;
+			if (n === "origin") oc += 1;
+			if (n === "forwarded" || n.startsWith("x-forwarded-")) fwd = true;
 		}
-		const instHdr = req.headers["x-drone-instance"];
-		if (instHdr !== undefined) {
-			if (typeof instHdr !== "string" || !timingSafeEqualUtf8(instHdr, this.instanceId)) {
-				return "Instance header mismatch";
-			}
-		}
+		if (hc !== 1 || oc > 1 || fwd || req.headers.host !== this.expectedHost)
+			return "Invalid Host/Origin/Forwarded";
+		const ih = req.headers["x-drone-instance"];
+		if (ih !== undefined && (typeof ih !== "string" || !timingSafeEqualUtf8(ih, this.instanceId)))
+			return "Instance mismatch";
 		return null;
 	}
-
 	private verifyOrigin(req: IncomingMessage, required: boolean): string | null {
-		const fetchSite = req.headers["sec-fetch-site"];
-		if (fetchSite !== undefined) {
-			const site = typeof fetchSite === "string" ? fetchSite.trim().toLowerCase() : "";
-			if (required ? site !== "same-origin" : site === "cross-site") {
-				return "Cross-site Sec-Fetch-Site rejected";
-			}
+		const fs = hdr(req, "sec-fetch-site")?.trim().toLowerCase();
+		if (
+			req.headers["sec-fetch-site"] !== undefined &&
+			(required ? fs !== "same-origin" : fs === "cross-site")
+		) {
+			return "Cross-site Sec-Fetch-Site rejected";
 		}
-		const origin = req.headers.origin;
-		if (origin === undefined) return required ? "Missing Origin header" : null;
-		return origin === this.expectedOrigin ? null : "Origin mismatch";
+		const o = req.headers.origin;
+		if (o === undefined) return required ? "Missing Origin header" : null;
+		return o === this.expectedOrigin ? null : "Origin mismatch";
 	}
-
-	private async readBodyOrSendError(
-		req: IncomingMessage,
-		res: ServerResponse,
-	): Promise<Record<string, unknown> | null> {
+	private async readJsonOrFail(req: IncomingMessage, res: ServerResponse, max = MAX_JSON_BYTES) {
 		try {
-			return await readBoundedJsonBody(req);
+			return await readJson(req, max);
 		} catch (err) {
-			const status = err instanceof NshHostError && err.code === "PAYLOAD_TOO_LARGE" ? 413 : 400;
-			this.sendJson(res, status, { error: err instanceof Error ? err.message : "Invalid body" });
+			this.sendErr(res, err, 400);
 			return null;
 		}
 	}
 
 	private async handleSessionExchange(req: IncomingMessage, res: ServerResponse): Promise<void> {
-		const originErr = this.verifyOrigin(req, true);
-		if (originErr) return this.sendJson(res, 403, { error: originErr });
-		const body = await this.readBodyOrSendError(req, res);
+		const oErr = this.verifyOrigin(req, true);
+		if (oErr) return this.sendJson(res, 403, { error: oErr });
+		const body = await this.readJsonOrFail(req, res);
 		if (!body) return;
 		const ticket = typeof body.ticket === "string" ? body.ticket : undefined;
-		const csrfToken = typeof body.csrfToken === "string" ? body.csrfToken : undefined;
-		const hdrCsrf = typeof req.headers["x-drone-csrf"] === "string" ? req.headers["x-drone-csrf"] : undefined;
-		if (hdrCsrf !== undefined && csrfToken !== undefined && !timingSafeEqualUtf8(hdrCsrf, csrfToken)) {
+		const csrf = typeof body.csrfToken === "string" ? body.csrfToken : undefined;
+		const hCsrf = hdr(req, "x-drone-csrf");
+		if (hCsrf !== undefined && csrf !== undefined && !timingSafeEqualUtf8(hCsrf, csrf)) {
 			return this.sendJson(res, 403, { error: "CSRF header mismatch" });
 		}
-		const redeemed = this.ticketStore.redeemBootstrapTicket(ticket, csrfToken ?? hdrCsrf);
-		if (!redeemed) return this.sendJson(res, 401, { error: "Invalid or expired bootstrap ticket" });
-		this.sendJson(
-			res,
-			200,
-			{ ok: true, instanceId: this.instanceId },
-			{ "Set-Cookie": redeemed.setCookieHeader },
-		);
+		const red = this.ticketStore.redeemBootstrapTicket(ticket, csrf ?? hCsrf);
+		if (!red) return this.sendJson(res, 401, { error: "Invalid or expired bootstrap ticket" });
+		this.sendJson(res, 200, { ok: true, instanceId: this.instanceId }, { "Set-Cookie": red.setCookieHeader });
+	}
+
+	private async forwardExt(
+		req: IncomingMessage,
+		res: ServerResponse,
+		csrfToken: string,
+		withBody: boolean,
+	): Promise<void> {
+		const up = this.options.externalUpstream;
+		if (!up) return;
+		try {
+			const rawBody = withBody ? await readBuf(req, MAX_UPLOAD_BYTES) : undefined;
+			await proxyExternalSidecarRequest(up, req, res, { nonce: generateCspNonce(), csrfToken, rawBody });
+		} catch (err) {
+			this.sendErr(res, err, 502);
+		}
 	}
 
 	private async handleMutate(req: IncomingMessage, res: ServerResponse, pathname: string): Promise<void> {
-		const originErr = this.verifyOrigin(req, true);
-		if (originErr) return this.sendJson(res, 403, { error: originErr });
-		const contentType = typeof req.headers["content-type"] === "string" ? req.headers["content-type"] : "";
-		if (!/^application\/json(?:\s*;|$)/iu.test(contentType.trim())) {
-			return this.sendJson(res, 415, { error: "Content-Type must be application/json" });
-		}
-		const session = this.ticketStore.verifySessionCookie(req.headers.cookie);
-		if (!session) return this.sendJson(res, 401, { error: "Missing or invalid instance session cookie" });
-		const csrf = typeof req.headers["x-drone-csrf"] === "string" ? req.headers["x-drone-csrf"] : undefined;
-		if (!this.ticketStore.verifyCsrfToken(session, csrf))
+		const oErr = this.verifyOrigin(req, true);
+		if (oErr) return this.sendJson(res, 403, { error: oErr });
+		const isJson = /^application\/json(?:\s*;|$)/iu.test((hdr(req, "content-type") ?? "").trim());
+		if (!isJson && !this.options.externalUpstream) return this.sendJson(res, 415, { error: "JSON required" });
+		const sess = this.ticketStore.verifySessionCookie(req.headers.cookie);
+		if (!sess) return this.sendJson(res, 401, { error: "Invalid session cookie" });
+		if (!this.ticketStore.verifyCsrfToken(sess, hdr(req, "x-drone-csrf")))
 			return this.sendJson(res, 403, { error: "Invalid CSRF" });
-		const body = await this.readBodyOrSendError(req, res);
-		if (!body) return;
 		if (pathname === "/_sidecar/send-message") {
-			const validated = validateReviewBridgePayload(body);
-			if (!validated) return this.sendJson(res, 400, { error: "Invalid review payload" });
-			this.options.onReviewMessage?.(validated);
-			return this.sendJson(res, 200, { ok: true, queuedForReview: true, payload: validated });
+			if (!isJson) return this.sendJson(res, 415, { error: "JSON required" });
+			const body = await this.readJsonOrFail(req, res);
+			if (!body) return;
+			const valid = pb.validateReviewBridgePayload(body);
+			if (!valid) return this.sendJson(res, 400, { error: "Invalid review payload" });
+			this.options.onReviewMessage?.(valid);
+			return this.sendJson(res, 200, { ok: true, queuedForReview: true, payload: valid });
 		}
-		if (pathname === "/api/mutate" && this.options.onMutate) {
-			try {
-				return this.sendJson(res, 200, { ok: true, data: await this.options.onMutate(body) });
-			} catch (err) {
-				const code = err && typeof err === "object" && "code" in err ? String(err.code) : "MUTATE_FAILED";
-				return this.sendJson(res, code === "REVISION_CONFLICT" ? 409 : 400, {
-					ok: false,
-					errorCode: code,
-					error: err instanceof Error ? err.message : String(err),
-				});
-			}
+		if (this.options.externalUpstream) return this.forwardExt(req, res, sess.csrfToken, true);
+		const isUp = pathname === "/api/upload-reference-pdf";
+		const fn = isUp
+			? this.options.onUploadReferencePdf
+			: pathname === "/api/mutate"
+				? this.options.onMutate
+				: undefined;
+		if (!fn) return this.sendJson(res, 404, { error: "Not found" });
+		const body = await this.readJsonOrFail(req, res, isUp ? MAX_UPLOAD_BYTES : MAX_JSON_BYTES);
+		if (!body) return;
+		try {
+			this.sendJson(res, 200, { ok: true, data: await fn(body) });
+		} catch (err) {
+			this.sendErr(res, err, 400);
 		}
-		this.sendJson(res, 404, { error: "Not found" });
 	}
 
 	private async handleGet(req: IncomingMessage, res: ServerResponse, pathname: string): Promise<void> {
-		const originErr = this.verifyOrigin(req, false);
-		if (originErr) return this.sendJson(res, 403, { error: originErr });
-		const session = this.ticketStore.verifySessionCookie(req.headers.cookie);
-		if (!session) {
-			return this.sendJson(res, 401, { error: "Missing or invalid instance session cookie" });
-		}
+		const oErr = this.verifyOrigin(req, false);
+		if (oErr) return this.sendJson(res, 403, { error: oErr });
+		const sess = this.ticketStore.verifySessionCookie(req.headers.cookie);
+		if (!sess) return this.sendJson(res, 401, { error: "Invalid session cookie" });
 		const nonce = generateCspNonce();
-		if (pathname === "/") {
-			res.writeHead(
-				200,
-				this.secHeaders(nonce, "text/html; charset=utf-8", { "X-Drone-CSRF": session.csrfToken }),
-			);
+		if (pathname.startsWith(OFFLINE_PDFJS_ROUTE_PREFIX)) {
+			try {
+				const asset = await tryServeOfflinePdfjsRoute(pathname);
+				if (!asset) return this.sendJson(res, 404, { error: "Not found" });
+				res.writeHead(200, this.secHeaders(nonce, asset.mimeType));
+				res.end(asset.content);
+			} catch (err) {
+				this.sendErr(res, err, 403);
+			}
+			return;
+		}
+		if (pathname === "/api/csrf") {
+			const site = hdr(req, "sec-fetch-site")?.trim().toLowerCase() ?? "";
+			if (site && site !== "same-origin") return this.sendJson(res, 403, { error: "Same-origin required" });
+			return this.sendJson(res, 200, { csrfToken: sess.csrfToken, instanceId: this.instanceId });
+		}
+		if (this.options.externalUpstream) return this.forwardExt(req, res, sess.csrfToken, false);
+		return this.handleBuiltinGet(req, res, pathname, nonce, sess.csrfToken);
+	}
+
+	private async handleBuiltinGet(
+		req: IncomingMessage,
+		res: ServerResponse,
+		p: string,
+		nonce: string,
+		csrf: string,
+	): Promise<void> {
+		if (p === "/") {
+			res.writeHead(200, this.secHeaders(nonce, "text/html; charset=utf-8", { "X-Drone-CSRF": csrf }));
 			res.end(
 				renderViewerHtml({
 					viewId: this.options.viewId,
 					instanceId: this.instanceId,
 					nonce,
-					csrfToken: session.csrfToken,
+					csrfToken: csrf,
 				}),
 			);
 			return;
 		}
-		if (pathname === "/api/csrf") {
-			const site =
-				typeof req.headers["sec-fetch-site"] === "string"
-					? req.headers["sec-fetch-site"].trim().toLowerCase()
-					: "";
-			if (site && site !== "same-origin")
-				return this.sendJson(res, 403, { error: "Same-origin Sec-Fetch-Site required" });
-			return this.sendJson(res, 200, { csrfToken: session.csrfToken, instanceId: this.instanceId });
-		}
-		if (pathname === "/api/state") return this.sendJson(res, 200, this.options.getState());
-		if (pathname === "/api/stream") {
+		if (p === "/api/state") return this.sendJson(res, 200, this.options.getState());
+		if (p === "/api/stream") {
 			res.writeHead(200, this.secHeaders(nonce, "application/x-ndjson; charset=utf-8"));
 			res.end(`${JSON.stringify({ type: "snapshot", state: this.options.getState() })}\n`);
 			return;
 		}
-		if (pathname === "/api/events") {
-			res.writeHead(
-				200,
-				this.secHeaders(nonce, "text/event-stream; charset=utf-8", { Connection: "keep-alive" }),
-			);
+		if (p === "/api/events") {
+			const h = this.secHeaders(nonce, "text/event-stream; charset=utf-8", { Connection: "keep-alive" });
+			res.writeHead(200, h);
 			res.write(`data: ${JSON.stringify({ type: "connected", instanceId: this.instanceId })}\n\n`);
 			this.sseClients.add(res);
 			req.on("close", () => this.sseClients.delete(res));
 			return;
 		}
-		if (pathname === "/api/export.csv") {
-			const csv = this.options.onExportCsv?.();
-			if (csv == null) return this.sendJson(res, 404, { error: "CSV unavailable" });
-			const hdrs = { "Content-Disposition": 'attachment; filename="curated-dataset.csv"' };
-			res.writeHead(200, this.secHeaders(nonce, "text/csv; charset=utf-8", hdrs));
-			res.end(csv);
+		if (p === "/api/export.csv" || p === "/api/export.xlsx") {
+			const x = p === "/api/export.xlsx";
+			const data = x ? this.options.onExportXlsx?.() : this.options.onExportCsv?.();
+			if (data == null) return this.sendJson(res, 404, { error: "Export unavailable" });
+			const mt = x
+				? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+				: "text/csv; charset=utf-8";
+			const disp = `attachment; filename="curated-dataset.${x ? "xlsx" : "csv"}"`;
+			res.writeHead(200, this.secHeaders(nonce, mt, { "Content-Disposition": disp }));
+			res.end(data);
 			return;
 		}
-		if (pathname.startsWith("/api/artifacts/")) {
-			let artifactId: string;
+		if (p.startsWith("/api/artifacts/")) {
 			try {
-				artifactId = decodeURIComponent(pathname.slice("/api/artifacts/".length));
-			} catch {
-				return this.sendJson(res, 400, { error: "Malformed artifact identifier" });
+				const id = decodeURIComponent(p.slice(15));
+				const art = await this.options.artifactRegistry.readArtifact(id, this.options.projectCwd);
+				const disp = `inline; filename="${art.filename.replaceAll(/["\\\r\n]/gu, "_")}"`;
+				res.writeHead(200, this.secHeaders(nonce, art.mimeType, { "Content-Disposition": disp }));
+				res.end(art.content);
+			} catch (err) {
+				const e = err instanceof URIError ? new NshHostError("INVALID_ARGS", "Malformed artifact id") : err;
+				this.sendErr(res, e, 404);
 			}
-			return this.serveArtifact(res, nonce, artifactId);
+			return;
 		}
 		this.sendJson(res, 404, { error: "Not found" });
 	}
 
-	private async serveArtifact(res: ServerResponse, nonce: string, artifactId: string): Promise<void> {
-		try {
-			const art = await this.options.artifactRegistry.readArtifact(artifactId, this.options.projectCwd);
-			const disp = `inline; filename="${art.filename.replaceAll(/["\\\r\n]/gu, "_")}"`;
-			res.writeHead(200, this.secHeaders(nonce, art.mimeType, { "Content-Disposition": disp }));
-			res.end(art.content);
-		} catch (err) {
-			const code = err instanceof NshHostError ? err.code : "NOT_FOUND";
-			const status = code === "FORBIDDEN" ? 403 : code === "PAYLOAD_TOO_LARGE" ? 413 : 404;
-			this.sendJson(res, status, { error: err instanceof Error ? err.message : "Artifact error" });
-		}
-	}
-
 	private async handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
-		const envelopeErr = this.verifyEnvelope(req);
-		if (envelopeErr) return this.sendJson(res, 403, { error: envelopeErr });
+		const envErr = this.verifyEnvelope(req);
+		if (envErr) return this.sendJson(res, 403, { error: envErr });
 		const rawUrl = req.url ?? "/";
-		if (!rawUrl.startsWith("/") || rawUrl.startsWith("//")) {
-			return this.sendJson(res, 400, { error: "Invalid request target" });
-		}
+		if (!rawUrl.startsWith("/") || rawUrl.startsWith("//"))
+			return this.sendJson(res, 400, { error: "Invalid URL" });
 		const method = (req.method ?? "GET").toUpperCase();
 		let pathname: string;
 		try {
 			pathname = new URL(rawUrl, this.expectedOrigin).pathname;
 		} catch {
-			return this.sendJson(res, 400, { error: "Malformed request URL" });
+			return this.sendJson(res, 400, { error: "Malformed URL" });
 		}
-		if (isBlockedPath(pathname)) return this.sendJson(res, 403, { error: "Endpoint forbidden" });
+		if (isBlocked(pathname)) return this.sendJson(res, 403, { error: "Endpoint forbidden" });
 		if (method === "GET" && (pathname === "/bootstrap" || pathname === "/preload.js")) {
-			const originErr = this.verifyOrigin(req, false);
-			if (originErr) return this.sendJson(res, 403, { error: originErr });
-			const nonce = generateCspNonce();
-			const isPreload = pathname === "/preload.js";
-			const mime = isPreload ? "application/javascript; charset=utf-8" : "text/html; charset=utf-8";
+			const oErr = this.verifyOrigin(req, false);
+			if (oErr) return this.sendJson(res, 403, { error: oErr });
+			const [nonce, pre] = [generateCspNonce(), pathname === "/preload.js"];
+			const mime = pre ? "application/javascript; charset=utf-8" : "text/html; charset=utf-8";
 			res.writeHead(200, this.secHeaders(nonce, mime));
-			res.end(
-				isPreload
-					? renderPreloadScript(this.instanceId, this.theme)
-					: renderBootstrapHtml(this.instanceId, nonce),
-			);
+			const out = pre
+				? pb.renderPreloadScript(this.instanceId, this.theme)
+				: renderBootstrapHtml(this.instanceId, nonce);
+			res.end(out);
 			return;
 		}
 		if (method === "POST" && pathname === "/api/session") return this.handleSessionExchange(req, res);
-		if (MUTATING_METHODS.has(method)) return this.handleMutate(req, res, pathname);
+		if (MUTATING.has(method)) return this.handleMutate(req, res, pathname);
 		if (method === "GET") return this.handleGet(req, res, pathname);
 		this.sendJson(res, 405, { error: "Method not allowed" });
 	}

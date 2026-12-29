@@ -13,6 +13,7 @@ import {
 	planComponentRemoval,
 	reconcileComponentOwners,
 } from "./component-owners";
+import { detectPluginInstallConflicts, type SkillConflictAdvisory } from "./install-conflict-check";
 import type { DronePluginManifest } from "./manifest";
 import {
 	computePreviewDigest,
@@ -23,7 +24,6 @@ import {
 } from "./plugin-mcp-sync";
 import { type InstalledPluginRecord, PluginRegistryStore, type PluginUpstreamMeta } from "./registry";
 import {
-	detectPreExistingUserSkills,
 	projectManagedSkills,
 	removeProjectedSkills,
 	resolveSkillsProjectionRoot,
@@ -58,6 +58,7 @@ export interface InstallTransactionOutcome {
 	readonly record: InstalledPluginRecord;
 	readonly registryRevision: number;
 	readonly revisionDir: string;
+	readonly conflictAdvisories?: readonly SkillConflictAdvisory[];
 }
 
 export interface RemoveTransactionOutcome {
@@ -67,19 +68,17 @@ export interface RemoveTransactionOutcome {
 	readonly registryRevision: number;
 }
 
-function toggleSetItem(list: readonly string[], item: string, include: boolean): string[] {
+const toggleSetItem = (list: readonly string[], item: string, include: boolean): string[] => {
 	const set = new Set(list);
 	if (include) set.add(item);
 	else set.delete(item);
 	return [...set].sort();
-}
-function collectManifestComponentKeys(manifest: DronePluginManifest): ComponentKey[] {
-	return [
-		...manifest.skills.map((s) => makeComponentKey("skill", s.id)),
-		...manifest.mcpServers.map((m) => makeComponentKey("mcp", m.id)),
-		...manifest.sidecars.map((v) => makeComponentKey("view", v.id)),
-	];
-}
+};
+const collectManifestComponentKeys = (m: DronePluginManifest): ComponentKey[] => [
+	...m.skills.map((s) => makeComponentKey("skill", s.id)),
+	...m.mcpServers.map((s) => makeComponentKey("mcp", s.id)),
+	...m.sidecars.map((v) => makeComponentKey("view", v.id)),
+];
 
 export class PluginInstallTransactionManager {
 	readonly agentDir: string;
@@ -101,22 +100,21 @@ export class PluginInstallTransactionManager {
 	}
 	async recoverPendingTransactions(): Promise<number> {
 		if (!existsSync(this.journalRoot)) return 0;
-		const files = await readdir(this.journalRoot);
 		let recovered = 0;
-		for (const name of files) {
+		for (const name of await readdir(this.journalRoot)) {
 			if (!name.endsWith(".json")) continue;
 			const jPath = join(this.journalRoot, name);
 			try {
 				const entry = safeJsonParse<TransactionJournalEntry>(readFileSync(jPath, "utf8"));
 				if (entry.status === "staging") {
 					await rm(entry.stagingDir, { recursive: true, force: true }).catch(() => undefined);
-					const reg = this.store.read();
-					const isActive = reg.plugins.some(
-						(p) => p.installId === entry.installId && p.activeRevision === entry.revisionDigest,
-					);
-					if (!isActive) {
+					const active = this.store
+						.read()
+						.plugins.some(
+							(p) => p.installId === entry.installId && p.activeRevision === entry.revisionDigest,
+						);
+					if (!active)
 						await rm(entry.targetRevisionDir, { recursive: true, force: true }).catch(() => undefined);
-					}
 					recovered += 1;
 				}
 			} catch {
@@ -173,19 +171,12 @@ export class PluginInstallTransactionManager {
 		const nextPlugins = existing
 			? current.plugins.map((p) => (p.installId === installId ? record : p))
 			: [...current.plugins, record];
-		const nextOwners = existing
-			? reconcileComponentOwners(
-					current.componentOwners,
-					installId,
-					collectManifestComponentKeys(input.manifest),
-					input.preExistingUserComponents,
-				)
-			: addComponentOwners(
-					current.componentOwners,
-					installId,
-					collectManifestComponentKeys(input.manifest),
-					input.preExistingUserComponents,
-				);
+		const nextOwners = (existing ? reconcileComponentOwners : addComponentOwners)(
+			current.componentOwners,
+			installId,
+			collectManifestComponentKeys(input.manifest),
+			input.preExistingUserComponents,
+		);
 		const committed = this.store.writeLocked(
 			{ plugins: nextPlugins, componentOwners: nextOwners },
 			current.revision,
@@ -198,14 +189,21 @@ export class PluginInstallTransactionManager {
 		existing: InstalledPluginRecord | undefined,
 		installId: string,
 		revisionDigest: string,
+		revisionDir: string,
 		input: InstallTransactionInput,
-	): Promise<{ readonly record: InstalledPluginRecord; readonly registryRevision: number }> {
+	): Promise<InstallTransactionOutcome> {
 		const projectionRoot = resolveSkillsProjectionRoot(this.agentDir, input.scope, input.projectCwd);
 		const skillIds = input.manifest.skills.map((s) => s.id);
 		const mcpIds = input.manifest.mcpServers.map((m) => m.id);
+		const { advisories, preExistingSkillKeys } = detectPluginInstallConflicts(
+			projectionRoot,
+			skillIds,
+			current.componentOwners,
+			installId,
+		);
 		const mergedUserComponents = new Set<ComponentKey>([
 			...(input.preExistingUserComponents ?? []),
-			...detectPreExistingUserSkills(projectionRoot, skillIds, current.componentOwners),
+			...preExistingSkillKeys,
 			...detectPreExistingUserMcpServers(
 				this.agentDir,
 				mcpIds,
@@ -239,7 +237,7 @@ export class PluginInstallTransactionManager {
 			await removeProjectedSkills(projectionRoot, dropped);
 			await removePluginMcpServersOnRemove(this.agentDir, dropped, input.scope, input.projectCwd);
 		}
-		return result;
+		return { ...result, revisionDir, ...(advisories.length ? { conflictAdvisories: advisories } : {}) };
 	}
 
 	async install(
@@ -292,15 +290,16 @@ export class PluginInstallTransactionManager {
 				await this.stageRevisionDir(stagingDir, revisionsRoot, targetRevisionDir, input);
 				movedToTarget = true;
 				await hooks?.beforeCommit?.();
-				const { record, registryRevision } = await this.commitWithProjection(
+				const outcome = await this.commitWithProjection(
 					current,
 					existing,
 					installId,
 					revisionDigest,
+					targetRevisionDir,
 					input,
 				);
 				await rm(journalPath, { force: true }).catch(() => undefined);
-				return { record, registryRevision, revisionDir: targetRevisionDir };
+				return outcome;
 			} catch (err) {
 				await rm(stagingDir, { recursive: true, force: true }).catch(() => undefined);
 				if (movedToTarget && (!existing || existing.activeRevision !== revisionDigest)) {
@@ -317,9 +316,7 @@ export class PluginInstallTransactionManager {
 		return this.store.withLock(async () => {
 			const current = this.store.read();
 			const target = current.plugins.find((p) => p.installId === installId);
-			if (!target) {
-				throw new NshHostError("NOT_FOUND", `Installed plugin not found: ${installId}`);
-			}
+			if (!target) throw new NshHostError("NOT_FOUND", `Installed plugin not found: ${installId}`);
 			const plan = planComponentRemoval(current.componentOwners, installId);
 			const nextPlugins = current.plugins.filter((p) => p.installId !== installId);
 			const committed = this.store.writeLocked(

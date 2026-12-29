@@ -1,0 +1,316 @@
+import { randomBytes } from "node:crypto";
+import { lstat, mkdir, realpath, rename, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { hasControlChar } from "@gyoungwe/drone-contracts";
+import * as sg from "../../nsh-host/handlers/settings-guards";
+import { NshHostError } from "../../nsh-host/types";
+import type { ArtifactAccessRegistry } from "../artifact-access";
+import type { CitationsViewerEngine } from "./citations";
+import { resolveSafeViewerFileSync } from "./citations-file-loader";
+import { OFFLINE_PDFJS_SCRIPT_URL, OFFLINE_PDFJS_WORKER_URL } from "./offline-pdfjs-assets";
+
+const PDF_MAGIC = Buffer.from("%PDF-");
+const MAX_UPLOAD_PDF_BYTES = 10 * 1024 * 1024;
+const SAFE_REF_ID_RE = /^[A-Za-z0-9._-]{1,128}$/u;
+
+export function dispatchCitationsProxyMutate(
+	citations: CitationsViewerEngine,
+	registry: ArtifactAccessRegistry,
+	projectCwd: string | undefined,
+	p: Readonly<Record<string, unknown>>,
+): Promise<unknown> | unknown {
+	const act = typeof p.action === "string" ? p.action : "";
+	if (act === "set_filter") return citations.setFilter(p);
+	if (act === "select_claim" && typeof p.claimId === "string") return citations.selectClaim(p.claimId);
+	if (act === "set_tab" && (p.tab === "BIBLIOGRAPHY" || p.tab === "CLAIMS"))
+		return citations.setActiveTab(p.tab);
+	if (act === "set_reviewed" && (p.kind === "reference" || p.kind === "claim") && typeof p.key === "string") {
+		return citations.setReviewed({ kind: p.kind, key: p.key, reviewed: Boolean(p.reviewed) });
+	}
+	if (act === "resolve_pdf") return resolveCitationsPdfArtifact(citations, registry, projectCwd, p);
+	throw new NshHostError("INVALID_ARGS", `Unsupported mutate action: ${act}`);
+}
+
+export async function resolveCitationsPdfArtifact(
+	citations: CitationsViewerEngine,
+	registry: ArtifactAccessRegistry,
+	projectCwd: string | undefined,
+	payload: Readonly<Record<string, unknown>>,
+) {
+	if (!projectCwd) throw new NshHostError("INVALID_ARGS", "Sidecar instance has no projectCwd");
+	const st = citations.getState();
+	const kind = payload.kind === "reference" ? "reference" : "manuscript";
+	const refId = typeof payload.refId === "string" ? payload.refId.trim() : "";
+	let relPath = "";
+	if (kind === "manuscript") {
+		relPath = st.manuscriptPath ?? "";
+	} else {
+		const ref = st.references.find((r) => r.key === refId);
+		const mapped =
+			st.referencesPaths && Object.hasOwn(st.referencesPaths, refId) ? st.referencesPaths[refId] : undefined;
+		relPath = mapped ?? ref?.referencePath ?? "";
+	}
+	if (!relPath) return { available: false, kind, refId: refId || undefined };
+	const resolved = resolveSafeViewerFileSync([projectCwd], relPath, { allowMissing: true });
+	if (!resolved.exists || !resolved.canonicalPath) {
+		return { available: false, kind, refId: refId || undefined, path: resolved.normalizedPath };
+	}
+	const meta = await registry.registerFile({ projectCwd, filePath: resolved.normalizedPath });
+	return {
+		available: true,
+		kind,
+		refId: refId || undefined,
+		artifactId: meta.artifactId,
+		artifactUrl: `/api/artifacts/${meta.artifactId}`,
+		filename: meta.filename,
+		mimeType: meta.mimeType,
+		isPdf: meta.mimeType === "application/pdf",
+	};
+}
+
+export async function saveUploadedReferencePdf(
+	citations: CitationsViewerEngine,
+	registry: ArtifactAccessRegistry,
+	projectCwd: string | undefined,
+	payload: Readonly<Record<string, unknown>>,
+) {
+	if (!projectCwd) throw new NshHostError("INVALID_ARGS", "Sidecar instance has no projectCwd");
+	const refId = typeof payload.refId === "string" ? payload.refId.trim() : "";
+	const ctrl = hasControlChar(refId, { includeLineSeparators: true });
+	if (!refId || !SAFE_REF_ID_RE.test(refId) || refId.includes("..") || sg.isPrototypeKey(refId) || ctrl) {
+		throw new NshHostError("INVALID_ARGS", "Invalid reference ID for PDF upload");
+	}
+	const b64 = typeof payload.dataBase64 === "string" ? payload.dataBase64.replaceAll(/\s+/gu, "") : "";
+	if (!b64 || b64.length > Math.ceil((MAX_UPLOAD_PDF_BYTES * 4) / 3) + 4) {
+		throw new NshHostError("PAYLOAD_TOO_LARGE", "Reference PDF exceeds 10 MiB limit or is empty");
+	}
+	if (!/^[A-Za-z0-9+/]+={0,2}$/u.test(b64)) {
+		throw new NshHostError("INVALID_ARGS", "Invalid base64 PDF content");
+	}
+	const raw = Buffer.from(b64, "base64");
+	if (raw.length < 5 || raw.length > MAX_UPLOAD_PDF_BYTES) {
+		throw new NshHostError("PAYLOAD_TOO_LARGE", "Reference PDF exceeds 10 MiB limit or is empty");
+	}
+	if (!raw.subarray(0, 5).equals(PDF_MAGIC)) {
+		throw new NshHostError("INVALID_ARGS", "Uploaded file is not a valid PDF (%PDF- header required)");
+	}
+	const canonicalProj = await realpath(resolve(projectCwd));
+	sg.assertNotProtectedDir(canonicalProj);
+	const uploadDir = join(canonicalProj, ".drone-citations-uploads");
+	await mkdir(uploadDir, { recursive: true, mode: 0o700 });
+	await sg.assertNoSymlinkAncestors(uploadDir);
+	const relPath = `.drone-citations-uploads/${refId}.pdf`;
+	const finalPath = resolve(canonicalProj, relPath);
+	if (!sg.isWithinDirectory(finalPath, canonicalProj)) {
+		throw new NshHostError("FORBIDDEN", "Upload path escapes project boundary");
+	}
+	await sg.assertNoSymlinkAncestors(finalPath);
+	const existing = await lstat(finalPath).catch(() => null);
+	if (existing && (existing.isSymbolicLink() || !existing.isFile())) {
+		throw new NshHostError("FORBIDDEN", "Refused symlink or non-file at reference PDF target");
+	}
+	const tmpPath = `${finalPath}.${randomBytes(8).toString("hex")}.tmp`;
+	await writeFile(tmpPath, raw, { mode: 0o600, flag: "wx" });
+	await rename(tmpPath, finalPath);
+	const attached = citations.attachReferencePdf({ refId, filePath: relPath });
+	const meta = await registry.registerFile({ projectCwd: canonicalProj, filePath: relPath });
+	return { ...attached, artifactId: meta.artifactId, artifactUrl: `/api/artifacts/${meta.artifactId}` };
+}
+
+/** Client-side styles for dual tabs, bibliography diff cards, reviewed badges, PDF canvas + bbox overlays. */
+export const CITATIONS_UI_EXTRA_STYLES = `
+.cit-tabs{display:flex;gap:4px;border-bottom:1px solid var(--canvas-border,#E4DFD5);margin-bottom:12px;overflow-x:auto}
+.cit-tab{position:relative;border:none;border-radius:0;background:transparent;padding:8px 14px;font-weight:600;color:var(--canvas-muted,#5F6661);flex:none}
+.cit-tab[aria-selected="true"]{color:var(--agys-primary,#2F6655)}
+.cit-tab[aria-selected="true"]::after{content:"";position:absolute;inset:auto 0 0;border-block-end:3px solid var(--agys-primary,#2F6655)}
+.cit-v-CORRECT{background:#E8F1EE;color:#2F6655}
+.cit-v-MINOR_INCONSISTENCY{background:#FEF3C7;color:#92400E}
+.cit-v-MAJOR_INCONSISTENCY{background:#FEE2E2;color:#991B1B}
+.cit-v-SKIPPED{background:#EFECE6;color:#5F6661}
+.cit-diff-tbl{width:100%;font-size:12px;margin-top:8px;border-collapse:collapse}
+.cit-diff-tbl th,.cit-diff-tbl td{padding:4px 6px;border:1px solid var(--canvas-border,#E4DFD5)}
+.cit-diff-miss{background:#FEF3C7;color:#92400E}
+.cit-rev-btn.reviewed{background:#E8F1EE;color:#2F6655;border-color:var(--agys-primary,#2F6655)}
+.cit-upload-box{display:inline-flex;align-items:center;gap:6px;font-size:12px}
+.cit-upload-banner{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;margin-bottom:10px;border-radius:10px;background:var(--agys-primary-soft,#E8F1EE);color:var(--agys-primary,#2F6655);border:1px solid var(--agys-primary,#2F6655)}
+.cit-pdf-scroll{max-height:calc(100vh - 190px);overflow:auto;padding:12px;background:var(--canvas-bg,#FAF8F3);display:flex;flex-direction:column;align-items:center;gap:12px}
+.cit-pdf-page{position:relative;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.08);border:1px solid var(--canvas-border,#E4DFD5)}
+.cit-pdf-page canvas{display:block;max-width:100%;height:auto}
+.cit-bbox-layer{position:absolute;inset:0;pointer-events:none}
+.cit-bbox-box{position:absolute;background:rgba(253,230,138,.42);border:2px solid var(--agys-primary,#2F6655);border-radius:3px}
+.cit-matrix{margin-top:6px;display:flex;flex-direction:column;gap:4px}
+.cit-matrix-row{font-size:12px;padding:4px 8px;border-radius:6px;background:var(--canvas-bg,#FAF8F3);border:1px solid var(--canvas-border,#E4DFD5)}
+`;
+
+/** Offline same-origin PDF.js v6+ continuous scroll canvas renderer + bibliography diff/upload client helpers. */
+export const CITATIONS_UI_HELPERS_JS = `
+  var PDFJS_URL=${JSON.stringify(OFFLINE_PDFJS_SCRIPT_URL)};
+  var PDFJS_WORKER=${JSON.stringify(OFFLINE_PDFJS_WORKER_URL)};
+  var pdfLibPromise=null;
+  var pdfRenderSeq=0;
+  var VSTATUS_ZH={CORRECT:'已核验',MINOR_INCONSISTENCY:'轻微差异',MAJOR_INCONSISTENCY:'重大差异',SKIPPED:'已跳过'};
+  function loadPdfLib(){
+    if(!pdfLibPromise){
+      pdfLibPromise=import(PDFJS_URL).then(function(lib){
+        if(lib&&lib.GlobalWorkerOptions)lib.GlobalWorkerOptions.workerSrc=PDFJS_WORKER;
+        return lib;
+      });
+    }
+    return pdfLibPromise;
+  }
+  function apiMutate(body){
+    var csrf=(window.__droneSidecarBridge&&window.__droneSidecarBridge.getCsrfToken&&window.__droneSidecarBridge.getCsrfToken())||CSRF_TOKEN;
+    return fetch('/api/mutate',{
+      method:'POST',credentials:'same-origin',
+      headers:{'Content-Type':'application/json','X-Drone-CSRF':csrf,'X-Drone-Instance':INSTANCE_ID},
+      body:JSON.stringify(body)
+    }).then(function(r){return r.json();});
+  }
+  function isRefReviewed(ref){
+    var refs=state&&state.reviewed&&state.reviewed.references;
+    var m=refs&&Object.prototype.hasOwnProperty.call(refs,ref.key)?refs[ref.key]:null;
+    return Boolean(m&&(!ref.finding||m.finding===ref.finding));
+  }
+  function isClaimReviewed(c){
+    var k=c.attributedKey||c.id;
+    var claims=state&&state.reviewed&&state.reviewed.attributedClaims;
+    var m=claims&&Object.prototype.hasOwnProperty.call(claims,k)?claims[k]:null;
+    return Boolean(m&&(!c.finding||m.finding===c.finding));
+  }
+  function toggleReviewed(kind,key,nextVal){
+    apiMutate({action:'set_reviewed',kind:kind,key:key,reviewed:nextVal}).then(function(res){
+      if(res&&res.ok&&res.data){state=res.data;renderDynamic();}
+    }).catch(function(){});
+  }
+  function uploadRefPdf(refId,file){
+    if(!file)return;
+    if(file.size>10*1024*1024){uploadNotice={refId:refId,error:'PDF 文件超过 10 MiB 上限'};renderDynamic();return;}
+    var reader=new FileReader();
+    reader.onload=function(){
+      var bytes=new Uint8Array(reader.result);
+      var magic=String.fromCharCode(bytes[0]||0,bytes[1]||0,bytes[2]||0,bytes[3]||0,bytes[4]||0);
+      if(magic!=='%PDF-'){uploadNotice={refId:refId,error:'仅支持有效 PDF 文件（缺少 %PDF- 头部）'};renderDynamic();return;}
+      var bin='';
+      for(var i=0;i<bytes.length;i++)bin+=String.fromCharCode(bytes[i]);
+      var csrf=(window.__droneSidecarBridge&&window.__droneSidecarBridge.getCsrfToken&&window.__droneSidecarBridge.getCsrfToken())||CSRF_TOKEN;
+      fetch('/api/upload-reference-pdf',{
+        method:'POST',credentials:'same-origin',
+        headers:{'Content-Type':'application/json','X-Drone-CSRF':csrf,'X-Drone-Instance':INSTANCE_ID},
+        body:JSON.stringify({refId:refId,filename:file.name,dataBase64:btoa(bin)})
+      }).then(function(r){return r.json();}).then(function(res){
+        if(!res||!res.ok){uploadNotice={refId:refId,error:(res&&res.error)||'上传失败'};renderDynamic();return;}
+        if(res.data&&res.data.state)state=res.data.state;
+        uploadNotice={refId:refId,filePath:res.data&&res.data.filePath,artifactUrl:res.data&&res.data.artifactUrl};
+        activePdfSource={kind:'reference',refId:refId,artifactUrl:res.data&&res.data.artifactUrl,filename:file.name};
+        renderDynamic();
+      }).catch(function(err){uploadNotice={refId:refId,error:String(err&&err.message||err)};renderDynamic();});
+    };
+    reader.readAsArrayBuffer(file);
+  }
+  function renderDiffTable(ref){
+    var mf=ref.matchedFields;
+    if(!mf||typeof mf!=='object')return null;
+    var rows=[
+      ['标题 / Title',ref.title,mf.title],
+      ['作者 / Authors',ref.authors||'',Array.isArray(mf.authors)?mf.authors.join(', '):(mf.authors||'')],
+      ['年份 / Year',ref.year||'',mf.year!=null?String(mf.year):''],
+      ['卷期 / Venue',ref.venue||'',mf.venue||mf.journal||mf.volume||''],
+      ['DOI',ref.doi||'',mf.doi||'']
+    ].filter(function(r){return r[1]||r[2];});
+    if(!rows.length)return null;
+    var tbl=el('table','cit-diff-tbl');
+    var hr=el('tr');hr.appendChild(el('th','','字段'));hr.appendChild(el('th','','提取值'));hr.appendChild(el('th','','核验源 ('+(ref.matchedSource||'外部库')+')'));
+    tbl.appendChild(hr);
+    rows.forEach(function(r){
+      var tr=el('tr');
+      var diff=String(r[1]).trim().toLowerCase()!==String(r[2]).trim().toLowerCase();
+      tr.appendChild(el('td','',r[0]));
+      tr.appendChild(el('td',diff?'cit-diff-miss':'',r[1]||'—'));
+      tr.appendChild(el('td',diff?'cit-diff-miss':'',r[2]||'—'));
+      tbl.appendChild(tr);
+    });
+    return tbl;
+  }
+  function renderBibliographyList(ui){
+    var refs=(state.references||[]).filter(function(r){
+      if(!searchQuery)return true;
+      var q=searchQuery.toLowerCase();
+      return String(r.title||'').toLowerCase().includes(q)||String(r.key||'').toLowerCase().includes(q)||
+        String(r.authors||'').toLowerCase().includes(q)||String(r.doi||'').toLowerCase().includes(q);
+    });
+    if(!refs.length){ui.list.appendChild(el('div','empty','无匹配参考文献'));return;}
+    refs.forEach(function(ref){
+      var card=el('div','cit-card'+(ref.key===selectedRefKey?' active':''));
+      card.addEventListener('click',function(){selectedRefKey=ref.key;if(ref.pdfAvailable)openPdfSource('reference',ref.key);renderDynamic();});
+      var vs=ref.verificationStatus||'SKIPPED';
+      card.appendChild(el('span','badge cit-v-'+vs,(VSTATUS_ZH[vs]||ref.verificationLabel||vs)+' · '+ref.key));
+      card.appendChild(el('p','',ref.title));
+      card.appendChild(el('div','cit-meta',[ref.authors,ref.year,ref.doi].filter(Boolean).join(' · ')||'待补全元数据'));
+      if(ref.discrepancies&&ref.discrepancies.length)card.appendChild(el('div','cit-meta','差异：'+ref.discrepancies.join('；')));
+      var diffTbl=renderDiffTable(ref);if(diffTbl)card.appendChild(diffTbl);
+      var actions=el('div','cit-actions');
+      var rev=isRefReviewed(ref);
+      var revBtn=el('button','btn-ghost cit-rev-btn'+(rev?' reviewed':''),rev?'✓ 已审阅':'标记已审阅');revBtn.type='button';
+      revBtn.addEventListener('click',function(ev){ev.stopPropagation();toggleReviewed('reference',ref.key,!rev);});
+      actions.appendChild(revBtn);
+      if(ref.pdfAvailable){
+        var openBtn=el('button','btn-ghost','查看参考 PDF');openBtn.type='button';
+        openBtn.addEventListener('click',function(ev){ev.stopPropagation();openPdfSource('reference',ref.key);});
+        actions.appendChild(openBtn);
+      }else{
+        var upLbl=el('label','cit-upload-box','上传缺失 PDF ');
+        var inp=el('input');inp.type='file';inp.accept='.pdf,application/pdf';
+        inp.addEventListener('click',function(ev){ev.stopPropagation();});
+        inp.addEventListener('change',function(ev){ev.stopPropagation();if(inp.files&&inp.files[0])uploadRefPdf(ref.key,inp.files[0]);});
+        upLbl.appendChild(inp);actions.appendChild(upLbl);
+      }
+      card.appendChild(actions);ui.list.appendChild(card);
+    });
+  }
+  function renderPdfCanvasPane(host,artifactUrl,targetPage,bboxes){
+    var seq=++pdfRenderSeq;
+    var wrap=el('div','cit-pdf-scroll');
+    wrap.appendChild(el('div','cit-meta','正在离线加载 PDF…'));
+    host.appendChild(wrap);
+    loadPdfLib().then(function(lib){
+      return lib.getDocument({url:artifactUrl,withCredentials:true}).promise;
+    }).then(function(doc){
+      if(seq!==pdfRenderSeq)return;
+      wrap.textContent='';
+      var scale=Math.max(0.8,Math.min(2.2,fontSize/11));
+      var maxPages=Math.min(doc.numPages,40);
+      var renderNext=function(pNum){
+        if(seq!==pdfRenderSeq||pNum>maxPages)return;
+        doc.getPage(pNum).then(function(page){
+          if(seq!==pdfRenderSeq)return;
+          var vp=page.getViewport({scale:scale});
+          var box=el('div','cit-pdf-page');
+          box.dataset.page=String(pNum);
+          var canvas=document.createElement('canvas');
+          canvas.width=Math.ceil(vp.width);canvas.height=Math.ceil(vp.height);
+          box.appendChild(canvas);
+          var layer=el('div','cit-bbox-layer');
+          (bboxes||[]).forEach(function(b){
+            if(b&&(!b.page||b.page===pNum)&&Array.isArray(b.box)&&b.box.length===4){
+              var ov=el('div','cit-bbox-box');
+              ov.style.left=(b.box[0]*100)+'%';ov.style.top=(b.box[1]*100)+'%';
+              ov.style.width=((b.box[2]-b.box[0])*100)+'%';ov.style.height=((b.box[3]-b.box[1])*100)+'%';
+              layer.appendChild(ov);
+            }
+          });
+          box.appendChild(layer);
+          wrap.appendChild(box);
+          page.render({canvasContext:canvas.getContext('2d'),viewport:vp}).promise.then(function(){
+            if(pNum===targetPage&&typeof box.scrollIntoView==='function')box.scrollIntoView({block:'center',behavior:'smooth'});
+            renderNext(pNum+1);
+          });
+        });
+      };
+      renderNext(1);
+    }).catch(function(err){
+      if(seq!==pdfRenderSeq)return;
+      wrap.textContent='';
+      wrap.appendChild(el('div','empty','PDF 渲染失败：'+(err&&err.message?err.message:'请检查文件')));
+    });
+  }
+`;
