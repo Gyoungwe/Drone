@@ -169,18 +169,35 @@ function createComputeOps(ctx: NshHostContext): Record<string, RpcHandler> {
 }
 
 function parseContextualOptionPayload(raw: unknown): ApproveActionOptionPayload | null {
-	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+	if (raw === undefined || typeof raw === "string") return null;
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+		throw new NshHostError("INVALID_ARGS", "Invalid permission decision");
+	}
 	const rec = raw as Record<string, unknown>;
-	if (typeof rec.optionId !== "string" || !rec.optionId.trim() || hasControlChar(rec.optionId)) {
+	if (
+		typeof rec.optionId !== "string" ||
+		!rec.optionId.trim() ||
+		rec.optionId.length > 128 ||
+		hasControlChar(rec.optionId)
+	) {
 		throw new NshHostError("INVALID_ARGS", "Invalid approval optionId");
 	}
-	if (rec.feedback !== undefined && typeof rec.feedback !== "string") {
-		throw new NshHostError("INVALID_ARGS", "Invalid approval feedback");
+	if (rec.feedback !== undefined) {
+		if (
+			typeof rec.feedback !== "string" ||
+			rec.feedback.length > 2000 ||
+			hasControlChar(rec.feedback, { allowTabNewline: true })
+		) {
+			throw new NshHostError("INVALID_ARGS", "Invalid approval feedback");
+		}
 	}
 	if (
 		rec.extraConsumerIds !== undefined &&
 		(!Array.isArray(rec.extraConsumerIds) ||
-			!rec.extraConsumerIds.every((item) => typeof item === "string" && !hasControlChar(item)))
+			rec.extraConsumerIds.length > 32 ||
+			!rec.extraConsumerIds.every(
+				(item) => typeof item === "string" && item.length > 0 && item.length <= 128 && !hasControlChar(item),
+			))
 	) {
 		throw new NshHostError("INVALID_ARGS", "Invalid extraConsumerIds");
 	}

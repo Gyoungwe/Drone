@@ -1,5 +1,5 @@
 import { basename } from "node:path";
-import { hasControlChar, redactSecrets } from "@gyoungwe/drone-contracts";
+import { CONTROL_CHAR_RE, hasControlChar, redactSecrets } from "@gyoungwe/drone-contracts";
 import type {
 	PermissionCredentialConsumer,
 	PermissionCredentialContext,
@@ -20,6 +20,10 @@ import { getHostPluginSecurityContext, type HostPluginSecurityContext } from "./
 
 export const REQUEST_CREDENTIAL_GRANT_TOOL = "request_credential_grant";
 const ALLOWED_KEYS = new Set(["provider", "consumers", "reason"]);
+const ALLOWED_CONSUMER_KEYS = new Set(["kind", "id"]);
+const CONTROL_STRIP_RE = new RegExp(CONTROL_CHAR_RE.source, "gu");
+// biome-ignore lint/suspicious/noControlCharactersInRegex: intentional ANSI CSI/OSC escape stripping
+const ANSI_ESCAPE_RE = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))/gu;
 const CONSUMER_OBJ = Type.Object(
 	{
 		kind: Type.Union([Type.Literal("plugin"), Type.Literal("mcp_server")]),
@@ -59,8 +63,42 @@ const toolJson = (data: Record<string, unknown>, isError = false) => ({
 
 function sanitizeReason(raw: unknown): string {
 	if (typeof raw !== "string") return "";
-	const clean = raw.replaceAll(/[\r\n\t]+/gu, " ").trim();
-	return redactSecrets(clean, undefined, "[redacted]", { highEntropy: false }).slice(0, 400);
+	const clean = raw
+		.slice(0, 4096)
+		.replaceAll(ANSI_ESCAPE_RE, "")
+		.replaceAll(/[\r\n\t]+/gu, " ")
+		.replaceAll(CONTROL_STRIP_RE, "")
+		.trim();
+	return redactSecrets(clean, undefined, "[redacted]", { highEntropy: false }).slice(0, 400).trim();
+}
+
+function parseConsumersInput(
+	raw: unknown,
+):
+	| { readonly ok: true; readonly consumers?: readonly ConsumerInput[] }
+	| { readonly ok: false; readonly error: string } {
+	if (raw === undefined) return { ok: true };
+	if (!Array.isArray(raw) || raw.length === 0 || raw.length > 8) {
+		return { ok: false, error: "Invalid consumers array" };
+	}
+	const out: ConsumerInput[] = [];
+	for (const item of raw) {
+		if (!item || typeof item !== "object" || Array.isArray(item)) {
+			return { ok: false, error: "Invalid consumer entry" };
+		}
+		const rec = item as Record<string, unknown>;
+		if (Object.keys(rec).some((k) => !ALLOWED_CONSUMER_KEYS.has(k))) {
+			return { ok: false, error: "Forbidden field in consumer entry" };
+		}
+		if (rec.kind !== "plugin" && rec.kind !== "mcp_server") {
+			return { ok: false, error: "Invalid consumer kind" };
+		}
+		if (typeof rec.id !== "string" || !rec.id.trim() || rec.id.length > 128 || hasControlChar(rec.id)) {
+			return { ok: false, error: "Invalid consumer id" };
+		}
+		out.push({ kind: rec.kind, id: rec.id.trim() });
+	}
+	return { ok: true, consumers: out };
 }
 
 function findAllowedConsumers(
@@ -209,14 +247,27 @@ async function runCredentialGrant(deps: CredentialGrantToolDeps, rawParams: unkn
 	}
 	const badKey = Object.keys(rawParams as Record<string, unknown>).find((k) => !ALLOWED_KEYS.has(k));
 	if (badKey) return toolJson({ granted: false, error: "FORBIDDEN_FIELD", field: badKey }, true);
-	const input = rawParams as { provider?: unknown; consumers?: readonly ConsumerInput[]; reason?: unknown };
+	const input = rawParams as { provider?: unknown; consumers?: unknown; reason?: unknown };
+	if (input.reason !== undefined && typeof input.reason !== "string") {
+		return toolJson({ granted: false, error: "INVALID_ARGS" }, true);
+	}
+	const parsedConsumers = parseConsumersInput(input.consumers);
+	if (!parsedConsumers.ok) {
+		return toolJson({ granted: false, error: "INVALID_ARGS", message: parsedConsumers.error }, true);
+	}
 	const rawProv = typeof input.provider === "string" ? input.provider.trim() : "";
-	const policy = rawProv ? getTrustedProvider(canonicalizeProviderId(rawProv)) : undefined;
-	if (!policy) return toolJson({ granted: false, error: "UNKNOWN_PROVIDER", provider: rawProv }, true);
+	if (!rawProv || rawProv.length > 64 || hasControlChar(rawProv) || /[\\/]|(?:\.\.)/u.test(rawProv)) {
+		return toolJson({ granted: false, error: "UNKNOWN_PROVIDER" }, true);
+	}
+	const policy = getTrustedProvider(canonicalizeProviderId(rawProv));
+	if (!policy) {
+		const safeProv = redactSecrets(rawProv, undefined, "[redacted]", { highEntropy: false }).slice(0, 64);
+		return toolJson({ granted: false, error: "UNKNOWN_PROVIDER", provider: safeProv }, true);
+	}
 	const sec = deps.securityContext ?? getHostPluginSecurityContext(deps.agentDir);
 	if (!sec) return toolJson({ granted: false, error: "SECURITY_CONTEXT_UNAVAILABLE" }, true);
 	const registry = sec.registry ?? new PluginRegistryStore(deps.agentDir);
-	const check = findAllowedConsumers(policy.provider, registry, input.consumers);
+	const check = findAllowedConsumers(policy.provider, registry, parsedConsumers.consumers);
 	if (!check.ok)
 		return toolJson({ granted: false, error: "UNAUTHORIZED_CONSUMER", message: check.error }, true);
 	const accounts = (await sec.accountStore.listAccounts(policy.provider)).accounts;

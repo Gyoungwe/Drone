@@ -18,30 +18,87 @@ import type {
 
 const SCHEDULE_RUN_KINDS = new Set<DispatchEvent["kind"]>(["started", "completed", "failed", "skipped"]);
 
-function mapAskOption(opt: SharedAskRequest["questions"][number]["options"][number]): AskQuestionOption {
-	if (!opt.description && opt.recommended !== true) return opt.label;
+const VALID_ASK_KINDS = new Set<NonNullable<AskRequest["kind"]>>(["clarification", "authorization"]);
+const VALID_ASK_CONFIDENCE = new Set<"high" | "medium" | "low">(["high", "medium", "low"]);
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+	return Boolean(value && typeof value === "object" && !Array.isArray(value));
+}
+
+function mapAskOption(raw: unknown): AskQuestionOption | null {
+	if (typeof raw === "string") return raw.length > 0 ? raw : null;
+	if (!isPlainRecord(raw)) return null;
+	const label = typeof raw.label === "string" ? raw.label : "";
+	if (!label) return null;
+	const description = typeof raw.description === "string" && raw.description ? raw.description : undefined;
+	const recommended = raw.recommended === true;
+	if (!description && !recommended) return label;
 	return {
-		label: opt.label,
-		...(opt.description ? { description: opt.description } : {}),
-		...(opt.recommended === true ? { recommended: true } : {}),
+		label,
+		...(description ? { description } : {}),
+		...(recommended ? { recommended: true } : {}),
+	};
+}
+
+function mapAskSource(raw: unknown): AskRequest["source"] | undefined {
+	if (!isPlainRecord(raw)) return undefined;
+	const botName = typeof raw.botName === "string" ? raw.botName.trim() : "";
+	if (!botName) return undefined;
+	const taskSummary = typeof raw.taskSummary === "string" && raw.taskSummary ? raw.taskSummary : undefined;
+	return { botName, ...(taskSummary ? { taskSummary } : {}) };
+}
+
+function mapAskRecommendation(raw: unknown): AskRequest["questions"][number]["recommendation"] | undefined {
+	if (!isPlainRecord(raw)) return undefined;
+	const value = typeof raw.value === "string" ? raw.value : "";
+	const reason = typeof raw.reason === "string" ? raw.reason : "";
+	if (!value || !reason) return undefined;
+	const confidence =
+		typeof raw.confidence === "string" &&
+		VALID_ASK_CONFIDENCE.has(raw.confidence as "high" | "medium" | "low")
+			? (raw.confidence as "high" | "medium" | "low")
+			: undefined;
+	const basedOn = Array.isArray(raw.basedOn)
+		? raw.basedOn.filter((item): item is string => typeof item === "string" && item.length > 0)
+		: undefined;
+	return {
+		value,
+		reason,
+		...(confidence ? { confidence } : {}),
+		...(basedOn && basedOn.length > 0 ? { basedOn } : {}),
 	};
 }
 
 export function mapAskRequest(req: SharedAskRequest): AskRequest {
+	const rawQuestions = Array.isArray(req.questions) ? req.questions : [];
+	const questions = rawQuestions
+		.filter((q): q is SharedAskRequest["questions"][number] => isPlainRecord(q))
+		.map((q) => {
+			const rawOpts = Array.isArray(q.options) ? q.options : [];
+			const options = rawOpts.map(mapAskOption).filter((opt): opt is AskQuestionOption => opt !== null);
+			const recommendation = mapAskRecommendation(q.recommendation);
+			return {
+				id: typeof q.id === "string" ? q.id : "",
+				prompt: typeof q.prompt === "string" ? q.prompt : "",
+				options,
+				multiSelect: q.type === "multi",
+				...(recommendation ? { recommendation } : {}),
+				...(typeof q.allowCustomText === "boolean" ? { allowCustomText: q.allowCustomText } : {}),
+			};
+		});
+	const kind =
+		typeof req.kind === "string" && VALID_ASK_KINDS.has(req.kind as NonNullable<AskRequest["kind"]>)
+			? (req.kind as NonNullable<AskRequest["kind"]>)
+			: undefined;
+	const source = mapAskSource(req.source);
+	const title = typeof req.title === "string" && req.title ? req.title : questions[0]?.prompt || "Question";
 	return {
 		requestId: req.id,
 		sessionId: req.sessionId,
-		title: req.title ?? req.questions[0]?.prompt ?? "Question",
-		...(req.kind ? { kind: req.kind } : {}),
-		...(req.source ? { source: req.source } : {}),
-		questions: req.questions.map((q) => ({
-			id: q.id,
-			prompt: q.prompt,
-			options: q.options.map(mapAskOption),
-			multiSelect: q.type === "multi",
-			...(q.recommendation ? { recommendation: q.recommendation } : {}),
-			...(typeof q.allowCustomText === "boolean" ? { allowCustomText: q.allowCustomText } : {}),
-		})),
+		title,
+		...(kind ? { kind } : {}),
+		...(source ? { source } : {}),
+		questions,
 	};
 }
 

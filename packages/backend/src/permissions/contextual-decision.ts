@@ -39,6 +39,10 @@ export const NO_REMEMBER_SCENARIOS = new Set<ApprovalScenario>([
 ]);
 
 const CONTROL_STRIP_RE = new RegExp(CONTROL_CHAR_RE.source, "gu");
+// biome-ignore lint/suspicious/noControlCharactersInRegex: intentional ANSI CSI/OSC escape stripping
+const ANSI_ESCAPE_RE = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))/gu;
+const MAX_RAW_FEEDBACK_LEN = 2000;
+const MAX_EXTRA_CONSUMERS = 32;
 const PERSISTENT_EFFECTS = new Set<ContextualDecisionEffect>([
 	"allow_project_rule",
 	"allow_mcp_server_readonly",
@@ -54,6 +58,8 @@ const CREDENTIAL_EFFECTS = new Set<ContextualDecisionEffect>([
 export function sanitizeApprovalFeedback(raw: unknown): string | undefined {
 	if (typeof raw !== "string") return undefined;
 	const text = raw
+		.slice(0, 4096)
+		.replaceAll(ANSI_ESCAPE_RE, "")
 		.replaceAll(/[\r\n\t]+/gu, " ")
 		.replaceAll(CONTROL_STRIP_RE, "")
 		.trim();
@@ -90,6 +96,44 @@ function mapEffect(
 	}
 }
 
+function validateExtraConsumers(
+	record: BuiltContextualApproval,
+	raw: unknown,
+): { readonly ok: true; readonly ids?: readonly string[] } | { readonly ok: false; readonly error: string } {
+	if (raw === undefined) return { ok: true };
+	if (
+		record.scenario !== "credential_grant" ||
+		!record.credentialContext ||
+		!Array.isArray(raw) ||
+		raw.length > MAX_EXTRA_CONSUMERS
+	) {
+		return { ok: false, error: "Invalid extraConsumerIds" };
+	}
+	const allowed = new Set(record.credentialContext.targetConsumers.map((c) => c.id));
+	const validated: string[] = [];
+	for (const id of raw) {
+		if (typeof id !== "string" || !id || id.length > 128 || hasControlChar(id) || !allowed.has(id)) {
+			return { ok: false, error: `Unauthorized extraConsumerId: ${String(id)}` };
+		}
+		if (!validated.includes(id)) validated.push(id);
+	}
+	return { ok: true, ids: validated };
+}
+
+function validateFeedback(
+	raw: unknown,
+): { readonly ok: true; readonly feedback?: string } | { readonly ok: false; readonly error: string } {
+	if (raw === undefined) return { ok: true };
+	if (
+		typeof raw !== "string" ||
+		raw.length > MAX_RAW_FEEDBACK_LEN ||
+		hasControlChar(raw, { allowTabNewline: true })
+	) {
+		return { ok: false, error: "Invalid approval feedback" };
+	}
+	return { ok: true, feedback: sanitizeApprovalFeedback(raw) };
+}
+
 /** Server-authoritative option verification; ignores client effects and blocks persistence escalation. */
 export function resolveOptionDecision(
 	record: BuiltContextualApproval,
@@ -97,15 +141,22 @@ export function resolveOptionDecision(
 ):
 	| { readonly ok: true; readonly decision: ResolvedContextualDecision }
 	| { readonly ok: false; readonly error: string } {
-	const optionId = typeof payload.optionId === "string" ? payload.optionId.trim() : "";
-	if (!optionId || optionId.length > 128 || hasControlChar(optionId)) {
+	if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+		return { ok: false, error: "Invalid approval payload" };
+	}
+	const rawOptionId = typeof payload.optionId === "string" ? payload.optionId : "";
+	const optionId = rawOptionId.trim();
+	if (!optionId || rawOptionId.length > 128 || hasControlChar(rawOptionId)) {
 		return { ok: false, error: "Invalid approval optionId" };
 	}
 	const option = record.options.find((item) => item.id === optionId);
 	if (!option) return { ok: false, error: `Unknown approval optionId: ${optionId}` };
 	if (
 		PERSISTENT_EFFECTS.has(option.effect) &&
-		(record.sessionOnly || record.explicit || NO_REMEMBER_SCENARIOS.has(record.scenario))
+		(record.sessionOnly ||
+			record.explicit ||
+			record.scenario === "resource_proposal" ||
+			NO_REMEMBER_SCENARIOS.has(record.scenario))
 	) {
 		return { ok: false, error: `Option "${optionId}" cannot escalate to a persistent rule` };
 	}
@@ -115,33 +166,17 @@ export function resolveOptionDecision(
 	if (CREDENTIAL_EFFECTS.has(option.effect) && record.scenario !== "credential_grant") {
 		return { ok: false, error: `Credential effect "${option.effect}" is not valid for this request` };
 	}
-	let extraConsumerIds: readonly string[] | undefined;
-	if (payload.extraConsumerIds !== undefined) {
-		if (
-			record.scenario !== "credential_grant" ||
-			!record.credentialContext ||
-			!Array.isArray(payload.extraConsumerIds)
-		) {
-			return { ok: false, error: "Invalid extraConsumerIds" };
-		}
-		const allowed = new Set(record.credentialContext.targetConsumers.map((c) => c.id));
-		const validated: string[] = [];
-		for (const id of payload.extraConsumerIds) {
-			if (typeof id !== "string" || !allowed.has(id)) {
-				return { ok: false, error: `Unauthorized extraConsumerId: ${String(id)}` };
-			}
-			if (!validated.includes(id)) validated.push(id);
-		}
-		extraConsumerIds = validated;
-	}
-	const feedback = sanitizeApprovalFeedback(payload.feedback);
+	const consumers = validateExtraConsumers(record, payload.extraConsumerIds);
+	if (!consumers.ok) return consumers;
+	const fb = validateFeedback(payload.feedback);
+	if (!fb.ok) return fb;
 	return {
 		ok: true,
 		decision: {
 			option,
 			...mapEffect(option, record.title),
-			...(feedback ? { feedback } : {}),
-			...(extraConsumerIds ? { extraConsumerIds } : {}),
+			...(fb.feedback ? { feedback: fb.feedback } : {}),
+			...(consumers.ids ? { extraConsumerIds: consumers.ids } : {}),
 		},
 	};
 }

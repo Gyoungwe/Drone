@@ -1,4 +1,5 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { CONTROL_CHAR_RE, redactSecrets } from "@gyoungwe/drone-contracts";
 import {
 	canonicalMcpServerName,
 	isExplicitlyReadOnlyMcpTool,
@@ -9,6 +10,21 @@ import {
 	parseMcpToolName,
 } from "@gyoungwe/drone-contracts/permissions";
 import { rememberProjectPattern } from "./workspaces.ts";
+
+const CONTROL_STRIP_RE = new RegExp(CONTROL_CHAR_RE.source, "gu");
+// biome-ignore lint/suspicious/noControlCharactersInRegex: intentional ANSI CSI/OSC escape stripping
+const ANSI_ESCAPE_RE = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))/gu;
+
+function sanitizeUiFeedback(raw: unknown): string {
+	if (typeof raw !== "string") return "";
+	const cleaned = raw
+		.slice(0, 4096)
+		.replaceAll(ANSI_ESCAPE_RE, "")
+		.replaceAll(/[\r\n\t]+/gu, " ")
+		.replaceAll(CONTROL_STRIP_RE, "")
+		.trim();
+	return redactSecrets(cleaned, undefined, "[redacted]", { highEntropy: false }).slice(0, 500).trim();
+}
 
 export const PERMISSION_OPTION_ONCE = "Allow once";
 export const PERMISSION_OPTION_SESSION = "Allow for this session";
@@ -78,7 +94,7 @@ export async function confirmViaUi(
 				const raw = await ctx.ui.input("Deny with feedback", "Tell the assistant what to do instead", {
 					blockedKind: "permission",
 				});
-				const feedback = typeof raw === "string" ? raw.trim().slice(0, 500) : "";
+				const feedback = sanitizeUiFeedback(raw);
 				meta.onContextualOutcome?.({
 					allowed: false,
 					effect: "deny",
@@ -177,7 +193,7 @@ export function buildPromptRequestMeta(opts: {
 	return {
 		kind,
 		...(sessionOnly ? { sessionOnly: true } : {}),
-		...(irreversible ? { explicit: true, irreversible: true, scenario: "bash_irreversible" as const } : {}),
+		...(irreversible ? { irreversible: true, scenario: "bash_irreversible" as const } : {}),
 		...(!irreversible && mcpInfo
 			? {
 					mcpServer: mcpInfo.server,

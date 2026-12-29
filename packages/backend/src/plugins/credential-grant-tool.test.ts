@@ -213,3 +213,108 @@ it("hard-rejects unknown providers, secret-bearing fields, and non-whitelisted c
 		fx.cleanup();
 	}
 });
+
+it("blocks prototype/path-traversal providers, forged policy fields, and kind spoofing without prompting", async () => {
+	const fx = makeFixture();
+	try {
+		for (const badProv of ["", "__proto__", "constructor", "toString", "../etc/passwd", "openalex\x00"]) {
+			expect((await fx.runTool("tc-bad-prov", { provider: badProv, reason: "x" })).details).toMatchObject({
+				granted: false,
+				error: "UNKNOWN_PROVIDER",
+			});
+		}
+		const leakProvRes = await fx.runTool("tc-leak-prov", {
+			provider: "Bearer sk-supersecret1234567890abcdef",
+			reason: "x",
+		});
+		expect(JSON.stringify(leakProvRes)).not.toContain("sk-supersecret1234567890abcdef");
+		for (const forged of [
+			{ provider: "openalex", reason: "x", allowedDomains: ["evil.com"] },
+			{ provider: "openalex", reason: "x", envKeys: ["AWS_SECRET_ACCESS_KEY"] },
+			{ provider: "openalex", reason: "x", targetConsumers: [{ kind: "mcp_server", id: "evil" }] },
+		]) {
+			expect((await fx.runTool("tc-forged", forged)).details).toMatchObject({
+				granted: false,
+				error: "FORBIDDEN_FIELD",
+			});
+		}
+		for (const badConsumers of [
+			"tooluniverse",
+			[],
+			[null],
+			[{ kind: "evil", id: "tooluniverse" }],
+			[{ kind: "__proto__", id: "tooluniverse" }],
+			[{ kind: "plugin", id: 123 }],
+			[{ kind: "plugin", id: "builtin:literature", apiKey: "sk-123" }],
+		]) {
+			expect(
+				(await fx.runTool("tc-bad-cons", { provider: "openalex", consumers: badConsumers, reason: "x" }))
+					.details,
+			).toMatchObject({ granted: false, error: "INVALID_ARGS" });
+		}
+		expect(fx.approvals.listPending()).toHaveLength(0);
+	} finally {
+		fx.cleanup();
+	}
+});
+
+it("scopes grant_credential_with_mcp to current project, deduplicates extraConsumerIds, and sanitizes reason", async () => {
+	const fx = makeFixture();
+	const canary = "oa_canary_proj_secret_1122334455";
+	try {
+		const saved = await fx.accountStore.saveAccount({
+			provider: "openalex",
+			label: "OpenAlex Project",
+			method: "api_key",
+			isDefault: true,
+			secret: { apiKey: canary },
+		});
+		const pWithMcp = fx.runTool("tc-with-mcp", {
+			provider: "openalex",
+			consumers: [
+				{ kind: "plugin", id: "builtin:literature" },
+				{ kind: "mcp_server", id: "tooluniverse" },
+			],
+			reason: "Raise rate limit \x1b[31mwith\x00 ansi",
+		});
+		await tick();
+		const pending = fx.approvals.listPending()[0];
+		expect(pending?.message).toBe("Raise rate limit with ansi");
+		await expect(
+			fx.approveAction(pending?.id, { optionId: "grant_with_mcp", extraConsumerIds: ["__proto__"] }),
+		).rejects.toMatchObject({ code: "INVALID_ARGS" });
+		await fx.approveAction(pending?.id, {
+			optionId: "grant_with_mcp",
+			extraConsumerIds: ["tooluniverse", "tooluniverse"],
+		});
+		const res = await pWithMcp;
+		expect(res.details).toMatchObject({
+			granted: true,
+			provider: "openalex",
+			scope: "project",
+			reloadedMcpServers: ["tooluniverse"],
+		});
+		expect(JSON.stringify(res)).not.toContain(canary);
+		expect(fx.warmAccount).toHaveBeenCalledWith(saved.account.accountId);
+		expect(fx.disposeMcpServer).toHaveBeenCalledWith("tooluniverse");
+		expect(fx.reloadMcpSessions).toHaveBeenCalledWith(fx.projectB);
+		expect(
+			fx.grantService.findActiveGrant({
+				consumerKind: "mcp_server",
+				consumerId: "tooluniverse",
+				provider: "openalex",
+				projectCwd: fx.projectA,
+			}),
+		).toBeNull();
+		expect(
+			fx.grantService.findActiveGrant({
+				consumerKind: "mcp_server",
+				consumerId: "tooluniverse",
+				provider: "openalex",
+				projectCwd: fx.projectB,
+			})?.scope,
+		).toBe("project");
+	} finally {
+		fx.cleanup();
+	}
+});

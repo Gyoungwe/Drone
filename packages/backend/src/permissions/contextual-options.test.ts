@@ -173,22 +173,36 @@ it("blocks forged optionId, ignores client-supplied effects, and prevents escala
 	expect(resolveOptionDecision(tampered, { optionId: "evil_always" })).toMatchObject({ ok: false });
 	expect(
 		resolveOptionDecision(irrev, { optionId: "allow_once", extraConsumerIds: ["tooluniverse"] }),
-	).toMatchObject({
-		ok: false,
+	).toMatchObject({ ok: false });
+	const prot = buildContextualApproval({
+		title: "[Tainted] write: /etc/hosts",
+		message: "x",
+		kind: "path",
+		protectedWrite: true,
 	});
+	expect(resolveOptionDecision(prot, { optionId: "allow_project_rule" })).toMatchObject({ ok: false });
+	expect(resolveOptionDecision(prot, { optionId: "allow_session" })).toMatchObject({ ok: false });
+	const prop = buildContextualApproval({
+		title: "proposal: skill",
+		message: "x",
+		kind: "other",
+		resourceProposalContext: { resourceKind: "skill" },
+	});
+	const propTampered = {
+		...prop,
+		options: [...prop.options, { id: "p", effect: "allow_project_rule" as const, label: "x" }],
+	};
+	expect(resolveOptionDecision(propTampered, { optionId: "p" })).toMatchObject({ ok: false });
 	const sanitized = sanitizeApprovalFeedback("改用 PubMed\n不要用 Bearer sk-secret-token-1234567890abcdef");
 	expect(sanitized).toContain("改用 PubMed");
 	expect(sanitized).not.toContain("sk-secret-token-1234567890abcdef");
+	expect(sanitizeApprovalFeedback("safe \x1b[31mstyled\x1b[0m\x00 text")).toBe("safe styled text");
 });
 
 function makeEvalDeps(
 	dir: string,
 	project: string,
-	confirm: (
-		title: string,
-		message: string,
-		meta?: Parameters<ReturnType<ApprovalService["createGate"]>["confirm"]>[2],
-	) => Promise<boolean>,
+	confirm: ReturnType<ApprovalService["createGate"]>["confirm"],
 ) {
 	return {
 		agentDir: dir,
@@ -209,14 +223,11 @@ function makeEvalDeps(
 		manualProjectEdits: () => false,
 		irreversibleMode: () => "default" as const,
 		confirm,
-		getMcpToolMeta: (toolName: string) =>
-			toolName.endsWith("__delete")
-				? { serverName: "zotero", toolNameSegment: "delete", annotations: { destructiveHint: true } }
-				: {
-						serverName: "zotero",
-						toolNameSegment: toolName.split("__")[2],
-						annotations: { readOnlyHint: true },
-					},
+		getMcpToolMeta: (toolName: string) => ({
+			serverName: "zotero",
+			toolNameSegment: toolName.split("__")[2],
+			annotations: toolName.endsWith("__delete") ? { destructiveHint: true } : { readOnlyHint: true },
+		}),
 	};
 }
 
@@ -305,52 +316,77 @@ it("delivers deny-with-feedback to harness evaluatePermissionCall and blocks irr
 it("persists mcp_readonly server rule on allow_mcp_server_readonly while still gating destructive tools", async () => {
 	const fx = createHarnessApprovalFixture();
 	try {
-		const read1 = evaluatePermissionCall(
-			{
-				type: "tool_call",
-				toolCallId: "tc-r1",
-				toolName: "mcp__zotero__search",
-				input: { q: "CRISPR" },
-			} as ToolCallEvent,
-			fx.ctx,
-			fx.evalDeps,
-		);
+		const runCall = (id: string, toolName: string, input: Record<string, unknown>) =>
+			evaluatePermissionCall(
+				{ type: "tool_call", toolCallId: id, toolName, input } as ToolCallEvent,
+				fx.ctx,
+				fx.evalDeps,
+			);
+		const read1 = runCall("tc-r1", "mcp__zotero__search", { q: "CRISPR" });
 		await tick();
 		const pendingRead = fx.approvals.listPending()[0];
 		expect(pendingRead?.scenario).toBe("mcp_read");
 		await fx.approveAction(pendingRead?.id, { optionId: "allow_mcp_server_readonly" });
 		expect(await read1).toBeUndefined();
 		expect(fx.persisted).toContain("mcp_readonly:zotero");
+		expect(await runCall("tc-r2", "mcp__zotero__get", { id: "1" })).toBeUndefined();
 
-		expect(
-			await evaluatePermissionCall(
-				{
-					type: "tool_call",
-					toolCallId: "tc-r2",
-					toolName: "mcp__zotero__get",
-					input: { id: "1" },
-				} as ToolCallEvent,
-				fx.ctx,
-				fx.evalDeps,
-			),
-		).toBeUndefined();
-
-		const writePromise = evaluatePermissionCall(
-			{
-				type: "tool_call",
-				toolCallId: "tc-w1",
-				toolName: "mcp__zotero__delete",
-				input: { id: "1" },
-			} as ToolCallEvent,
-			fx.ctx,
-			fx.evalDeps,
-		);
+		const writePromise = runCall("tc-w1", "mcp__zotero__delete", { id: "1" });
 		await tick();
 		const pendingWrite = fx.approvals.listPending()[0];
 		expect(pendingWrite?.scenario).toBe("mcp_write");
 		expect(pendingWrite?.options?.some((o) => o.effect === "allow_mcp_tool_always")).toBe(false);
 		await fx.approveAction(pendingWrite?.id, "deny");
 		expect(await writePromise).toMatchObject({ block: true });
+	} finally {
+		fx.cleanup();
+	}
+});
+
+it("fail-closes invalid payloads and clamps legacy session/always on bash_irreversible and protected_write so repeats re-prompt", async () => {
+	const fx = createHarnessApprovalFixture();
+	try {
+		const gate = fx.approvals.getGate("sess-ctx-1");
+		if (!gate) throw new Error("Missing gate");
+		const first = gate.confirm("bash: rm -rf /var/data", "Delete data", { kind: "command" });
+		await tick();
+		const req = fx.approvals.listPending()[0];
+		expect(req?.scenario).toBe("bash_irreversible");
+		for (const badId of ["", "__proto__", "toString", "constructor", "allow_once\n", "\x00allow_once"]) {
+			await expect(fx.approveAction(req?.id, { optionId: badId })).rejects.toMatchObject({
+				code: "INVALID_ARGS",
+			});
+		}
+		for (const bad of [["always"], ["once"], null, 123, true, {}]) {
+			await expect(fx.approveAction(req?.id, bad)).rejects.toMatchObject({ code: "INVALID_ARGS" });
+		}
+		for (const fb of [123, "x".repeat(2001), "bad\x00null", "ansi\x1b[31mred\x1b[0m"]) {
+			await expect(
+				fx.approveAction(req?.id, { optionId: "deny", feedback: fb as unknown as string }),
+			).rejects.toMatchObject({ code: "INVALID_ARGS" });
+		}
+		fx.approvals.respond(req?.id ?? "", "allowSession");
+		expect(await first).toBe(true);
+
+		const cases = [
+			{ title: "bash: rm -rf /var/data", meta: { kind: "command" as const }, scenario: "bash_irreversible" },
+			{
+				title: "[Tainted] write: /etc/hosts",
+				meta: { kind: "path" as const, protectedWrite: true },
+				scenario: "protected_write",
+			},
+		];
+		for (const item of cases) {
+			for (const legacyAns of ["allowSession", "allowAlways", "deny"] as const) {
+				const pendingCall = gate.confirm(item.title, "Repeat check", item.meta);
+				await tick();
+				const next = fx.approvals.listPending()[0];
+				expect(next?.scenario).toBe(item.scenario);
+				fx.approvals.respond(next?.id ?? "", legacyAns);
+				expect(await pendingCall).toBe(legacyAns !== "deny");
+			}
+		}
+		expect(fx.persisted).toEqual([]);
 	} finally {
 		fx.cleanup();
 	}

@@ -133,3 +133,78 @@ it("maps contextual permission request fields and low/high risk without strippin
 	});
 	expect(mcpReadPerm.risk).toBe("low");
 });
+
+it("handles legacy string[] options, malformed elements, empty objects, and strips prototype/unexpected fields", () => {
+	const raw = JSON.parse(`{
+		"id": "ask-adv-1",
+		"sessionId": "sess-adv",
+		"toolCallId": "tc-adv",
+		"title": "Adversarial ask",
+		"kind": "__proto__",
+		"source": { "botName": "review", "taskSummary": "audit", "unexpected": "drop", "__proto__": { "polluted": true }, "constructor": "bad", "prototype": "bad" },
+		"questions": [
+			null,
+			{
+				"id": "q-legacy",
+				"prompt": "Legacy strings",
+				"type": "single",
+				"options": [
+					"CSV",
+					"",
+					null,
+					{},
+					{ "label": 123 },
+					{ "label": "JSON", "description": "Structured", "recommended": true, "extra": "strip", "__proto__": { "x": 1 } }
+				],
+				"recommendation": {
+					"value": "JSON",
+					"reason": "Typed schema",
+					"confidence": "invalid-level",
+					"basedOn": ["spec", 42, ""],
+					"secretField": "never-leak",
+					"__proto__": { "pollutedRec": true }
+				},
+				"allowCustomText": "yes"
+			},
+			{
+				"id": "q-empty-rec",
+				"prompt": "Empty nested objects",
+				"type": "multi",
+				"options": ["A"],
+				"recommendation": {}
+			}
+		]
+	}`);
+	const mapped = mapAskRequest(raw);
+	expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+	expect(({} as Record<string, unknown>).pollutedRec).toBeUndefined();
+	expect(mapped.kind).toBeUndefined();
+	expect(mapped.source).toEqual({ botName: "review", taskSummary: "audit" });
+	expect(Object.keys(mapped.source ?? {})).toEqual(["botName", "taskSummary"]);
+	expect(mapped.questions).toHaveLength(2);
+	expect(mapped.questions[0]).toEqual({
+		id: "q-legacy",
+		prompt: "Legacy strings",
+		multiSelect: false,
+		options: ["CSV", { label: "JSON", description: "Structured", recommended: true }],
+		recommendation: {
+			value: "JSON",
+			reason: "Typed schema",
+			basedOn: ["spec"],
+		},
+	});
+	expect(Object.keys(mapped.questions[0]?.recommendation ?? {})).toEqual(["value", "reason", "basedOn"]);
+	expect(mapped.questions[1]).toEqual({
+		id: "q-empty-rec",
+		prompt: "Empty nested objects",
+		multiSelect: true,
+		options: ["A"],
+	});
+
+	const emptySource = mapAskRequest(
+		JSON.parse(`{"id":"ask-empty","sessionId":"s","toolCallId":"t","source":{},"questions":[]}`),
+	);
+	expect(emptySource.source).toBeUndefined();
+	expect(emptySource.title).toBe("Question");
+	expect(emptySource.questions).toEqual([]);
+});

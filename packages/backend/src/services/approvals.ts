@@ -87,6 +87,13 @@ function attachContextualFields(
 	};
 }
 
+function isExplicitOnlyApproval(built: BuiltContextualApproval | undefined): boolean {
+	return Boolean(
+		built &&
+			(built.explicit || built.scenario === "bash_irreversible" || built.scenario === "protected_write"),
+	);
+}
+
 function legacyEffectFor(
 	built: BuiltContextualApproval | undefined,
 	answer: PermissionAnswer,
@@ -95,8 +102,27 @@ function legacyEffectFor(
 	if (built?.scenario === "credential_grant") {
 		return answer === "allowAlways" ? "grant_credential_global" : "grant_credential_project";
 	}
+	if (isExplicitOnlyApproval(built)) return "allow_once";
+	if (built && NON_PERSISTENT_SCENARIOS.has(built.scenario)) {
+		return answer === "allowSession" ? "allow_session_exact" : "allow_once";
+	}
 	if (answer === "allowSession") return "allow_session_exact";
 	return answer === "allowAlways" ? "allow_project_rule" : "allow_once";
+}
+
+function notifyContextualOutcome(
+	meta: PermissionRequestMeta | undefined,
+	outcome: Parameters<NonNullable<PermissionRequestMeta["onContextualOutcome"]>>[0],
+): void {
+	if (!meta?.onContextualOutcome) return;
+	try {
+		meta.onContextualOutcome(outcome);
+	} catch (error) {
+		log.error(
+			"permission outcome callback failed",
+			sanitizeProviderError(error instanceof Error ? error.message : String(error)),
+		);
+	}
 }
 
 /**
@@ -132,6 +158,7 @@ export class ApprovalService {
 	remove(sessionId: string): void {
 		const gate = this.gates.get(sessionId);
 		if (!gate) return;
+		for (const pending of gate.listPending()) this.contextual.delete(pending.id);
 		gate.dispose();
 		this.gates.delete(sessionId);
 	}
@@ -174,12 +201,25 @@ export class ApprovalService {
 		for (const gate of this.gates.values()) {
 			const request = gate.getRequest(requestId);
 			if (!request) continue;
-			const built = this.contextual.get(requestId);
-			request.meta?.onContextualOutcome?.({
+			const pending = gate.listPending().find((item) => item.id === requestId);
+			const built =
+				this.contextual.get(requestId) ??
+				(pending ? this.ensureContextual(pending, request.meta) : undefined);
+			notifyContextualOutcome(request.meta, {
 				allowed: answer !== "deny",
 				effect: legacyEffectFor(built, answer),
 			});
-			return this.settleGate(gate, requestId, answer, request.title, request.meta);
+			const gateAnswer: PermissionAnswer =
+				answer !== "deny" && isExplicitOnlyApproval(built) ? "allow" : answer;
+			const effectiveMeta: PermissionRequestMeta | undefined = request.meta
+				? {
+						...request.meta,
+						...(built?.explicit ? { explicit: true } : {}),
+						...(built?.sessionOnly ? { sessionOnly: true } : {}),
+						...(built?.scenario ? { scenario: built.scenario } : {}),
+					}
+				: undefined;
+			return this.settleGate(gate, requestId, gateAnswer, request.title, effectiveMeta);
 		}
 		return undefined;
 	}
@@ -203,19 +243,26 @@ export class ApprovalService {
 			const resolved = resolveOptionDecision(built, payload);
 			if (!resolved.ok) return { ok: false, code: "INVALID_ARGS", error: resolved.error };
 			const { decision } = resolved;
-			request.meta?.onContextualOutcome?.({
+			notifyContextualOutcome(request.meta, {
 				allowed: decision.allowed,
 				optionId: decision.option.id,
 				effect: decision.option.effect,
 				...(decision.feedback ? { feedback: decision.feedback } : {}),
 				...(decision.extraConsumerIds ? { extraConsumerIds: decision.extraConsumerIds } : {}),
 			});
+			const effectiveMeta: PermissionRequestMeta | undefined = request.meta
+				? {
+						...request.meta,
+						...(built.sessionOnly ? { sessionOnly: true } : {}),
+						...(built.scenario ? { scenario: built.scenario } : {}),
+					}
+				: undefined;
 			const sessionId = this.settleGate(
 				gate,
 				requestId,
 				decision.answer,
 				request.title,
-				request.meta,
+				effectiveMeta,
 				decision.memoryPattern,
 			);
 			return { ok: true, sessionId, decision };
