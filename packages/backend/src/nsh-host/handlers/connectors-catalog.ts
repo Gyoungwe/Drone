@@ -1,6 +1,8 @@
 import { mcpSettings } from "../../session-engine/mcp-settings";
 import { BoundedTtlMap } from "../../storage/bounded-ttl-map";
 import {
+	type BioContextBrowseParams,
+	type BioContextServerToolsParams,
 	type ConnectorCatalogBrowseParams,
 	type ConnectorCatalogBrowseResult,
 	type ConnectorCatalogItem,
@@ -10,6 +12,7 @@ import {
 	NshHostError,
 	type RpcHandler,
 } from "../types";
+import { browseBioContextCatalog, getBioContextServerTools } from "./biocontext-registry";
 import {
 	BIOCONTEXT_OFFLINE_FALLBACK,
 	CONNECTOR_CATALOG_SOURCES,
@@ -204,5 +207,9 @@ export function connectorCatalogHandlers(
 			),
 		"settings.installCatalogConnector": (i: unknown) =>
 			installCatalogConnector(ctx, i as InstallCatalogConnectorInput),
+		"settings.browseBioContextCatalog": (p: unknown) =>
+			browseBioContextCatalog(ctx, p as BioContextBrowseParams | undefined, fetchOpts),
+		"settings.getBioContextServerTools": (p: unknown) =>
+			getBioContextServerTools(ctx, p as BioContextServerToolsParams | string),
 	};
 }

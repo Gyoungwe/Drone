@@ -218,12 +218,33 @@ export type PluginsPreviewInput = {
 	readonly subPackage?: string;
 	readonly scope?: PluginScope;
 	readonly projectCwd?: string;
+	readonly targetCommit?: string;
 };
 export type PluginsInstallInput = PluginsPreviewInput & { readonly previewDigest: string };
 export type PluginsUpdateInput = {
 	readonly installId: string;
 	readonly previewDigest: string;
 	readonly source?: string;
+	readonly targetCommit?: string;
+};
+export type PluginsCheckUpdatesInput = {
+	readonly force?: boolean;
+	readonly installId?: string;
+};
+export interface PluginUpdateCheckItemDto {
+	readonly installId: string;
+	readonly pluginKey: string;
+	readonly repo: string;
+	readonly currentCommit: string | null;
+	readonly latestCommit: string | null;
+	readonly updateAvailable: boolean;
+	readonly commitMessage?: string;
+	readonly error?: string;
+}
+export type PluginsCheckUpdatesResult = {
+	readonly checkedAt: string;
+	readonly rateLimited?: boolean;
+	readonly items: readonly PluginUpdateCheckItemDto[];
 };
 export type PluginsRemoveInput = { readonly installId: string; readonly removeUserArtifacts?: boolean };
 export type PluginsToggleInput = {
@@ -268,6 +289,9 @@ export type PluginsInstallResult = {
 	readonly revision: string;
 	readonly registryRevision: number;
 	readonly summary: PluginInstalledSummaryDto;
+	readonly previousCommit?: string;
+	readonly newCommit?: string;
+	readonly driftedGrantsFrozen?: number;
 };
 export type PluginsRemoveResult = {
 	readonly ok: true;
@@ -325,6 +349,7 @@ export interface NshPluginsRpcMethods {
 	"plugins.getDetail": (input: PluginsGetDetailInput) => Promise<PluginDetailDto>;
 	"plugins.preview": (input: PluginsPreviewInput) => Promise<PluginPreviewResult>;
 	"plugins.install": (input: PluginsInstallInput) => Promise<PluginsInstallResult>;
+	"plugins.checkUpdates": (input?: PluginsCheckUpdatesInput) => Promise<PluginsCheckUpdatesResult>;
 	"plugins.update": (input: PluginsUpdateInput) => Promise<PluginsInstallResult>;
 	"plugins.remove": (input: PluginsRemoveInput) => Promise<PluginsRemoveResult>;
 	"plugins.toggle": (input: PluginsToggleInput) => Promise<PluginsToggleResult>;

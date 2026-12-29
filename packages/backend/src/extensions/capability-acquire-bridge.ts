@@ -15,13 +15,12 @@ export const CAPABILITY_ACQUIRE_CHANNEL = "drone:capability-acquire/v1" as const
 
 const SKILL_SOURCES = [
 	"k-dense-scientific",
-	"tooluniverse-skills",
 	"deepmind-science-skills",
-	"anthropic-knowledge-work",
+	"gptomics-bioskills",
+	"nvidia-bionemo",
 	"posit-skills",
 	"ai-research-skills",
-	"huggingface-skills",
-	"clawbio-skills",
+	"k-dense-writer",
 	"skills-sh",
 ] as const;
 const MCP_SOURCES = ["curated-research", "biocontext-registry", "github-mcp-registry"] as const;

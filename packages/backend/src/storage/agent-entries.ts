@@ -75,4 +75,17 @@ export const AGENT_DIR_ENTRIES: readonly (readonly [string, string, string, Stor
 	["agent-sessions", "sessions", "session-engine/sdk", "private"],
 	["agent-session-traces", "sessions", "session/traces", "private"],
 	["agent-subagent-sessions", "sessions-subagents", "subagents/session-engine", "private"],
+	[
+		"agent-biocontext-catalog",
+		"drone/cache/biocontext-catalog.json",
+		"nsh-host/biocontext-registry",
+		"private",
+	],
+	[
+		"agent-biocontext-tools-index",
+		"drone/cache/biocontext-tools-index.json",
+		"nsh-host/biocontext-registry",
+		"private",
+	],
+	["agent-upstream-checks", "drone/cache/upstream-checks.json", "plugins/upstream-tracker", "private"],
 ];

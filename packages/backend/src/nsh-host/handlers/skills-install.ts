@@ -100,7 +100,7 @@ function deriveSlug(explicitSlug: string | undefined, subdirPath: string, frontm
 	return clean;
 }
 
-async function installBundleAtomically(opts: {
+export async function installBundleAtomically(opts: {
 	baseRoot: string;
 	skillsRoot: string;
 	slug: string;

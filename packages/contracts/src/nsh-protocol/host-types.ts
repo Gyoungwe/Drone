@@ -20,6 +20,12 @@ import type { AuthLoginEvent, NshAuthRpcMethods } from "./types-auth.ts";
 import type { NshBotsRpcMethods } from "./types-bots.ts";
 import type { ScheduleEvent } from "./types-calendar.ts";
 import type { ComputerUseProgressEvent, NshComputerUseRpcMethods } from "./types-computer-use.ts";
+import type {
+	BioContextBrowseParams,
+	BioContextBrowseResult,
+	BioContextServerToolsParams,
+	BioContextServerToolsResult,
+} from "./types-connectors.ts";
 import type { ChatInlineImage } from "./types-inline-media.ts";
 import type { KnowledgeActivityEvent, NshKnowledgeRpcMethods } from "./types-knowledge.ts";
 import type { LocalEmbedProgressEvent, NshLocalEmbedRpcMethods } from "./types-local-embed.ts";
@@ -36,6 +42,7 @@ import type {
 } from "./types-plugins.ts";
 import type { NshResearchLedgerRpcMethods, ResearchLedgerUpdatedEvent } from "./types-research-ledger.ts";
 import type {
+	NshSkillsRpcMethods,
 	SkillRepoUpdateCheckResult,
 	SkillRepoUpdateInput,
 	SkillRepoUpdateResult,
@@ -346,6 +353,7 @@ export interface NshRpcV0403Methods
 		NshPluginsRpcMethods,
 		NshRemoteRpcMethods,
 		NshResearchLedgerRpcMethods,
+		NshSkillsRpcMethods,
 		NshSlidesRpcMethods,
 		NshUpdatesRpcMethods {
 	"ops.deleteJob": (input: OpsDeleteJobInput | string) => Promise<OpsDeleteJobResult>;
@@ -357,6 +365,10 @@ export interface NshRpcV0403Methods
 	"settings.refreshMcpServer": (input: { name: string } | string) => Promise<McpServerRefreshResult>;
 	"settings.checkLocalLayaUpdate": () => Promise<LocalLayaUpdateCheckResult>;
 	"settings.updateLocalLaya": () => Promise<LocalLayaStatusView>;
+	"settings.browseBioContextCatalog": (params?: BioContextBrowseParams) => Promise<BioContextBrowseResult>;
+	"settings.getBioContextServerTools": (
+		params: BioContextServerToolsParams | string,
+	) => Promise<BioContextServerToolsResult>;
 }
 
 export type HostCallInvoker = (method: string, args: unknown[], timeoutMs?: number) => Promise<unknown>;

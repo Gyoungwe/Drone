@@ -24,6 +24,14 @@ import type { DronePluginManifest } from "./manifest";
 import type { SciencePackDefinition } from "./science-packs";
 import { getScienceSkillLabel, readSkillMetadataFromDir } from "./science-skill-labels";
 
+export interface PluginUpstreamMeta {
+	readonly repo: string;
+	readonly ref: string;
+	readonly subdirPath?: string;
+	readonly commitSha: string;
+	readonly lastCheckedAt?: string;
+}
+
 export interface InstalledPluginRecord {
 	readonly installId: string;
 	readonly pluginKey: string;
@@ -38,6 +46,7 @@ export interface InstalledPluginRecord {
 	readonly disabledSkillIds: readonly string[];
 	readonly installedAt: string;
 	readonly updatedAt: string;
+	readonly upstream?: PluginUpstreamMeta;
 	readonly manifest: DronePluginManifest;
 }
 

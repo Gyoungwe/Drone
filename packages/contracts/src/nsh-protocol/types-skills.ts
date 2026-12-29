@@ -2,17 +2,12 @@ import type { SkillCatalogEntry } from "./host-types.ts";
 
 export type SkillCatalogSourceId =
 	| "k-dense-scientific"
-	| "tooluniverse-skills"
 	| "deepmind-science-skills"
-	| "anthropic-knowledge-work"
+	| "gptomics-bioskills"
+	| "nvidia-bionemo"
 	| "posit-skills"
 	| "ai-research-skills"
-	| "huggingface-skills"
-	| "clawbio-skills"
-	| "anthropic-life-sciences"
-	| "anthropic-skills"
-	| "openai-skills"
-	| "pi-packages"
+	| "k-dense-writer"
 	| "skills-sh"
 	| "custom";
 
@@ -24,6 +19,10 @@ export interface SkillCatalogSourceInfo {
 	readonly license: string;
 	readonly kind: "agentskills" | "claude-marketplace" | "pi-packages" | "skills-sh";
 	readonly homepage: string;
+	readonly direction: string;
+	readonly tier?: "primary" | "fallback";
+	readonly rootPrefix?: string;
+	readonly archived?: boolean;
 }
 
 export interface RemoteSkillCatalogItem {
@@ -162,6 +161,9 @@ export interface DroneSourceLockV1 {
 	installedAt: string;
 	importedAt: string;
 	scannedAt: string;
+	updatedAt?: string;
+	lastCheckedAt?: string;
+	etag?: string;
 	hasScripts: boolean;
 	requiresScriptApproval: true;
 	license?: string;
@@ -206,4 +208,61 @@ export interface SkillTranslateResult {
 	readonly modelRef: string | null;
 	readonly error?: string;
 	readonly updatedSkills: readonly SkillCatalogEntry[];
+}
+
+export interface SkillsCheckUpdatesInput {
+	readonly force?: boolean;
+	readonly skillId?: string;
+	readonly repo?: string;
+}
+
+export interface SkillUpdateCheckItem {
+	readonly id: string;
+	readonly scope: "global" | "project";
+	readonly repo: string;
+	readonly currentCommit: string | null;
+	readonly latestCommit: string | null;
+	readonly updateAvailable: boolean;
+	readonly commitMessage?: string;
+	readonly error?: string;
+}
+
+export interface SkillsCheckUpdatesResult {
+	readonly checkedAt: string;
+	readonly rateLimited?: boolean;
+	readonly skills: readonly SkillUpdateCheckItem[];
+	readonly repos: readonly SkillRepoUpdateCheckItem[];
+}
+
+export interface SkillsUpdateInput {
+	readonly ids?: readonly string[];
+	readonly repo?: string;
+	readonly previewOnly?: boolean;
+	readonly targetCommit?: string;
+}
+
+export interface SkillUpdateDiffItem {
+	readonly id: string;
+	readonly repo: string;
+	readonly oldCommit: string | null;
+	readonly newCommit: string;
+	readonly filesAdded: number;
+	readonly filesModified: number;
+	readonly filesRemoved: number;
+	readonly newScripts: readonly InstallSkillScriptFile[];
+	readonly securityFindings: readonly InstallSkillFinding[];
+	readonly blocked: boolean;
+}
+
+export interface SkillsUpdateResult {
+	readonly previewOnly: boolean;
+	readonly diffs: readonly SkillUpdateDiffItem[];
+	readonly updated: readonly string[];
+	readonly skipped: readonly string[];
+	readonly failed: ReadonlyArray<{ readonly name: string; readonly error: string }>;
+}
+
+export interface NshSkillsRpcMethods {
+	"skills.checkUpdates": (input?: SkillsCheckUpdatesInput) => Promise<SkillsCheckUpdatesResult>;
+	"skills.update": (input?: SkillsUpdateInput) => Promise<SkillsUpdateResult>;
 }

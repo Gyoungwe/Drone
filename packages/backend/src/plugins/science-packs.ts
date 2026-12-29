@@ -9,7 +9,9 @@ import { buildSciencePackPromptItems, SCIENCE_PACK_PROMPTS } from "./science-pro
 import { GOOGLE_DRIVE_OFFICIAL_MCP_URL, listScienceProviders } from "./science-providers";
 
 export const SCIENCE_SKILLS_REPO = "google-deepmind/science-skills";
-export const SCIENCE_SKILLS_COMMIT = "370f8f33";
+export const SCIENCE_SKILLS_DEFAULT_REF = "main";
+export const SCIENCE_SKILLS_BASELINE_COMMIT = "370f8f33";
+export const SCIENCE_SKILLS_COMMIT = SCIENCE_SKILLS_BASELINE_COMMIT;
 export const SCIENCE_CATALOG_REVISION = `drone-science-packs@2026-12-28+${SCIENCE_SKILLS_COMMIT}`;
 
 /** 3 skills in google-deepmind/science-skills@370f8f33 excluded from the 6 primary packs. */

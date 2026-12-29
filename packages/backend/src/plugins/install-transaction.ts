@@ -21,7 +21,7 @@ import {
 	removePluginMcpServersOnRemove,
 	syncPluginMcpServersOnInstall,
 } from "./plugin-mcp-sync";
-import { type InstalledPluginRecord, PluginRegistryStore } from "./registry";
+import { type InstalledPluginRecord, PluginRegistryStore, type PluginUpstreamMeta } from "./registry";
 import {
 	detectPreExistingUserSkills,
 	projectManagedSkills,
@@ -50,6 +50,7 @@ export interface InstallTransactionInput {
 	readonly projectCwd?: string;
 	readonly expectedPreviewDigest: string;
 	readonly installId?: string;
+	readonly upstream?: PluginUpstreamMeta;
 	readonly preExistingUserComponents?: ReadonlySet<ComponentKey>;
 }
 
@@ -72,7 +73,6 @@ function toggleSetItem(list: readonly string[], item: string, include: boolean):
 	else set.delete(item);
 	return [...set].sort();
 }
-
 function collectManifestComponentKeys(manifest: DronePluginManifest): ComponentKey[] {
 	return [
 		...manifest.skills.map((s) => makeComponentKey("skill", s.id)),
@@ -99,7 +99,6 @@ export class PluginInstallTransactionManager {
 		atomicWriteFileSync(path, `${JSON.stringify(entry, null, 2)}\n`, { mode: 0o600, dirMode: 0o700 });
 		return path;
 	}
-
 	async recoverPendingTransactions(): Promise<number> {
 		if (!existsSync(this.journalRoot)) return 0;
 		const files = await readdir(this.journalRoot);
@@ -141,9 +140,7 @@ export class PluginInstallTransactionManager {
 			{ mode: 0o600, dirMode: 0o700 },
 		);
 		await mkdir(revisionsRoot, { recursive: true, mode: 0o700 });
-		if (existsSync(targetRevisionDir)) {
-			await rm(targetRevisionDir, { recursive: true, force: true });
-		}
+		if (existsSync(targetRevisionDir)) await rm(targetRevisionDir, { recursive: true, force: true });
 		await rename(stagingDir, targetRevisionDir);
 	}
 
@@ -155,6 +152,7 @@ export class PluginInstallTransactionManager {
 		input: InstallTransactionInput,
 	): { readonly record: InstalledPluginRecord; readonly registryRevision: number } {
 		const now = new Date().toISOString();
+		const upstream = input.upstream ?? existing?.upstream;
 		const record: InstalledPluginRecord = {
 			installId,
 			pluginKey: input.manifest.pluginKey,
@@ -169,6 +167,7 @@ export class PluginInstallTransactionManager {
 			disabledSkillIds: existing?.disabledSkillIds ?? [],
 			installedAt: existing?.installedAt ?? now,
 			updatedAt: now,
+			...(upstream ? { upstream } : {}),
 			manifest: input.manifest,
 		};
 		const nextPlugins = existing

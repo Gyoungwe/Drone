@@ -18,9 +18,9 @@ const sandbox = await vi.hoisted(async () => {
 	vi.stubEnv("PI_CODING_AGENT_DIR", `${home}/agent`);
 	return home;
 });
-afterAll(async () => {
+afterAll(() => {
 	vi.unstubAllEnvs();
-	await rm(sandbox, { recursive: true, force: true });
+	return rm(sandbox, { recursive: true, force: true });
 });
 const methods = {
 	accounts: "list connect switch revoke resign disconnectProvider migrationPlan runMigration",
@@ -39,12 +39,13 @@ const methods = {
 		"search list inspect previewUrl pageMetrics outline searchInPaper importPaths importRecord update remove reverify generateSummary saveExcerptToVault translateSelection askAboutPaper institutionStatus toggleInstitutionLogin listAnnotations saveAnnotation deleteAnnotation annotations.list annotations.create annotations.update annotations.delete annotations.exportToVault",
 	ops: "listBots setBotModel setBotAvatar updateBotDoc listProjects createProject updateProject archiveProject setProjectRemoteBinding listHosts addHost updateHost deleteHost testHost prepareDirect reviewDirect getJobResult listJobs cancelJob deleteJob clearFinishedJobs getJobPage getJobLog listSchedules listScheduleTemplates enableScheduleTemplate createSchedule updateSchedule triggerScheduleNow deleteSchedule listCalendarItems createCalendarItem updateCalendarItem deleteCalendarItem approveAction",
 	plugins:
-		"catalog getDetail install list preview readSkillDoc remove toggle update listPermissions revokePermission clearPermissions openSidecar stopSidecar sidecarStatus sidecarAction",
+		"catalog checkUpdates getDetail install list preview readSkillDoc remove toggle update listPermissions revokePermission clearPermissions openSidecar stopSidecar sidecarStatus sidecarAction",
 	researchLedger: "get exportBundle",
 	researchPlans: "list get listGrouped",
 	rsi: "listReports getReport runAuditNow applyProposal dismissProposal",
+	skills: "checkUpdates update",
 	settings:
-		"get patch getFastBrain setFastBrain setFastBrainMode setFastBrainKey setFastBrainModel testFastBrain exportFastBrainCorpus clearFastBrainCorpus getLocalLayaStatus installLocalLaya cancelLocalLayaInstall uninstallLocalLaya importLocalLayaDir checkLocalLayaUpdate updateLocalLaya localEmbedStatus localEmbedInstall localEmbedUpdate localEmbedUnload getComputerUseStatus setComputerUseEnabled installComputerUseBinary cancelComputerUseDownload openComputerUsePermissionSettings testComputerUse listModels listProviders authorizeProvider respondAuthPrompt cancelAuthorize logoutProvider configureModel setExtensionEnabled addMcpServer updateMcpServer removeMcpServer listMcpServers refreshMcpServer listMcpTools listConnectors authorizeConnector browseConnectorCatalog installCatalogConnector toggleModelEnabled syncUpstreamModels testProvider mobileLinkStatus setMobileLinkPrefs rotateMobilePairing revokeMobileDevice listExtensions addLocalExtension removeLocalExtension pickExtensionFolder updateBuiltinExtension listSkills translateSkills browseSkillCatalog installSkill removeSkill removeSkillRepo updateSkill checkSkillRepoUpdates updateSkillRepo getUsageStats recordUsageEvent resetUsageStats cleanupIdleCapability listIntegrations getMcpStatus enableBuiltinMcp toggleIntegration saveWebdavCredentials testWebdav syncWebdavNow accountQuota",
+		"get patch getFastBrain setFastBrain setFastBrainMode setFastBrainKey setFastBrainModel testFastBrain exportFastBrainCorpus clearFastBrainCorpus getLocalLayaStatus installLocalLaya cancelLocalLayaInstall uninstallLocalLaya importLocalLayaDir checkLocalLayaUpdate updateLocalLaya localEmbedStatus localEmbedInstall localEmbedUpdate localEmbedUnload getComputerUseStatus setComputerUseEnabled installComputerUseBinary cancelComputerUseDownload openComputerUsePermissionSettings testComputerUse listModels listProviders authorizeProvider respondAuthPrompt cancelAuthorize logoutProvider configureModel setExtensionEnabled addMcpServer updateMcpServer removeMcpServer listMcpServers refreshMcpServer listMcpTools listConnectors authorizeConnector browseConnectorCatalog installCatalogConnector browseBioContextCatalog getBioContextServerTools toggleModelEnabled syncUpstreamModels testProvider mobileLinkStatus setMobileLinkPrefs rotateMobilePairing revokeMobileDevice listExtensions addLocalExtension removeLocalExtension pickExtensionFolder updateBuiltinExtension listSkills translateSkills browseSkillCatalog installSkill removeSkill removeSkillRepo updateSkill checkSkillRepoUpdates updateSkillRepo getUsageStats recordUsageEvent resetUsageStats cleanupIdleCapability listIntegrations getMcpStatus enableBuiltinMcp toggleIntegration saveWebdavCredentials testWebdav syncWebdavNow accountQuota",
 	slides:
 		"getRuntimeStatus installRuntime upgradeRuntime listTemplates importTemplate listDecks createDeck updateDeck getDeckSnapshot unwatchDeck readSlidePreview readSlideThumbnail saveSlideNote openPptx buildActionPrompt inspectSlide listHistory diffRevisions patchElements manageSlides undo redo rollback checkpoint setSlideLock exportPptx",
 	extensions: "listBuiltin listLocal listDiscovered addLocal removeLocal",
@@ -74,8 +75,7 @@ it("rejects a missing private project folder before checking directory availabil
 	const { ctx } = await workspace();
 	const missing = join(ctx.agentDir, "not-created");
 	const pickFolder = createProjectOps(ctx, async () => missing)["workspace.pickProjectFolder"];
-	if (!pickFolder) throw Error("Missing project picker");
-	await expect(pickFolder()).rejects.toMatchObject({ code: "PRIVATE_PATH" });
+	await expect(pickFolder?.()).rejects.toMatchObject({ code: "PRIVATE_PATH" });
 });
 it("accepts only a chosen public project folder and grants access after saving", async () => {
 	const { ctx, cwd } = await workspace();
@@ -85,14 +85,13 @@ it("accepts only a chosen public project folder and grants access after saving",
 	let choice: string | null = null;
 	const routes = createProjectOps(ctx, async () => choice);
 	const pickFolder = routes["workspace.pickProjectFolder"];
-	if (!pickFolder || !routes["ops.createProject"]) throw Error("Missing project handlers");
-	expect(await pickFolder()).toBeNull();
+	expect(await pickFolder?.()).toBeNull();
 	choice = ctx.agentDir;
-	await expect(pickFolder()).rejects.toMatchObject({ code: "PRIVATE_PATH" });
+	await expect(pickFolder?.()).rejects.toMatchObject({ code: "PRIVATE_PATH" });
 	choice = path;
-	expect(await pickFolder()).toBe(path);
+	expect(await pickFolder?.()).toBe(path);
 	expect(ctx.workspaceRoots.size).toBe(0);
-	await routes["ops.createProject"]({ name: "Study", cwd: path });
+	await routes["ops.createProject"]?.({ name: "Study", cwd: path });
 	expect(ctx.workspaceRoots.has(path)).toBe(true);
 });
 it("routes a child follow-up only to a writable child of the requested parent", async () => {

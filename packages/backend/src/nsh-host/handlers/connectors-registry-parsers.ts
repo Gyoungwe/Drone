@@ -49,7 +49,7 @@ const BLOCKED_REGISTRY_FLAGS = new Set([
 	"--net",
 	"--network",
 ]);
-const UNSAFE_ARG_SPEC_RE = /^(?:file:|git\+|https?:\/\/|ssh:\/\/|ftp:\/\/|data:|javascript:)/i;
+const UNSAFE_ARG_SPEC_RE = /(?:file:|git\+|https?:\/\/|ssh:\/\/|ftp:\/\/|data:|javascript:)/i;
 
 function isUnsafeRegistryArg(arg: unknown): boolean {
 	if (typeof arg !== "string" || !arg || hasControlChars(arg) || arg.length > 512) return true;
@@ -83,7 +83,7 @@ export const asRecord = (v: unknown): Record<string, unknown> | null =>
 
 export const trimmedString = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
 
-function safeHttps(raw: unknown, allowQuery = false): string | null {
+export function safeHttps(raw: unknown, allowQuery = false): string | null {
 	const value = trimmedString(raw);
 	if (!value) return null;
 	try {
@@ -96,7 +96,7 @@ function safeHttps(raw: unknown, allowQuery = false): string | null {
 	}
 }
 
-function slugify(raw: string, fallback: string): string {
+export function slugify(raw: string, fallback: string): string {
 	const cleaned = raw
 		.toLowerCase()
 		.replaceAll(/[^a-z0-9_-]+/g, "-")
