@@ -1,5 +1,8 @@
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { disableThinkingOptions } from "../settings/provider-probe-error";
+import { defaultLanEndpointGuard, type LanEndpointGuard } from "./lan-endpoint-guard";
+
+const SUMMARY_COMPLETER_TIMEOUT_MS = 15_000;
 
 type SummaryTarget = Parameters<ModelRuntime["completeSimple"]>[0];
 
@@ -30,16 +33,22 @@ export type SummaryCompletion = (
 export function summaryCompleter(
 	getRuntime: () => Promise<Pick<ModelRuntime, "getModel" | "completeSimple">>,
 	getRef: () => Promise<string | undefined>,
+	options?: { readonly lanGuard?: Pick<LanEndpointGuard, "assertReachable"> },
 ): SummaryCompletion {
+	const lanGuard = options?.lanGuard ?? defaultLanEndpointGuard;
 	return async (systemPrompt, text, maxTokens) => {
 		if (!(await getRef())) return null;
 		const runtime = await getRuntime();
 		const model = await summaryModel(runtime, getRef);
 		if (!model) return null;
+		const signal = AbortSignal.timeout(SUMMARY_COMPLETER_TIMEOUT_MS);
+		await lanGuard.assertReachable((model as { readonly baseUrl?: string }).baseUrl, {
+			signal,
+		});
 		const response = await runtime.completeSimple(
 			model,
 			{ systemPrompt, messages: [{ role: "user", content: text, timestamp: Date.now() }] },
-			{ maxTokens, maxRetries: 0, ...disableThinkingOptions(model) },
+			{ maxTokens, maxRetries: 0, signal, ...disableThinkingOptions(model) },
 		);
 		if (response.stopReason === "error" || response.stopReason === "aborted")
 			throw new Error(String(response.errorMessage || `summary model ${response.stopReason}`).slice(0, 300));

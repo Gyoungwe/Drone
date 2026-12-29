@@ -137,7 +137,7 @@ export function initializeSessionComposition(service: SessionHost, options: Sess
 			traces: service.traces,
 			sessionTools: service.sessionTools,
 			getSession: (sessionId) => service.registry.get(sessionId)?.session,
-			abort: (sessionId) => service.abort(sessionId),
+			abort: (sessionId) => service.abort(sessionId).then(() => undefined),
 			onAgentEnd: (sessionId) => {
 				service.lifecycle.invalidateListCache();
 				void service.resources?.flushPendingReload(sessionId);
@@ -169,6 +169,7 @@ export function initializeSessionComposition(service: SessionHost, options: Sess
 		modelWait: service.modelWait,
 		eventRates: service.eventRates,
 		registry: service.registry,
+		approvals: service.approvals,
 		pendingQueue: service.pendingQueue,
 		getModelRuntime: () => service.getModelRuntime(),
 		requireSession: (id) => service.requireSession(id),
@@ -260,16 +261,13 @@ export function initializeSessionComposition(service: SessionHost, options: Sess
 export function getContextManagerConfigOnHost(): { mode: ContextManagerMode } {
 	return { mode: readContextManagerMode(getAgentDir()) };
 }
-
 export function setContextManagerModeOnHost(mode: ContextManagerMode): void {
 	writeContextManagerMode(getAgentDir(), mode);
 	log.info("context manager mode", mode);
 }
-
 export function getChannelWatchConfigOnHost(): { enabled: boolean } {
 	return { enabled: readChannelWatchEnabled(getAgentDir()) };
 }
-
 export function setChannelWatchEnabledOnHost(enabled: boolean): void {
 	writeChannelWatchEnabled(getAgentDir(), enabled);
 	log.info("channel watch enabled", enabled);
@@ -328,7 +326,8 @@ export function buildSessionExtensionDeps(
 			host.control.sendChildMessage(sessionId, parentSessionId, text, mode, source),
 		startLiveSubagentSession: (sessionId, parentSessionId, text) =>
 			host.control.startChildSession(sessionId, parentSessionId, text),
-		stopLiveSubagentSession: (sessionId, parentSessionId) => host.control.abort(sessionId, parentSessionId),
+		stopLiveSubagentSession: (sessionId, parentSessionId) =>
+			host.control.abort(sessionId, parentSessionId).then(() => undefined),
 		wakeParentSession: (sid, key, summary, meta) => wakeParentSessionOnHost(host, sid, key, summary, meta),
 		registerBatchMember: (input) => host.control.registerBatchMember(input),
 		recordBatchHeartbeat: (runId) => host.control.recordRunHeartbeat(runId),

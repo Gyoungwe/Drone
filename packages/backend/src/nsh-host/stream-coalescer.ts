@@ -85,6 +85,9 @@ export class StreamDeltaCoalescer {
 
 	push(event: DroneEvent): void {
 		if (this.windowMs === 0 || !isPlainTextDelta(event)) {
+			if (event.type === "stream_delta" && (event as { readonly aborted?: boolean }).aborted === true) {
+				this.dropSession(event.sessionId);
+			}
 			this.flush();
 			if (event.type === "stream_delta" && event.done === true) {
 				const prefix = `${event.sessionId}\0${event.messageId}\0`;
@@ -116,6 +119,18 @@ export class StreamDeltaCoalescer {
 
 	hasPending(): boolean {
 		return this.pending !== null;
+	}
+
+	/** Synchronously drops buffered plain-text deltas for `sessionId` without emitting them (used on 0ms abort). */
+	dropSession(sessionId: string): boolean {
+		const prefix = `${sessionId}\0`;
+		for (const key of this.lastEmitAt.keys()) {
+			if (key.startsWith(prefix)) this.lastEmitAt.delete(key);
+		}
+		if (this.pending?.sessionId !== sessionId) return false;
+		this.pending = null;
+		this.clearTimer();
+		return true;
 	}
 
 	dispose(): void {

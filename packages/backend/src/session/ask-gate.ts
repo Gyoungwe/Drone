@@ -89,12 +89,19 @@ export class AskGate {
 		return out;
 	}
 
-	dispose(): void {
+	/** Cancel all pending ask requests immediately (e.g. on session abort) and notify listeners. */
+	cancelAll(): number {
 		const items = [...this.pending.values()];
+		if (items.length === 0) return 0;
 		this.pending.clear();
 		for (const pending of items) {
 			pending.cleanup();
 			pending.settle({ kind: "cancel" });
 		}
+		return items.length;
+	}
+
+	dispose(): void {
+		this.cancelAll();
 	}
 }

@@ -1,11 +1,13 @@
 import type { GrantSummaryDto } from "@gyoungwe/drone-contracts/nsh-protocol";
 import type { AccountStore, ResolvedAccountSecret } from "../extensions/account-store";
+import { areSameProjectPathsSync } from "../project/project-path";
 import type { HostMcpTransportPool, McpTransportAuthDecision } from "../session-engine/mcp-transport-pool";
 import type { McpServerEntry } from "../session-engine/sdk";
 import type { GrantService } from "./grant-service";
+import { clearKnownAccountProviders, recordKnownAccountProviders } from "./managed-env-hint";
 import { canonicalizeProviderId } from "./provider-registry";
 import { PluginRegistryStore } from "./registry";
-import { buildSanitizedChildEnv, SecretInjector } from "./secret-injector";
+import { buildSanitizedChildEnv, type InjectionResult, SecretInjector } from "./secret-injector";
 import { SecretRedactor } from "./stream-redactor";
 
 export interface PluginSecurityRuntimeOptions {
@@ -27,7 +29,7 @@ export interface PluginSecurityRuntime {
 	dispose(): void;
 }
 
-interface ConsumerCandidate {
+export interface ConsumerCandidate {
 	readonly consumerId: string;
 	readonly provider?: string;
 }
@@ -77,9 +79,14 @@ export function resolveServerIdsForConsumer(
 	return [...ids];
 }
 
+function isHardBlockingStatus(status: GrantSummaryDto["status"]): boolean {
+	return status !== "active" && status !== "revoked" && status !== "expired";
+}
+
 function pickHighestPriorityGrant(grants: readonly GrantSummaryDto[]): GrantSummaryDto | undefined {
 	return (
 		grants.find((g) => g.status === "paused_domain_drift") ??
+		grants.find((g) => isHardBlockingStatus(g.status)) ??
 		grants.find((g) => g.status === "active") ??
 		grants.find((g) => g.status === "revoked") ??
 		grants.find((g) => g.status === "expired") ??
@@ -87,22 +94,55 @@ function pickHighestPriorityGrant(grants: readonly GrantSummaryDto[]): GrantSumm
 	);
 }
 
-function selectRelevantGrant(
+export function selectRelevantGrantsByProvider(
+	grants: readonly GrantSummaryDto[],
+	candidates: readonly ConsumerCandidate[],
+	cwd: string,
+): readonly GrantSummaryDto[] {
+	const normCandidates = candidates.map((c) => ({
+		consumerId: c.consumerId,
+		provider: c.provider ? canonicalizeProviderId(c.provider) : undefined,
+	}));
+	const matching = grants.filter((g) => {
+		if (g.scope === "project") {
+			if (!g.projectCwd || !areSameProjectPathsSync(g.projectCwd, cwd)) return false;
+		} else if (g.scope === "global") {
+			if (g.projectCwd != null) return false;
+		} else {
+			return false;
+		}
+		const normProvider = canonicalizeProviderId(g.provider);
+		if (!normProvider) return false;
+		return normCandidates.some(
+			(c) => c.consumerId === g.consumerId && (!c.provider || normProvider === c.provider),
+		);
+	});
+	if (matching.length === 0) return [];
+	const byProvider = new Map<string, GrantSummaryDto[]>();
+	for (const g of matching) {
+		const provider = canonicalizeProviderId(g.provider);
+		const list = byProvider.get(provider);
+		if (list) list.push(g);
+		else byProvider.set(provider, [g]);
+	}
+	const selected: GrantSummaryDto[] = [];
+	for (const provider of [...byProvider.keys()].sort()) {
+		const group = byProvider.get(provider) ?? [];
+		const projectGrants = group.filter(
+			(g) => g.scope === "project" && Boolean(g.projectCwd && areSameProjectPathsSync(g.projectCwd, cwd)),
+		);
+		const winner = pickHighestPriorityGrant(projectGrants.length > 0 ? projectGrants : group);
+		if (winner) selected.push(winner);
+	}
+	return selected;
+}
+
+export function selectRelevantGrant(
 	grants: readonly GrantSummaryDto[],
 	candidates: readonly ConsumerCandidate[],
 	cwd: string,
 ): GrantSummaryDto | undefined {
-	const matching = grants.filter((g) => {
-		if (g.scope === "project" && g.projectCwd && g.projectCwd !== cwd) return false;
-		return candidates.some(
-			(c) =>
-				c.consumerId === g.consumerId && (!c.provider || canonicalizeProviderId(g.provider) === c.provider),
-		);
-	});
-	if (matching.length === 0) return undefined;
-	const projectGrants = matching.filter((g) => g.scope === "project" && g.projectCwd === cwd);
-	if (projectGrants.length > 0) return pickHighestPriorityGrant(projectGrants);
-	return pickHighestPriorityGrant(matching);
+	return pickHighestPriorityGrant(selectRelevantGrantsByProvider(grants, candidates, cwd));
 }
 
 function collectRedactionSecrets(secret: ResolvedAccountSecret["secret"]): string[] {
@@ -128,33 +168,46 @@ function mergeInjectedHeaders(
 	return { ...out, ...injected };
 }
 
-function applyGrantToEntry(
+function applyGrantsToEntry(
 	entry: McpServerEntry,
-	grant: GrantSummaryDto,
-	secret: ResolvedAccountSecret,
+	grantsWithSecrets: ReadonlyArray<{
+		readonly grant: GrantSummaryDto;
+		readonly secret: ResolvedAccountSecret;
+	}>,
 	injector: SecretInjector,
+	trackGrantRelease?: (grantId: string, release: () => void) => void,
 ): McpTransportAuthDecision {
 	const cfg = entry.config;
 	const targetUrl = "url" in cfg && cfg.url ? cfg.url : undefined;
-	const injected = injector.buildInjectionFromResolved(grant, secret, {
-		...(targetUrl ? { targetUrl } : {}),
-	});
-	if (!injected.allowed) {
-		return { allowed: false, reason: injected.reason, injectedCount: 0 };
+	const mergedEnv: Record<string, string> = {};
+	let mergedHeaders: Record<string, string> = {};
+	const results: Array<{ readonly grantId: string; readonly injected: InjectionResult }> = [];
+	for (const { grant, secret } of grantsWithSecrets) {
+		const injected = injector.buildInjectionFromResolved(grant, secret, {
+			...(targetUrl ? { targetUrl } : {}),
+		});
+		if (!injected.allowed) {
+			for (const prev of results) prev.injected.release();
+			return { allowed: false, reason: injected.reason, injectedCount: 0 };
+		}
+		results.push({ grantId: grant.grantId, injected });
+		Object.assign(mergedEnv, injected.env);
+		mergedHeaders = mergeInjectedHeaders(mergedHeaders, injected.headers);
 	}
+	for (const { grantId, injected } of results) trackGrantRelease?.(grantId, injected.release);
 	if ("url" in cfg && cfg.url) {
 		const nextEntry: McpServerEntry = {
 			...entry,
-			config: { ...cfg, headers: mergeInjectedHeaders(cfg.headers, injected.headers) },
+			config: { ...cfg, headers: mergeInjectedHeaders(cfg.headers, mergedHeaders) },
 		};
-		return { allowed: true, entry: nextEntry, injectedCount: injected.injectedCount };
+		return { allowed: true, entry: nextEntry, injectedCount: Object.keys(mergedHeaders).length };
 	}
 	const baseEnv = "env" in cfg ? (cfg.env ?? {}) : {};
 	const nextEntry: McpServerEntry =
 		"command" in cfg
-			? { ...entry, config: { ...cfg, env: buildSanitizedChildEnv(baseEnv, injected.env) } }
+			? { ...entry, config: { ...cfg, env: buildSanitizedChildEnv(baseEnv, mergedEnv) } }
 			: entry;
-	return { allowed: true, entry: nextEntry, injectedCount: injected.injectedCount };
+	return { allowed: true, entry: nextEntry, injectedCount: Object.keys(mergedEnv).length };
 }
 
 function createAuthorizeTransportHook(deps: {
@@ -164,27 +217,36 @@ function createAuthorizeTransportHook(deps: {
 	readonly injector: SecretInjector;
 	readonly secretCache: Map<string, ResolvedAccountSecret>;
 	readonly cacheResolvedAccount: (accountId: string, resolved: ResolvedAccountSecret) => void;
+	readonly trackGrantRelease: (grantId: string, release: () => void) => void;
 }) {
 	return ({ serverName, entry, cwd }: { serverName: string; entry: McpServerEntry; cwd: string }) => {
 		const candidates = resolveCandidatesForServer(deps.registry, serverName);
 		const { grants } = deps.grantService.listGrants({ projectCwd: cwd });
-		const grant = selectRelevantGrant(grants, candidates, cwd);
-		if (!grant) return { allowed: true };
-		if (grant.status !== "active") {
-			return { allowed: false, reason: grant.status, injectedCount: 0 };
+		const selected = selectRelevantGrantsByProvider(grants, candidates, cwd);
+		if (selected.length === 0) return { allowed: true };
+		const blocked = selected.find((g) => isHardBlockingStatus(g.status));
+		if (blocked) return { allowed: false, reason: blocked.status, injectedCount: 0 };
+		const activeGrants = selected.filter((g) => g.status === "active");
+		if (activeGrants.length === 0) {
+			return { allowed: false, reason: selected[0]?.status ?? "revoked", injectedCount: 0 };
 		}
-		let secret = deps.secretCache.get(grant.accountId);
-		if (!secret) {
-			const loaded = deps.accountStore.resolveSecretSync(grant.accountId);
-			if (loaded) {
-				deps.cacheResolvedAccount(grant.accountId, loaded);
-				secret = loaded;
+		const resolvedPairs: Array<{ readonly grant: GrantSummaryDto; readonly secret: ResolvedAccountSecret }> =
+			[];
+		for (const grant of activeGrants) {
+			let secret = deps.secretCache.get(grant.accountId);
+			if (!secret) {
+				const loaded = deps.accountStore.resolveSecretSync(grant.accountId);
+				if (loaded) {
+					deps.cacheResolvedAccount(grant.accountId, loaded);
+					secret = loaded;
+				}
 			}
+			if (!secret) {
+				return { allowed: false, reason: "account_secret_not_warmed", injectedCount: 0 };
+			}
+			resolvedPairs.push({ grant, secret });
 		}
-		if (!secret) {
-			return { allowed: false, reason: "account_secret_not_warmed", injectedCount: 0 };
-		}
-		return applyGrantToEntry(entry, grant, secret, deps.injector);
+		return applyGrantsToEntry(entry, resolvedPairs, deps.injector, deps.trackGrantRelease);
 	};
 }
 
@@ -224,6 +286,23 @@ function createAccountSecretCache(accountStore: AccountStore, redactor: SecretRe
 	return { secretCache, purgeAccount, cacheResolvedAccount, warmAccount };
 }
 
+function createGrantReleaseTracker() {
+	const grantReleases = new Map<string, () => void>();
+	const track = (grantId: string, release: () => void): void => {
+		grantReleases.set(grantId, release);
+	};
+	const release = (grantId: string): void => {
+		const fn = grantReleases.get(grantId);
+		if (!fn) return;
+		grantReleases.delete(grantId);
+		fn();
+	};
+	const releaseAll = (): void => {
+		for (const grantId of [...grantReleases.keys()]) release(grantId);
+	};
+	return { track, release, releaseAll };
+}
+
 /**
  * Wires `GrantService`, `SecretInjector`, and `SecretRedactor` live into `HostMcpTransportPool`.
  * - Denies transport creation with 0 injection whenever a matching grant is `paused_domain_drift`, `revoked`, or `expired`.
@@ -237,11 +316,21 @@ export function wirePluginSecurityRuntime(opts: PluginSecurityRuntimeOptions): P
 		opts.accountStore,
 		redactor,
 	);
+	const grantTracker = createGrantReleaseTracker();
 
 	const warmAllActiveAccounts = async (): Promise<void> => {
 		const { grants } = opts.grantService.listGrants();
 		const activeIds = new Set(grants.filter((g) => g.status === "active").map((g) => g.accountId));
 		await Promise.all([...activeIds].map((id) => warmAccount(id).catch(() => undefined)));
+		if (opts.agentDir) {
+			const listed = await opts.accountStore.listAccounts().catch(() => undefined);
+			if (listed) {
+				recordKnownAccountProviders(
+					opts.agentDir,
+					listed.accounts.map((a) => a.provider),
+				);
+			}
+		}
 	};
 
 	opts.pool.setRedactor(redactor);
@@ -253,10 +342,12 @@ export function wirePluginSecurityRuntime(opts: PluginSecurityRuntimeOptions): P
 			injector,
 			secretCache,
 			cacheResolvedAccount,
+			trackGrantRelease: grantTracker.track,
 		}),
 	);
 
 	const offFreeze = opts.grantService.onFreezeOrRotate((ev) => {
+		grantTracker.release(ev.grantId);
 		for (const sid of resolveServerIdsForConsumer(registry, ev.consumerId, ev.provider)) {
 			void opts.pool.disposeServer(sid);
 		}
@@ -282,7 +373,9 @@ export function wirePluginSecurityRuntime(opts: PluginSecurityRuntimeOptions): P
 			offFreeze();
 			opts.pool.setAuthorizeTransport(undefined);
 			opts.pool.setRedactor(undefined);
+			grantTracker.releaseAll();
 			for (const accountId of [...secretCache.keys()]) purgeAccount(accountId);
+			if (opts.agentDir) clearKnownAccountProviders(opts.agentDir);
 		},
 	};
 }

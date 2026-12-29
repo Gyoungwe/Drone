@@ -143,6 +143,20 @@ export class PermissionGate {
 		this.sessionAllowed.delete(title);
 	}
 
+	/** 立即取消该会话所有挂起的确认请求（保留本会话已记住规则），并通知前端关闭审批卡片。 */
+	cancelPending(): number {
+		const entries = [...this.pending.entries()];
+		if (entries.length === 0) return 0;
+		this.pending.clear();
+		this.titles.clear();
+		for (const [id, { resolve, cleanup }] of entries) {
+			cleanup();
+			resolve(false);
+			this.onCanceled?.({ sessionId: this.sessionId, requestId: id, answered: false });
+		}
+		return entries.length;
+	}
+
 	dispose(): void {
 		this.sessionAllowed.clear();
 		for (const { resolve, cleanup } of this.pending.values()) {

@@ -154,7 +154,8 @@ export class SessionConstructionService {
 			(req) => this.host.dispatchAskRequest(req),
 			(result) => this.host.dispatchAskResolved?.(result),
 		);
-		const confirm: PermissionConfirm = (title, message, meta) => gate.confirm(title, message, meta);
+		const confirm: PermissionConfirm = (...args: [...Parameters<PermissionConfirm>, AbortSignal?]) =>
+			gate.confirm(...args);
 		const modeRef = this.host.sessionPermissions.createMode();
 		const desktop = this.host.options.desktopIntegration;
 		const harness = this.host.harness;

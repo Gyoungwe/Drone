@@ -19,6 +19,7 @@ import { AccountStore } from "../../extensions/account-store";
 import { HostCredentialVault } from "../../extensions/credential-vault";
 import { AccountMigrationService } from "../../plugins/account-migration";
 import { GrantService } from "../../plugins/grant-service";
+import { recordKnownAccountProviders } from "../../plugins/managed-env-hint";
 import { OAuthBroker } from "../../plugins/oauth-broker";
 import { canonicalizeProviderId, getTrustedProvider } from "../../plugins/provider-registry";
 import { PluginRegistryStore } from "../../plugins/registry";
@@ -47,6 +48,11 @@ export interface PluginAccountsDeps {
 }
 
 const asObj = <T>(raw: unknown): T => (raw && typeof raw === "object" ? raw : {}) as T;
+
+const syncKnownProviders = async (agentDir: string, accountStore: AccountStore) => {
+	const providers = (await accountStore.listAccounts()).accounts.map((a) => a.provider);
+	recordKnownAccountProviders(agentDir, providers);
+};
 
 export function createDefaultPluginAccountsDeps(agentDir: string): PluginAccountsDeps {
 	const vault = new HostCredentialVault(
@@ -180,6 +186,7 @@ async function handleConnect(
 			})
 		: undefined;
 	await deps.securityRuntime?.warmAccount(saved.account.accountId);
+	await syncKnownProviders(ctx.agentDir, deps.accountStore);
 	emitChanged(ctx, {
 		scope: grant?.scope ?? "global",
 		revision: saved.revision,
@@ -233,6 +240,7 @@ async function handleDisconnect(
 		revokedGrantIds.push(...(await deps.grantService.revokeGrants({ provider })));
 	}
 	await disposeServersForConsumers(ctx.agentDir, affectedConsumers, provider);
+	await syncKnownProviders(ctx.agentDir, deps.accountStore);
 	emitChanged(ctx, {
 		scope: "global",
 		revision: await deps.accountStore.getRevision(),
@@ -249,19 +257,28 @@ async function handleDisconnect(
 	};
 }
 
-async function handleList(deps: PluginAccountsDeps, raw?: unknown): Promise<AccountsListResult> {
-	const input = asObj<AccountsListInput>(raw);
-	const provider = input.provider ? canonicalizeProviderId(input.provider) : undefined;
-	const grantsRes = deps.grantService.listGrants({
-		provider,
-		consumerId: input.consumerId,
-		projectCwd: input.cwd,
-	});
+async function handleList(
+	ctx: NshHostContext,
+	deps: PluginAccountsDeps,
+	raw?: unknown,
+): Promise<AccountsListResult> {
+	const input = asObj<AccountsListInput & { readonly includeOtherProjects?: boolean }>(raw);
+	const rawProvider = typeof input.provider === "string" ? input.provider.trim() : "";
+	const provider = rawProvider ? canonicalizeProviderId(rawProvider) : undefined;
+	const consumerId = typeof input.consumerId === "string" ? input.consumerId.trim() || undefined : undefined;
+	const rawCwd = typeof input.cwd === "string" ? input.cwd.trim() : "";
+	const projectCwd = input.includeOtherProjects === true ? undefined : rawCwd || undefined;
+	const grantsRes = deps.grantService.listGrants({ provider, consumerId, projectCwd });
 	const counts = new Map<string, number>();
 	for (const g of grantsRes.grants) {
 		if (g.status === "active") counts.set(g.accountId, (counts.get(g.accountId) ?? 0) + 1);
 	}
 	const accountsRes = await deps.accountStore.listAccounts(provider, counts);
+	if (!provider)
+		recordKnownAccountProviders(
+			ctx.agentDir,
+			accountsRes.accounts.map((a) => a.provider),
+		);
 	return {
 		revision: accountsRes.revision + grantsRes.revision,
 		accounts: accountsRes.accounts,
@@ -327,7 +344,7 @@ export function createPluginAccountHandlers(
 	deps: PluginAccountsDeps = createDefaultPluginAccountsDeps(ctx.agentDir),
 ): Record<string, RpcHandler> {
 	return {
-		"accounts.list": (raw?: unknown) => handleList(deps, raw),
+		"accounts.list": (raw?: unknown) => handleList(ctx, deps, raw),
 		"accounts.connect": (raw: unknown) => handleConnect(ctx, deps, raw),
 		"accounts.switch": (raw: unknown) => handleSwitch(ctx, deps, raw),
 		"accounts.revoke": async (raw: unknown): Promise<AccountsRevokeResult> => {

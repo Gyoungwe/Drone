@@ -1,13 +1,14 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { registerCandidateAdopt, registerHarnessAgentsDir } from "./bots/index.ts";
+import { registerCandidateAdopt } from "./bots/index.ts";
 import { registerCapabilityAcquire } from "./capability-acquire/index.ts";
 import { registerChannelExtension } from "./channel/index.ts";
 import { registerCloudflareAsk } from "./cloudflare/index.ts";
 import { registerCompactionGuard } from "./compaction/index.ts";
 import { registerCustomOverride } from "./custom-override/index.ts";
 import { registerDeliverFiles } from "./deliver-files/index.ts";
+import { ensureHarnessAgentsDir, getEntryGuards, PERM_PROBE_CHANNEL } from "./entry-guards.ts";
 import { registerEvapExtension } from "./evaporation/index.ts";
 import {
 	registerBiosafetyRefusalDetector,
@@ -23,9 +24,28 @@ import { registerPromptExtension } from "./prompt/index.ts";
 import { registerRecallTool } from "./recall/index.ts";
 import { registerRouter } from "./router/extension.ts";
 import { registerMemoryRecallProvider } from "./router/recall-memory-provider.ts";
-import { registerSlidesTools } from "./slides/index.ts";
+import { registerSlidesEditTool } from "./slides/index.ts";
 import { registerTurnContext } from "./turn-context/index.ts";
 import { resolvePackageHarnessUnits } from "./units.ts";
+
+const mainPermissionsFallback = new WeakSet<object>();
+
+function ensureMainPermissions(pi: ExtensionAPI): void {
+	const guards = getEntryGuards();
+	const mainPis = guards.mainPermissionsPis ?? mainPermissionsFallback;
+	if (mainPis.has(pi)) return;
+	mainPis.add(pi);
+	guards.permissionsPis.add(pi);
+	const token = {};
+	guards.permissionsTokens.add(token);
+	pi.events?.emit(PERM_PROBE_CHANNEL, { mainActive: token });
+	registerPermissions(pi);
+	pi.events?.on(PERM_PROBE_CHANNEL, (raw) => {
+		if (raw && typeof raw === "object" && typeof (raw as { claim?: unknown }).claim === "function") {
+			(raw as { claim: (t: object) => void }).claim(token);
+		}
+	});
+}
 
 function resolveDefaultGlobalMemoryDir(): string {
 	const override = process.env.PI_CORE_GLOBAL_MEMORY_DIR?.trim();
@@ -41,7 +61,7 @@ export default function droneHarness(pi: ExtensionAPI): void {
 	if (units.router) {
 		registerRouter(pi);
 		registerMemoryRecallProvider(pi, { globalMemoryDir: resolveDefaultGlobalMemoryDir() });
-		registerSlidesTools(pi);
+		registerSlidesEditTool(pi);
 	}
 	if (units.context) {
 		registerPromptExtension(pi, { familyPrompt: units.familyPrompt });
@@ -63,8 +83,8 @@ export default function droneHarness(pi: ExtensionAPI): void {
 	if (units.cloudflare) registerCloudflareAsk(pi);
 	if (units.channel) registerChannelExtension(pi);
 	if (units.evap) registerEvapExtension(pi);
-	registerHarnessAgentsDir(pi);
+	ensureHarnessAgentsDir(pi);
 	registerCandidateAdopt(pi);
 	// Security invariant: permissions guard is always registered and never disabled via DRONE_HARNESS_DISABLE.
-	registerPermissions(pi);
+	ensureMainPermissions(pi);
 }

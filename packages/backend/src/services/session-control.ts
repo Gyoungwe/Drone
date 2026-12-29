@@ -24,7 +24,7 @@ import { normalizeAntigravityProviderId } from "../session-engine/antigravity-cl
 import type { ModelRuntime, SessionEngine } from "../session-engine/engine";
 import type { AgentSession } from "../session-engine/sdk";
 import { LiveChildSessionControl } from "./live-child-session-control";
-import { abortRegisteredSession } from "./session-control-abort";
+import { type AbortSessionResult, abortRegisteredSession } from "./session-control-abort";
 
 const log = createLogger("backend");
 
@@ -34,6 +34,7 @@ export interface SessionControlHost {
 	readonly modelWait: ModelWaitMonitor;
 	readonly eventRates: EventRateTracker;
 	readonly registry: SessionRegistry;
+	readonly approvals?: { cancelSession(sessionId: string): number };
 	readonly pendingQueue?: PendingQueueCoordinator<AgentSession>;
 	getModelRuntime(): Promise<ModelRuntime>;
 	requireSession(id: string): RegisteredSession;
@@ -242,14 +243,14 @@ export class SessionControlService {
 		return this.host.recovery.retry(entry.session, requestId, expectedUserTimestamp);
 	}
 
-	async abort(sessionId: string, parentSessionId?: string): Promise<void> {
+	async abort(sessionId: string, parentSessionId?: string): Promise<AbortSessionResult> {
 		const entry = this.host.registry.get(sessionId);
-		if (entry?.sessionKind === "subagent") {
-			return this.liveChildren.stop(sessionId, parentSessionId ?? "", () =>
-				abortRegisteredSession(this.host, this.commands, sessionId),
-			);
-		}
-		return abortRegisteredSession(this.host, this.commands, sessionId);
+		if (entry?.sessionKind !== "subagent") return abortRegisteredSession(this.host, this.commands, sessionId);
+		let result: AbortSessionResult = { ok: true };
+		await this.liveChildren.stop(sessionId, parentSessionId ?? "", async () => {
+			result = await abortRegisteredSession(this.host, this.commands, sessionId);
+		});
+		return result;
 	}
 
 	forgetSession = (id: string) => {

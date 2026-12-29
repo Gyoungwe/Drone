@@ -198,3 +198,106 @@ it("keeps mobile gateway policy closed to plugin/account/sidecar mutations", () 
 		expect(isAllowedMobileRpc("collaborate", method)).toBe(false);
 	}
 });
+
+it("triggers reloadMcpSessions and invalidates slashCommandCache on install, update, toggle, and remove", async ({
+	onTestFinished,
+}) => {
+	const { root, agentDir, cwd, events } = await makeCtx(onTestFinished);
+	const receipt = { reloaded: 2, deferred: 0, failed: [] };
+	const calls: Array<{ method: string; cwd?: string }> = [];
+	const ctx: NshHostContext = {
+		backend: {
+			projectTrust: { read: () => ({ trusted: true }) } as never,
+			sessions: {
+				invalidateSlashCommandCache: (target?: string) => {
+					calls.push({ method: "invalidate", cwd: target });
+				},
+				reloadMcpSessions: async (target?: string) => {
+					calls.push({ method: "reload", cwd: target });
+					return receipt;
+				},
+			} as never,
+		},
+		agentDir,
+		defaultCwd: cwd,
+		workspaceRoots: new Set([root]),
+		emitEvent: (ev) => events.push(ev),
+	};
+	const router = createNshRouter(ctx);
+
+	const localPkg = join(root, "reload-plugin");
+	await mkdir(join(localPkg, "skills", "bio_demo"), { recursive: true });
+	await writeFile(join(localPkg, "plugin.json"), JSON.stringify({ name: "bio-demo", version: "1.0.0" }));
+	await writeFile(join(localPkg, "skills", "bio_demo", "SKILL.md"), "# Bio Demo\n");
+
+	const preview1 = (await router.invoke("plugins.preview", [{ source: localPkg }])) as PluginPreviewResult;
+	const installed = (await router.invoke("plugins.install", [
+		{ source: localPkg, previewDigest: preview1.previewDigest },
+	])) as PluginsInstallResult & { reloadReceipt?: typeof receipt };
+	expect(installed.ok).toBe(true);
+	expect(installed.reloadReceipt).toEqual(receipt);
+
+	await writeFile(join(localPkg, "plugin.json"), JSON.stringify({ name: "bio-demo", version: "1.0.1" }));
+	const preview2 = (await router.invoke("plugins.preview", [{ source: localPkg }])) as PluginPreviewResult;
+	const updated = (await router.invoke("plugins.update", [
+		{ installId: installed.installId, previewDigest: preview2.previewDigest },
+	])) as PluginsInstallResult & { reloadReceipt?: typeof receipt };
+	expect(updated.ok).toBe(true);
+	expect(updated.reloadReceipt).toEqual(receipt);
+
+	const toggled = (await router.invoke("plugins.toggle", [
+		{ installId: installed.installId, enabled: false },
+	])) as PluginsToggleResult & { reloadReceipt?: typeof receipt };
+	expect(toggled.ok).toBe(true);
+	expect(toggled.reloadReceipt).toEqual(receipt);
+
+	const removed = (await router.invoke("plugins.remove", [
+		{ installId: installed.installId },
+	])) as PluginsRemoveResult & { reloadReceipt?: typeof receipt };
+	expect(removed.ok).toBe(true);
+	expect(removed.reloadReceipt).toEqual(receipt);
+
+	expect(calls.filter((c) => c.method === "reload")).toHaveLength(4);
+	expect(calls.filter((c) => c.method === "invalidate")).toHaveLength(4);
+});
+
+it("keeps committed plugin mutations succeeding when reloadMcpSessions throws", async ({
+	onTestFinished,
+}) => {
+	const { root, agentDir, cwd, events } = await makeCtx(onTestFinished);
+	let reloadAttempts = 0;
+	const ctx: NshHostContext = {
+		backend: {
+			projectTrust: { read: () => ({ trusted: true }) } as never,
+			sessions: {
+				reloadMcpSessions: async () => {
+					reloadAttempts += 1;
+					throw new Error("simulated session reload failure");
+				},
+			} as never,
+		},
+		agentDir,
+		defaultCwd: cwd,
+		workspaceRoots: new Set([root]),
+		emitEvent: (ev) => events.push(ev),
+	};
+	const router = createNshRouter(ctx);
+
+	const preview = (await router.invoke("plugins.preview", [{ source: "literature" }])) as PluginPreviewResult;
+	const installed = (await router.invoke("plugins.install", [
+		{ source: "literature", previewDigest: preview.previewDigest },
+	])) as PluginsInstallResult & { reloadReceipt?: unknown };
+	expect(installed.ok).toBe(true);
+	expect(installed.reloadReceipt).toBeUndefined();
+
+	const toggled = (await router.invoke("plugins.toggle", [
+		{ installId: installed.installId, enabled: false, cwd },
+	])) as PluginsToggleResult;
+	expect(toggled.ok).toBe(true);
+
+	const removed = (await router.invoke("plugins.remove", [
+		{ installId: installed.installId },
+	])) as PluginsRemoveResult;
+	expect(removed.ok).toBe(true);
+	expect(reloadAttempts).toBe(3);
+});

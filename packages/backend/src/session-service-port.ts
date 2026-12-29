@@ -14,6 +14,7 @@ import type {
 	TrustRequest,
 } from "@drone/shared";
 import type { ScheduleUpdatedEvent } from "@gyoungwe/drone-contracts/nsh-protocol";
+import type { AbortSessionResult } from "./services/session-control-abort";
 import type { McpReloadReceipt } from "./services/session-resources";
 import type { StorageRegistry } from "./storage/registry";
 
@@ -24,7 +25,8 @@ import type { StorageRegistry } from "./storage/registry";
  * implementation.  Compatibility-only domain delegates are intentionally not
  * part of this port.
  */
-export interface SessionServicePort extends Omit<SessionsApi, "replySubagentSupervisor"> {
+export interface SessionServicePort extends Omit<SessionsApi, "replySubagentSupervisor" | "abort"> {
+	abort(sessionId: string): Promise<AbortSessionResult | undefined>;
 	/**
 	 * Host-facing session boundary. Domain services intentionally do not live
 	 * here; consumers should obtain them from BackendServices. SessionService

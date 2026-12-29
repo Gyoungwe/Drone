@@ -6,7 +6,10 @@ import { EXTRA_CURATED_RESEARCH_CONNECTORS } from "./connectors-catalog-extra";
 export type RawConnectorCatalogItem = Omit<
 	ConnectorCatalogItem,
 	"installed" | "installedServerName" | "serverName" | "readOnly"
->;
+> & {
+	/** Metadata-only whitelist of trusted providers eligible for explicit user account reuse (default 0 grants). */
+	readonly optionalProviders?: readonly string[];
+};
 
 export const CONNECTOR_CATALOG_SOURCES: readonly ConnectorCatalogSourceInfo[] = [
 	{
@@ -46,6 +49,7 @@ const BASE_CURATED_RESEARCH_CONNECTORS: readonly RawConnectorCatalogItem[] = [
 		transport: "stdio",
 		command: "uvx",
 		args: ["--from", "biomcp-python", "biomcp", "run"],
+		optionalProviders: ["ncbi", "openfda"],
 		defaultExposure: "deferred",
 		authKind: "none",
 		accessMode: "read-only",
@@ -94,6 +98,7 @@ const BASE_CURATED_RESEARCH_CONNECTORS: readonly RawConnectorCatalogItem[] = [
 		command: "uvx",
 		args: ["zotero-mcp"],
 		envHints: ["ZOTERO_API_KEY", "ZOTERO_LIBRARY_ID"],
+		optionalProviders: ["zotero"],
 		defaultExposure: "deferred",
 		authKind: "api-key",
 		accessMode: "read-only",
@@ -188,6 +193,7 @@ const BASE_CURATED_RESEARCH_CONNECTORS: readonly RawConnectorCatalogItem[] = [
 		transport: "stdio",
 		command: "uvx",
 		args: ["tooluniverse-mcp"],
+		optionalProviders: ["openalex", "ncbi", "semantic-scholar", "openfda"],
 		defaultExposure: "codemode",
 		authKind: "local-runtime",
 		accessMode: "read-only",
@@ -219,10 +225,15 @@ function mapPresetCategory(preset: McpPreset): ConnectorCategory {
 	return "workspace";
 }
 
+const PRESET_OPTIONAL_PROVIDERS: Readonly<Record<string, readonly string[]>> = {
+	pubmed: ["ncbi"],
+};
+
 const MERGED_MCP_PRESET_CONNECTORS: readonly RawConnectorCatalogItem[] = MCP_PRESETS.filter(
 	(preset) => !BASE_CURATED_IDS.has(preset.id),
 ).map((preset) => {
 	const resolvedServer = preset.id === "agent-desktop" ? resolveAgentDesktopServerCommand() : preset.server;
+	const optionalProviders = PRESET_OPTIONAL_PROVIDERS[preset.id];
 	return {
 		id: preset.id,
 		name: preset.label.zh,
@@ -233,6 +244,7 @@ const MERGED_MCP_PRESET_CONNECTORS: readonly RawConnectorCatalogItem[] = MCP_PRE
 		command: resolvedServer.command || "agent-desktop",
 		args: [...resolvedServer.args],
 		...(preset.envHints?.length ? { envHints: preset.envHints } : {}),
+		...(optionalProviders?.length ? { optionalProviders } : {}),
 		defaultExposure: preset.id === "tooluniverse" ? "codemode" : "deferred",
 		authKind: preset.envHints?.length ? "api-key" : "local-runtime",
 		accessMode: READ_WRITE_PRESET_IDS.has(preset.id) ? "read-write" : "read-only",

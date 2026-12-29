@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Readable, Writable } from "node:stream";
+import { notifySessionAbortStarted, onSessionAbortStarted } from "./events-bridge-abort-gate";
 import { sanitizeErrorMessage } from "./hardening";
 import {
 	type ClientToHostFrame,
@@ -20,6 +21,11 @@ import { type DroneEvent, NshHostError } from "./types";
 
 const MISSING_BUNDLED_PKG_RE =
 	/(?:Cannot find (?:package|module)\s+['"](@gyoungwe\/pi-[a-z0-9-]+)(?:\/[^'"]*)?['"]|\b((?:@gyoungwe\/)?pi-[a-z0-9-]+)\s+is not installed\b)/iu;
+
+/** Control-plane RPC methods exempt from the normal in-flight concurrency cap (bounded separately). */
+const HIGH_PRIORITY_RPC_METHODS = new Set(["sessions.abort", "ops.approveAction"]);
+const MAX_NORMAL_IN_FLIGHT = 64;
+const MAX_HIGH_PRIORITY_IN_FLIGHT = 32;
 
 function missingExtensionError(error: unknown): NshHostError | null {
 	try {
@@ -88,6 +94,8 @@ export class NshPipeServer {
 	private readonly eventBuffer: EventRingBuffer;
 	private readonly coalescer: StreamDeltaCoalescer;
 	private inFlight = 0;
+	private highPriorityInFlight = 0;
+	private readonly unsubAbortStarted: () => void;
 	private readonly peers = new Set<ActivePeer>();
 	private readonly pendingHostCalls = new Map<string, PendingHostCall>();
 
@@ -103,6 +111,9 @@ export class NshPipeServer {
 			maxBatchBytes: options.streamCoalesceMaxBytes,
 			maxFrameBytes: this.maxFrameBytes,
 			onEmit: (event) => this.emitImmediate(event),
+		});
+		this.unsubAbortStarted = onSessionAbortStarted((sessionId) => {
+			this.coalescer.dropSession(sessionId);
 		});
 	}
 
@@ -120,6 +131,11 @@ export class NshPipeServer {
 	/** Synchronously flushes any buffered plain-text delta into the ring buffer and ready peers. */
 	flushEvents(): void {
 		this.coalescer.flush();
+	}
+
+	/** Synchronously discards buffered plain-text deltas for an aborting session without emitting them. */
+	dropSessionEvents(sessionId: string): boolean {
+		return this.coalescer.dropSession(sessionId);
 	}
 
 	currentSeq(): number {
@@ -160,6 +176,7 @@ export class NshPipeServer {
 	async close(): Promise<void> {
 		if (this.closed) return;
 		this.closed = true;
+		this.unsubAbortStarted();
 		this.coalescer.dispose();
 		for (const [id, pending] of this.pendingHostCalls) {
 			clearTimeout(pending.timer);
@@ -284,7 +301,11 @@ export class NshPipeServer {
 			return;
 		}
 		if (frame.type === "invoke") {
-			if (this.inFlight >= 64) {
+			const highPriority = HIGH_PRIORITY_RPC_METHODS.has(frame.method);
+			const busy = highPriority
+				? this.highPriorityInFlight >= MAX_HIGH_PRIORITY_IN_FLIGHT
+				: this.inFlight >= MAX_NORMAL_IN_FLIGHT;
+			if (busy) {
 				peer.send({
 					type: "result",
 					id: frame.id,
@@ -294,9 +315,15 @@ export class NshPipeServer {
 				});
 				return;
 			}
-			this.inFlight++;
+			if (frame.method === "sessions.abort" && typeof frame.args[0] === "string" && frame.args[0]) {
+				this.coalescer.dropSession(frame.args[0]);
+				notifySessionAbortStarted(frame.args[0]);
+			}
+			if (highPriority) this.highPriorityInFlight++;
+			else this.inFlight++;
 			void this.handleInvoke(peer, frame).finally(() => {
-				this.inFlight--;
+				if (highPriority) this.highPriorityInFlight--;
+				else this.inFlight--;
 			});
 			return;
 		}

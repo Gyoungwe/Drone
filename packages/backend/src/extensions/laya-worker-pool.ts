@@ -184,7 +184,8 @@ function makeSharedLayaClassify(pool: HostLayaWorkerPool, fastbrain: HostFastbra
 						signal: options?.signal,
 						apiKey: ep.apiKey,
 						maxRetries: 0,
-						fetch: (url: string | URL, init?: RequestInit) => fetch(url, { ...init, redirect: "error" }),
+						fetch: (url: string | URL, init?: RequestInit) =>
+							fetch(url, { ...init, signal: init?.signal ?? AbortSignal.timeout(15_000), redirect: "error" }),
 					} as never,
 				),
 			{ signal: options?.signal },
