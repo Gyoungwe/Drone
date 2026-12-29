@@ -1,7 +1,7 @@
 {
 	"name": "drone",
 	"private": true,
-	"version": "0.45.1",
+	"version": "0.46.0",
 	"description": "Scientific research agent backend, harness, and NSH host for Drone",
 	"license": "MIT",
 	"author": "Jaxton07",
