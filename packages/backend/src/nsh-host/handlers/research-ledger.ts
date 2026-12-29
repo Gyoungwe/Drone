@@ -13,7 +13,14 @@ import { subscribeResearchLedgerUpdated } from "../../extensions/host-bus-handle
 import { foldProjectPath } from "../../project/project-path";
 import { type NshHostContext, NshHostError, type RpcHandler } from "../types";
 import { assertAllowedAttachmentLocation } from "./conversation-file-guards";
+import {
+	asRecord,
+	createResearchLedgerActionHandlers,
+	emitLedgerUpdated,
+	enrichLedgerSnapshot,
+} from "./research-ledger-actions";
 import { buildDiscoveryBundleZip } from "./research-ledger-bundle";
+import { createResearchLedgerExtractHandlers } from "./research-ledger-extract";
 import { isInsideDir } from "./research-plans";
 import { resolveShellVersion } from "./updates-env";
 import { assertPathWithinRoots, publicPath } from "./workspace";
@@ -27,15 +34,9 @@ function allowedWorkspaceRoots(ctx: NshHostContext): string[] {
 	return [ctx.defaultCwd, ...ctx.workspaceRoots].filter((p): p is string => Boolean(p?.trim()));
 }
 
-function asRecord(value: unknown): Record<string, unknown> | null {
-	return value && typeof value === "object" && !Array.isArray(value)
-		? (value as Record<string, unknown>)
-		: null;
-}
-
 function validateSnapshot(raw: unknown): ResearchLedgerSnapshot | null {
 	const rec = asRecord(raw);
-	if (rec?.schemaVersion !== 1) return null;
+	if (rec?.schemaVersion !== 1 && rec?.schemaVersion !== 2) return null;
 	if (typeof rec.projectDir !== "string" || !rec.projectDir.trim()) return null;
 	if (typeof rec.currentVerdict !== "string" || !VALID_VERDICTS.has(rec.currentVerdict)) return null;
 	if (!Array.isArray(rec.hypotheses) || !Array.isArray(rec.findings) || !Array.isArray(rec.nullChecks)) {
@@ -72,6 +73,7 @@ async function resolveSafeProjectDir(ctx: NshHostContext, rawProjectDir: unknown
  */
 export async function readProjectResearchLedger(
 	realProjectDir: string,
+	extensionRoots?: readonly string[],
 ): Promise<ResearchLedgerSnapshot | null> {
 	let cursor = realProjectDir;
 	for (const seg of LEDGER_SEGMENTS) {
@@ -88,7 +90,9 @@ export async function readProjectResearchLedger(
 		const st = await handle.stat();
 		if (!st.isFile() || st.size > MAX_LEDGER_BYTES) return null;
 		const parsed = JSON.parse(await handle.readFile("utf8")) as unknown;
-		return validateSnapshot(parsed);
+		const validated = validateSnapshot(parsed);
+		if (!validated) return null;
+		return await enrichLedgerSnapshot(realProjectDir, validated, extensionRoots);
 	} catch {
 		return null;
 	} finally {
@@ -257,14 +261,9 @@ function createLedgerWatcherPool(ctx: NshHostContext) {
 				if (rec.timer) clearTimeout(rec.timer);
 				rec.timer = setTimeout(() => {
 					rec.timer = null;
-					void readProjectResearchLedger(realProjectDir)
+					void readProjectResearchLedger(realProjectDir, ctx.extensionRoots)
 						.then((snapshot) => {
-							ctx.emitEvent({
-								type: "research_ledger_updated",
-								projectDir: realProjectDir,
-								updatedAt: Date.now(),
-								snapshot,
-							});
+							emitLedgerUpdated(ctx, realProjectDir, snapshot);
 						})
 						.catch(() => undefined);
 				}, WATCH_DEBOUNCE_MS);
@@ -294,17 +293,13 @@ export function createResearchLedgerHandlers(ctx: NshHostContext): Record<string
 		void resolveSafeProjectDir(ctx, rawProjectDir)
 			.then(async (realProjectDir) => {
 				ensureWatch(realProjectDir);
-				const snapshot = await readProjectResearchLedger(realProjectDir);
-				ctx.emitEvent({
-					type: "research_ledger_updated",
-					projectDir: realProjectDir,
-					updatedAt: Date.now(),
-					snapshot,
-				});
+				const snapshot = await readProjectResearchLedger(realProjectDir, ctx.extensionRoots);
+				emitLedgerUpdated(ctx, realProjectDir, snapshot);
 			})
 			.catch(() => undefined);
 	});
 	ctx.onClose?.(unsubBus);
+	const actionDeps = { resolveSafeProjectDir, ensureWatch };
 
 	return {
 		"researchLedger.get": async (raw?: unknown): Promise<ResearchLedgerSnapshot | null> => {
@@ -312,13 +307,13 @@ export function createResearchLedgerHandlers(ctx: NshHostContext): Record<string
 			const projectDir = typeof raw === "string" ? raw : rec?.projectDir;
 			const realProjectDir = await resolveSafeProjectDir(ctx, projectDir);
 			ensureWatch(realProjectDir);
-			return readProjectResearchLedger(realProjectDir);
+			return readProjectResearchLedger(realProjectDir, ctx.extensionRoots);
 		},
 		"researchLedger.exportBundle": async (raw?: unknown): Promise<ResearchLedgerExportBundleResult> => {
 			const rec = asRecord(raw) as ResearchLedgerExportBundleParams | null;
 			if (!rec) throw new NshHostError("INVALID_ARGUMENT", "exportBundle params must be an object");
 			const realProjectDir = await resolveSafeProjectDir(ctx, rec.projectDir);
-			const snapshot = await readProjectResearchLedger(realProjectDir);
+			const snapshot = await readProjectResearchLedger(realProjectDir, ctx.extensionRoots);
 			if (!snapshot) {
 				throw new NshHostError("NOT_FOUND", "No research-ledger.json found in projectDir");
 			}
@@ -340,5 +335,7 @@ export function createResearchLedgerHandlers(ctx: NshHostContext): Record<string
 				redactedCount: built.redactedCount,
 			};
 		},
+		...createResearchLedgerActionHandlers(ctx, actionDeps),
+		...createResearchLedgerExtractHandlers(ctx, actionDeps),
 	};
 }
