@@ -15,6 +15,7 @@ import {
 	type NshHostContext,
 	NshHostError,
 } from "../types";
+import { auditBioContextStdioConfig } from "./biocontext-parser";
 import { CURATED_RESEARCH_CONNECTORS } from "./connectors-catalog-data";
 import { asRecord, isBlockedConnectorVendor, trimmedString } from "./connectors-registry-parsers";
 import {
@@ -73,13 +74,28 @@ export function resolveMcpServerName(rawId?: string, rawName?: string): string {
 	return normalized;
 }
 
-function resolveSafeExposure(id: string, rawExposure: unknown): ConnectorCatalogExposure {
-	if (id.toLowerCase() === "tooluniverse") return "codemode";
-	if (rawExposure === undefined)
-		return CURATED_RESEARCH_CONNECTORS.find((item) => item.id === id)?.defaultExposure ?? "deferred";
-	if (rawExposure !== "deferred" && rawExposure !== "codemode") {
+const LARGE_TOOLSET_THRESHOLD = 100;
+
+function isToolUniverseId(id: string): boolean {
+	const lower = id.trim().toLowerCase();
+	return lower === "tooluniverse" || lower === "mims-harvard/tooluniverse";
+}
+
+function resolveSafeExposure(
+	id: string,
+	rawExposure: unknown,
+	sourceId: string,
+	toolCount?: number,
+): ConnectorCatalogExposure {
+	if (rawExposure !== undefined && rawExposure !== "deferred" && rawExposure !== "codemode") {
 		throw new NshHostError("INVALID_ARGS", "Catalog connectors only allow 'deferred' or 'codemode' exposure");
 	}
+	if (isToolUniverseId(id) || (typeof toolCount === "number" && toolCount >= LARGE_TOOLSET_THRESHOLD)) {
+		return "codemode";
+	}
+	if (sourceId === "biocontext-registry") return "deferred";
+	if (rawExposure === undefined)
+		return CURATED_RESEARCH_CONNECTORS.find((item) => item.id === id)?.defaultExposure ?? "deferred";
 	return rawExposure;
 }
 
@@ -105,6 +121,16 @@ function buildConnectorMcpConfig(
 	}
 	const command = validateStdioCommand(rec.command);
 	const args = rec.args !== undefined ? validateStdioArgs(rec.args) : undefined;
+	const sourceId = trimmedString(rec.sourceId);
+	const matchesCuratedStdio =
+		curated?.transport === "stdio" &&
+		curated.command === command &&
+		(curated.args ?? []).length === (args ?? []).length &&
+		(curated.args ?? []).every((v, idx) => v === (args ?? [])[idx]);
+	if (sourceId === "biocontext-registry" || !matchesCuratedStdio) {
+		const audit = auditBioContextStdioConfig(command, args ?? []);
+		if (!audit.ok) badArgs(`Blocked unsafe stdio connector configuration: ${audit.reason}`);
+	}
 	const rawEnv = rec.env !== undefined ? validateStdioEnvPatch(rec.env) : undefined;
 	const env = rawEnv ? stripSensitiveConnectorEnv(rawEnv) : undefined;
 	const base: Record<string, unknown> = {
@@ -237,7 +263,14 @@ export async function installCatalogConnector(
 	}
 
 	const serverName = resolveMcpServerName(rawId, rawName);
-	const exposure = resolveSafeExposure(rawId || serverName, rec.exposure);
+	const toolCount =
+		typeof rec.toolCount === "number" && Number.isFinite(rec.toolCount) ? rec.toolCount : undefined;
+	const exposure = resolveSafeExposure(
+		rawId || serverName,
+		rec.exposure,
+		trimmedString(rec.sourceId),
+		toolCount,
+	);
 	const created = await persistConnectorServer(
 		ctx.agentDir,
 		serverName,

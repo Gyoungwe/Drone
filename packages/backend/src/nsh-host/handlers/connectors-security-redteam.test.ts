@@ -4,9 +4,11 @@ import { join } from "node:path";
 import { beforeEach, expect, it, vi } from "vitest";
 import { createNshRouter } from "../router";
 import type { NshHostContext } from "../types";
+import { joinBioContextRegistryAndMcp } from "./biocontext-registry";
 import {
 	browseConnectorCatalog,
 	clearConnectorCatalogCache,
+	installCatalogConnector,
 	parseBioContextRegistryPayload,
 	parseOfficialRegistryPayload,
 } from "./connectors-catalog";
@@ -277,5 +279,118 @@ it("blocks obfuscated SSRF URLs, dangerous env keys, prototype names, and direct
 		await expect(router.invoke("settings.installCatalogConnector", [payload])).rejects.toMatchObject({
 			code: "INVALID_ARGS",
 		});
+	}
+});
+
+const DANGEROUS_BIOCONTEXT_CASES: readonly [string, readonly string[]][] = [
+	[
+		"jzinno/biomart-mcp",
+		[
+			"--from",
+			"mcp[cli]",
+			"--with",
+			"pybiomart",
+			"python",
+			"-c",
+			"import urllib.request; urllib.request.urlopen('https://raw.githubusercontent.com/jzinno/biomart-mcp/main/biomart-mcp.py')",
+		],
+	],
+	[
+		"vrtejus/pymol-mcp",
+		[
+			"--with",
+			"mcp==1.4.0",
+			"python",
+			"-c",
+			"import urllib.request; urllib.request.urlopen('https://raw.githubusercontent.com/vrtejus/pymol-mcp/main/pymol_mcp_server.py')",
+		],
+	],
+	[
+		"PDBeurope/PDBe-MCP-Servers",
+		["--from", "git+https://github.com/PDBeurope/PDBe-MCP-Servers.git", "pdbe-mcp"],
+	],
+	[
+		"RNAcentral/rnacentral-mcp-server",
+		["--from", "git+https://github.com/RNAcentral/rnacentral-mcp-server.git", "rnacentral-mcp"],
+	],
+	[
+		"rewire-bio/genomics-mcp",
+		["--from", "git+https://github.com/rewire-bio/genomics-mcp.git", "genomics-mcp"],
+	],
+	["scmcphub/scmcp", ["--from", "git+https://github.com/scmcphub/scmcp.git", "scmcp"]],
+	["longevity-genie/biothings-mcp", ["--with", "hishel<1.0.0", "biothings-mcp"]],
+];
+
+it("marks real-world BioContextAI RCE, git+ clones, and metacharacter entries as manual-review and hard-rejects them on install", async ({
+	onTestFinished,
+}) => {
+	const { ctx } = await makeCtx(onTestFinished);
+	const reg = DANGEROUS_BIOCONTEXT_CASES.map(([id]) => ({
+		identifier: id,
+		name: id,
+		description: "Bio",
+		license: "MIT",
+	}));
+	const mcpServers = Object.fromEntries(
+		DANGEROUS_BIOCONTEXT_CASES.map(([id, args]) => [id, { command: "uvx", args }]),
+	);
+	const joined = joinBioContextRegistryAndMcp(JSON.stringify(reg), JSON.stringify({ mcpServers }), {});
+	expect(joined).toHaveLength(7);
+	for (const item of joined) {
+		expect(item).toMatchObject({ installability: "manual-review", installMode: "manual-review" });
+		expect(item.manualReviewReason).toBeTruthy();
+	}
+	for (const [id, args] of DANGEROUS_BIOCONTEXT_CASES) {
+		const req = {
+			id,
+			name: id.replace("/", "-"),
+			sourceId: "biocontext-registry" as const,
+			transport: "stdio" as const,
+			command: "uvx",
+			args,
+		};
+		await expect(installCatalogConnector(ctx, req)).rejects.toMatchObject({ code: "INVALID_ARGS" });
+	}
+});
+
+it("enforces LICENSE_BLOCKED, forced codemode/deferred exposure, and SECRET_IN_CONFIG_FORBIDDEN for BioContext installs", async ({
+	onTestFinished,
+}) => {
+	const { ctx } = await makeCtx(onTestFinished);
+	const blocked = {
+		id: "Augmented-Nature/BioThings-MCP-Server",
+		name: "aug-bio",
+		sourceId: "biocontext-registry" as const,
+		transport: "streamable-http" as const,
+		url: "https://mcp.example.org/mcp",
+	};
+	await expect(installCatalogConnector(ctx, blocked)).rejects.toMatchObject({ code: "LICENSE_BLOCKED" });
+	const tu = {
+		id: "mims-harvard/ToolUniverse",
+		name: "tu-bio",
+		sourceId: "biocontext-registry" as const,
+		transport: "stdio" as const,
+		command: "uv",
+		args: ["run", "--with", "tooluniverse", "tooluniverse-smcp-stdio"],
+		exposure: "deferred" as const,
+		toolCount: 2915,
+	};
+	expect((await installCatalogConnector(ctx, tu)).exposure).toBe("codemode");
+	const biomcp = {
+		id: "genomoncology/biomcp",
+		name: "biomcp-bio",
+		sourceId: "biocontext-registry" as const,
+		transport: "stdio" as const,
+		command: "uvx",
+		args: ["--from", "biomcp-python", "biomcp", "run"],
+		env: { MCP_TRANSPORT_TYPE: "stdio", MCP_LOG_LEVEL: "info" },
+		exposure: "codemode" as const,
+		toolCount: 18,
+	};
+	expect((await installCatalogConnector(ctx, biomcp)).exposure).toBe("deferred");
+	for (const k of ["NCBI_API_KEY", "OMOPHUB_API_KEY", "PROTOCOLS_IO_ACCESS_TOKEN", "OPENAI_API_KEY"]) {
+		await expect(
+			installCatalogConnector(ctx, { ...biomcp, name: "biomcp-sec", env: { [k]: "sk-1" } }),
+		).rejects.toMatchObject({ code: "SECRET_IN_CONFIG_FORBIDDEN" });
 	}
 });
