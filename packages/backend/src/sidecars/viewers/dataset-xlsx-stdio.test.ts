@@ -12,6 +12,7 @@ import {
 	createSupervisorBridgeInvoker,
 	parseViewerCliArg,
 	runViewersMcpStdio,
+	runViewersMcpStdioFromEnv,
 } from "./viewers-mcp-stdio";
 
 const tmpDirs: string[] = [];
@@ -315,4 +316,41 @@ it("connects via loopback SidecarSecurityProxy with ticket/CSRF/instance checks 
 	expect((await invoker("update_run", { status: "ready", message: "All set" })).ok).toBe(true);
 	const finalState = await supervisor.action({ instanceId: opened.instanceId, action: "get_state" });
 	expect((finalState.data as { progress: { message?: string } }).progress.message).toBe("All set");
+});
+
+it("runViewersMcpStdioFromEnv launches loopback stdio bridge when explicitly invoked", async () => {
+	const root = makeWorkspace();
+	const supervisor = new SidecarSupervisor({ baseDataDir: path.join(root, ".sidecars") });
+	supervisors.push(supervisor);
+
+	const opened = await supervisor.open({ pluginKey: "builtin:compute", viewId: "dataset", cwd: root });
+	await supervisor.action({
+		instanceId: opened.instanceId,
+		action: "open_run",
+		payload: { runId: "env-stdio-run", columns: ["k"], rows: [{ id: "1", values: { k: "v" } }] },
+	});
+	const ticketInfo = supervisor.issueBootstrapTicket(opened.instanceId);
+	const input = new PassThrough();
+	const output = new PassThrough();
+	const outChunks: string[] = [];
+	output.on("data", (c) => outChunks.push(String(c)));
+	const done = runViewersMcpStdioFromEnv(
+		["--viewer=dataset"],
+		{
+			DRONE_SIDECAR_URL: opened.url ?? "",
+			DRONE_SIDECAR_INSTANCE_ID: opened.instanceId,
+			DRONE_SIDECAR_CSRF: ticketInfo.csrfToken,
+			DRONE_SIDECAR_TICKET: ticketInfo.ticket,
+		},
+		{ input, output },
+	);
+	input.write(
+		`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "get_progress", arguments: {} } })}\n`,
+	);
+	input.end();
+	await done;
+	const reply = JSON.parse(outChunks.join("").trim()) as {
+		result: { structuredContent: { runId: string } };
+	};
+	expect(reply.result.structuredContent.runId).toBe("env-stdio-run");
 });

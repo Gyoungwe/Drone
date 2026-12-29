@@ -1,7 +1,5 @@
-import { realpathSync } from "node:fs";
 import { createInterface } from "node:readline";
 import type { Readable, Writable } from "node:stream";
-import { fileURLToPath } from "node:url";
 import { hasControlChar } from "@gyoungwe/drone-contracts";
 import { isLoopbackHttpUrl, sanitizeSecretText } from "../../nsh-host/handlers/settings-guards";
 import type { SidecarSupervisor } from "../supervisor";
@@ -184,16 +182,21 @@ export function runViewersMcpStdio(opts: {
 	});
 	return new Promise<void>((resolve) => rl.once("close", () => void chain.finally(resolve)));
 }
-if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
-	const e = process.env;
-	const a = { baseUrl: e.DRONE_SIDECAR_URL ?? "", instanceId: e.DRONE_SIDECAR_INSTANCE_ID ?? "" };
-	const b = {
-		csrfToken: e.DRONE_SIDECAR_CSRF ?? "",
-		bootstrapTicket: e.DRONE_SIDECAR_TICKET,
-		cookie: e.DRONE_SIDECAR_COOKIE,
-	};
-	void runViewersMcpStdio({
-		viewer: parseViewerCliArg(process.argv.slice(2)),
-		invoke: createLoopbackProxyInvoker({ ...a, ...b }),
+export function runViewersMcpStdioFromEnv(
+	argv: readonly string[] = process.argv.slice(2),
+	env: NodeJS.ProcessEnv = process.env,
+	io?: { input?: Readable; output?: Writable },
+): Promise<void> {
+	return runViewersMcpStdio({
+		viewer: parseViewerCliArg(argv),
+		invoke: createLoopbackProxyInvoker({
+			baseUrl: env.DRONE_SIDECAR_URL ?? "",
+			instanceId: env.DRONE_SIDECAR_INSTANCE_ID ?? "",
+			csrfToken: env.DRONE_SIDECAR_CSRF ?? "",
+			bootstrapTicket: env.DRONE_SIDECAR_TICKET,
+			cookie: env.DRONE_SIDECAR_COOKIE,
+		}),
+		input: io?.input,
+		output: io?.output,
 	});
 }
