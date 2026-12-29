@@ -1,4 +1,14 @@
 export {
+	type BoundaryEvapOptions,
+	type BoundaryEvapResult,
+	DEFAULT_BOUNDARY_HEAD_CHARS,
+	DEFAULT_BOUNDARY_KEEP_RECENT_TOOL_RESULTS,
+	DEFAULT_BOUNDARY_MIN_TOOL_RESULT_CHARS,
+	DEFAULT_BOUNDARY_TAIL_CHARS,
+	evaporateBoundaryToolResults,
+	evaporateCompactionPreparation,
+} from "./boundary-evap.ts";
+export {
 	type BoundCompactionOptions,
 	type BoundCompactionResult,
 	type BoundCompactionStats,
@@ -51,6 +61,19 @@ export {
 	sanitizeUrl,
 	type UserConstraint,
 } from "./identifiers.ts";
+export {
+	COMPACTION_MAX_TRIGGER_ENV,
+	type CompactionSoftCapModelContext,
+	type CompactionSoftCapOptions,
+	DEFAULT_EMERGENCY_RATIO,
+	DEFAULT_LARGE_WINDOW_THRESHOLD,
+	DEFAULT_MAX_TRIGGER_TOKENS,
+	DEFAULT_WARN_RATIO,
+	isStatelessLargeWindowModel,
+	MIN_SOFT_CAP_TRIGGER_TOKENS,
+	type ResolvedCompactionSoftCap,
+	resolveCompactionSoftCap,
+} from "./soft-cap.ts";
 export {
 	type BoundedCompactRunner,
 	COMPACTION_GUARD_ENTRY,

@@ -51,6 +51,7 @@ export type BoundedCompactRunner = (
 
 export interface CompactionGuardOptions {
 	budget?: CompactionBudgetOptions;
+	boundaryEvaporation?: boolean;
 	maxItemChars?: number;
 	maxTotalChars?: number;
 	minSummaryTokens?: number;

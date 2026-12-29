@@ -111,16 +111,22 @@ function matchesSessionScope(evt: MemoryLedgerChangedEvent, sessionCwd: string):
 export function turnContextNote(input: {
 	usedTokens: number | null | undefined;
 	contextWindow: number | null | undefined;
+	rawContextWindow?: number | null;
+	softCapApplied?: boolean;
 	now: Date;
 	timeZone?: string;
 	memorySyncDiff?: string;
 }): string {
 	const { date, timeZone } = localDate(input.now, input.timeZone);
 	const left = remainingTokens(input.usedTokens, input.contextWindow);
+	const softCapNote =
+		input.softCapApplied && input.rawContextWindow && input.rawContextWindow !== input.contextWindow
+			? `, soft cap of ${input.rawContextWindow}`
+			: "";
 	const ctx =
 		left == null || !input.contextWindow
 			? "context remaining: unknown"
-			: `context remaining: ~${left} of ${input.contextWindow} tokens (${Math.round((left / input.contextWindow) * 100)}%)`;
+			: `context remaining: ~${left} of ${input.contextWindow} tokens (${Math.round((left / input.contextWindow) * 100)}%${softCapNote})`;
 	const base = `[turn] today ${date} (${timeZone}); ${ctx}. If remaining is low, wrap up or suggest /compact.`;
 	return input.memorySyncDiff ? `${base}\n${input.memorySyncDiff}` : base;
 }
@@ -155,6 +161,8 @@ function buildContextMessages(
 		const content = turnContextNote({
 			usedTokens: snapshot.effectiveUsageTokens,
 			contextWindow: snapshot.effectiveWindowTokens || null,
+			rawContextWindow: snapshot.rawContextWindow || null,
+			softCapApplied: snapshot.softCapApplied,
 			now: options.now?.() ?? new Date(),
 			timeZone: options.timeZone?.(),
 			memorySyncDiff,

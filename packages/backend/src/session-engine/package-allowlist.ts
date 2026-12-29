@@ -4,6 +4,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { DRONE_BUILTIN_PLUGIN_PACKAGE_NAMES, npmPackageName } from "@drone/shared";
 import type { ExtensionFactory, LoadSkillsResult } from "@earendil-works/pi-coding-agent";
 import { isInternalDroneScope } from "../packages/first-party-releases";
+import { stabilizeHotSlotSkillsResult } from "./hot-slot-skill-path";
 import { DefaultPackageManager, type LoadExtensionsResult, loadSkills, type SettingsManager } from "./sdk";
 
 /** 被跳过的扩展：给 SDK 一个什么都不注册的扩展，让它不运行 */
@@ -238,7 +239,7 @@ export function bundledWinsOptions(
 		},
 		skillsOverride: (result) => {
 			const roots = shadowed();
-			if (!roots.length) return result;
+			if (!roots.length) return stabilizeHotSlotSkillsResult(result);
 			const kept = result.skills.filter((skill) => !inside(roots, skill.filePath));
 			const names = new Set(kept.map((skill) => skill.name));
 			const restored = loadSkills({
@@ -247,12 +248,12 @@ export function bundledWinsOptions(
 				skillPaths: [...bundledSkillDirs],
 				includeDefaults: false,
 			});
-			return {
+			return stabilizeHotSlotSkillsResult({
 				skills: [...kept, ...restored.skills.filter((skill) => !names.has(skill.name))],
 				diagnostics: result.diagnostics.filter(
 					(d) => !inside(roots, d.collision?.winnerPath) && !inside(roots, d.collision?.loserPath),
 				),
-			};
+			});
 		},
 	};
 }

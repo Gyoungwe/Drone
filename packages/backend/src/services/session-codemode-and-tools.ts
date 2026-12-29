@@ -1,6 +1,7 @@
 import type { LoadSkillsResult } from "@earendil-works/pi-coding-agent";
 import { readBotCapabilityOverridesSync } from "../bots/capability-overrides";
 import { MAIN_BOT_ID } from "../bots/catalog";
+import { stabilizePromptSkillsInPlace } from "../session-engine/hot-slot-skill-path";
 import {
 	type AgentSession,
 	createCodemodeExtension,
@@ -167,30 +168,42 @@ function buildRulesWithoutDocs(
 
 /**
  * Inline extension that strips Pi's built-in `promptSections.docs` (~349 tokens of Pi SDK dev docs)
- * while keeping the default preamble, `<tools>`, `<rules>`, and all other structured prompt sections intact.
+ * while freezing the initial `<tools>` and `<rules>` sections until `session_compact` so mid-session
+ * `tool_search` unlocks never bust the top prefix cache. Also stabilizes hot-slot skill `<location>` paths.
  */
-function createStripPiDocsExtension(): InlineExtension {
+export function createStripPiDocsExtension(): InlineExtension {
 	return {
 		name: "drone-strip-pi-docs",
 		factory: (pi) => {
+			let frozen: { readonly tools: string; readonly rules: string } | undefined;
+			const resetFrozen = () => {
+				frozen = undefined;
+			};
+			pi.on("session_start", resetFrozen);
+			pi.on("session_compact", resetFrozen);
+			pi.on("session_shutdown", resetFrozen);
 			pi.on("before_agent_start", (event) => {
 				const opts = event.systemPromptOptions;
-				if (!opts || opts.customPrompt) return undefined;
-				const hidden = new Set(opts.hiddenTools ?? []);
-				const declared = (opts.selectedTools ?? []).filter((name) => !hidden.has(name));
-				const snippets = opts.toolSnippets ?? {};
-				const visibleTools = declared.filter((name) => Boolean(snippets[name]));
-				const toolsText =
-					visibleTools.length > 0
-						? visibleTools.map((name) => `- ${name}: ${snippets[name]}`).join("\n")
-						: "(none)";
+				if (!opts) return undefined;
+				stabilizePromptSkillsInPlace(opts.skills);
+				if (opts.customPrompt) return undefined;
+				if (!frozen) {
+					const hidden = new Set(opts.hiddenTools ?? []);
+					const declared = (opts.selectedTools ?? []).filter((name) => !hidden.has(name));
+					const snippets = opts.toolSnippets ?? {};
+					const visibleTools = declared.filter((name) => Boolean(snippets[name]));
+					const toolsText =
+						visibleTools.length > 0
+							? visibleTools.map((name) => `- ${name}: ${snippets[name]}`).join("\n")
+							: "(none)";
+					frozen = {
+						tools: `${toolsText}\n\nAdditional tools may be available.`,
+						rules: buildRulesWithoutDocs(declared, opts.toolGuidelines ?? {}, opts.promptGuidelines ?? []),
+					};
+				}
 				opts.customPrompt = DEFAULT_PI_PREAMBLE;
-				opts.sections.tools = `${toolsText}\n\nAdditional tools may be available.`;
-				opts.sections.rules = buildRulesWithoutDocs(
-					declared,
-					opts.toolGuidelines ?? {},
-					opts.promptGuidelines ?? [],
-				);
+				opts.sections.tools = frozen.tools;
+				opts.sections.rules = frozen.rules;
 				return undefined;
 			});
 		},
