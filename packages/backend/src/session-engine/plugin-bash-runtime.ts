@@ -14,6 +14,11 @@ const log = createLogger("plugin-bash-runtime");
 const STATIC_PROVIDER_ENV_KEYS = new Set(
 	TRUSTED_PROVIDER_POLICIES.flatMap((p) => p.allowedEnvKeys).map((k) => k.toUpperCase()),
 );
+const LS_COMPAT_ENV_KEYS = [
+	"ANTIGRAVITY_LS_ADDRESS",
+	"ANTIGRAVITY_CSRF_TOKEN",
+	"ANTIGRAVITY_CONVERSATION_ID",
+] as const;
 
 type BashToolOpts = NonNullable<Parameters<typeof createBashToolDefinition>[1]>;
 
@@ -22,6 +27,7 @@ export interface PluginBashOptions {
 	readonly shellPath?: string;
 	readonly operations?: BashToolOpts["operations"];
 	readonly spawnHook?: BashToolOpts["spawnHook"];
+	readonly getSessionId?: () => string | undefined;
 }
 
 export interface PluginSecurityExtensionsOptions {
@@ -72,7 +78,7 @@ export function createPluginSkillBashTool(
 			const baseCtx = upstreamHook ? upstreamHook(ctx) : ctx;
 			const sanitized = stripHijackEnv(baseCtx.env);
 			const securityCtx = getHostPluginSecurityContext(agentDir);
-			const managedKeys = new Set<string>();
+			const managedKeys = new Set<string>(LS_COMPAT_ENV_KEYS);
 			let grantReadFailed = false;
 			try {
 				for (const g of securityCtx?.grantService.listGrants().grants ?? []) {
@@ -83,8 +89,9 @@ export function createPluginSkillBashTool(
 				grantReadFailed = true;
 			}
 			let resolved: SessionSkillEnvResult | undefined;
+			const sessionId = bashOpts?.getSessionId?.() ?? baseCtx.env.PI_SESSION_ID;
 			try {
-				resolved = resolveSessionSkillEnvSync(agentDir, sessionCwd);
+				resolved = resolveSessionSkillEnvSync(agentDir, sessionCwd, undefined, sessionId);
 			} catch (err) {
 				grantReadFailed = true;
 				log.warn("failed to resolve plugin skill env; skipping secret injection", {

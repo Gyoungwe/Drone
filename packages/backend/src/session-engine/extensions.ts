@@ -164,7 +164,10 @@ export function buildSessionCustomTools(
 		);
 	}
 	if (scope?.cwd && !tools.some((t) => t.name === "bash")) {
-		const pluginBashTool = createPluginSkillBashTool(agentDir, scope.cwd, scope.bashOptions);
+		const bashOptions = scope.getSessionId
+			? { ...scope.bashOptions, getSessionId: scope.bashOptions?.getSessionId ?? scope.getSessionId }
+			: scope.bashOptions;
+		const pluginBashTool = createPluginSkillBashTool(agentDir, scope.cwd, bashOptions);
 		if (pluginBashTool) tools.push(pluginBashTool);
 	}
 	return tools;
