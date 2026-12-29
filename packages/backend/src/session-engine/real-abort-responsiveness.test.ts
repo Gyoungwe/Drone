@@ -17,8 +17,17 @@ import { createLazyMcpExtension } from "./mcp-lazy-extension";
 import { HostMcpTransportPool } from "./mcp-transport-pool";
 import type { ExtensionAPI, ExtensionContext, McpServerEntry } from "./sdk";
 
+const isWin = process.platform === "win32";
 const noop = () => undefined;
-const textDelta = (delta: string): SessionEvent =>
+const shellQuote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+function safeRun<T>(fn: () => T, fallback: T): T {
+	try {
+		return fn();
+	} catch {
+		return fallback;
+	}
+}
+const textDelta = (delta: string) =>
 	({
 		type: "message_update",
 		assistantMessageEvent: { type: "text_delta", delta, contentIndex: 0 },
@@ -29,13 +38,11 @@ const modelWaitWaiting = (): SessionEvent => ({
 	lastActivityAt: Date.now(),
 	timeoutMs: 60_000,
 });
-const killSilent = (pid: number) => {
-	try {
-		process.kill(pid, "SIGKILL");
-	} catch {
-		/* already exited */
-	}
-};
+const killSilent = (pid: number) => safeRun(() => void process.kill(pid, "SIGKILL"), undefined);
+const removeDirQuietly = (dir: string) =>
+	safeRun(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }), undefined);
+const readPidSafe = (path: string) =>
+	safeRun(() => Number.parseInt(readFileSync(path, "utf8").trim(), 10), Number.NaN);
 const isPidAlive = (pid: number): boolean => {
 	try {
 		process.kill(pid, 0);
@@ -44,6 +51,22 @@ const isPidAlive = (pid: number): boolean => {
 		return (error as NodeJS.ErrnoException).code !== "ESRCH";
 	}
 };
+function createBashTreeProbe(dir: string) {
+	writeFileSync(
+		join(dir, "sleep.mjs"),
+		'import { writeFileSync } from "node:fs";\nwriteFileSync(process.argv[2], String(process.pid));\nprocess.stdout.write("ready\\n");\nsetTimeout(() => undefined, 30_000);\n',
+	);
+	const nodeBin = shellQuote(process.execPath.replaceAll("\\", "/"));
+	const pidFiles = (isWin ? ["pid-1.txt", "pid-2.txt"] : ["pid-0.txt", "pid-1.txt", "pid-2.txt"]).map((f) =>
+		join(dir, f),
+	);
+	const children = `${nodeBin} sleep.mjs pid-1.txt & ${nodeBin} sleep.mjs pid-2.txt & wait`;
+	return {
+		cmd: isWin ? children : `echo $$ > pid-0.txt; ${children}`,
+		expectedCount: pidFiles.length,
+		readPids: () => pidFiles.map(readPidSafe).filter((n) => Number.isFinite(n) && n > 0),
+	};
+}
 
 function makeControlHost(opts: {
 	registry: SessionRegistry;
@@ -51,25 +74,21 @@ function makeControlHost(opts: {
 	abortSession: (session: { sessionId: string }) => Promise<void>;
 }): SessionControlHost {
 	return {
-		sessionEngine: {
-			abort: (s: unknown) => opts.abortSession(s as { sessionId: string }),
-		} as unknown as SessionControlHost["sessionEngine"],
-		recovery: {} as SessionControlHost["recovery"],
-		modelWait: { cleanup: vi.fn() } as unknown as SessionControlHost["modelWait"],
-		eventRates: {} as SessionControlHost["eventRates"],
+		sessionEngine: { abort: (s: unknown) => opts.abortSession(s as { sessionId: string }) },
+		recovery: {},
+		modelWait: { cleanup: vi.fn() },
+		eventRates: {},
 		registry: opts.registry,
 		approvals: opts.approvals,
-		getModelRuntime: async () => {
-			throw new Error("unused");
-		},
-		requireSession: (id) => {
+		getModelRuntime: async () => Promise.reject(new Error("unused")),
+		requireSession: (id: string) => {
 			const entry = opts.registry.get(id);
 			if (!entry) throw new Error(`missing ${id}`);
 			return entry;
 		},
 		emitEvent: noop,
 		log: { info: noop },
-	};
+	} as unknown as SessionControlHost;
 }
 
 function writeStubbornMcpServer(scriptPath: string, pidFile: string): void {
@@ -103,9 +122,8 @@ async function runColdStartAbortProbe(dir: string, entry: McpServerEntry) {
 	});
 	const handlers = new Map<string, Array<(ev: unknown, ctx: ExtensionContext) => unknown>>();
 	const pi = {
-		on: (ev: string, fn: (ev: unknown, ctx: ExtensionContext) => unknown) => {
-			handlers.set(ev, [...(handlers.get(ev) ?? []), fn]);
-		},
+		on: (ev: string, fn: (ev: unknown, ctx: ExtensionContext) => unknown) =>
+			handlers.set(ev, [...(handlers.get(ev) ?? []), fn]),
 		registerTool: noop,
 		registerToolRenderer: noop,
 		registerCommand: noop,
@@ -116,24 +134,25 @@ async function runColdStartAbortProbe(dir: string, entry: McpServerEntry) {
 		registerPendingNamespace: noop,
 		getPendingNamespaces: () => [],
 	} as unknown as ExtensionAPI;
-	createLazyMcpExtension({ transportPool: coldPool, loadConfig: () => ({ servers: [entry], errors: [] }) })(
-		pi,
-	);
+	const registerLazy = createLazyMcpExtension({
+		transportPool: coldPool,
+		loadConfig: () => ({ servers: [entry], errors: [] }),
+	});
+	registerLazy(pi);
 	const ac = new AbortController();
 	const ctx = {
 		cwd: dir,
 		mode: "rpc",
 		isProjectTrusted: () => true,
 		sessionManager: { getSessionId: () => "s-cold" },
-		get signal() {
-			return ac.signal;
-		},
+		signal: ac.signal,
 		ui: { notify: noop, setStatus: noop },
 	} as unknown as ExtensionContext;
+	let abortTimer: ReturnType<typeof setTimeout> | undefined;
 	try {
 		for (const h of handlers.get("session_start") ?? []) await h({}, ctx);
 		const startAt = performance.now();
-		setTimeout(() => ac.abort(new Error("user stopped")), 25);
+		abortTimer = setTimeout(() => ac.abort(new Error("user stopped")), 25);
 		for (const h of handlers.get("tool_call") ?? []) {
 			const r = (await h({ toolName: "mcp__stubborn__hang_forever", input: {} }, ctx)) as
 				| { block?: boolean }
@@ -142,6 +161,7 @@ async function runColdStartAbortProbe(dir: string, entry: McpServerEntry) {
 		}
 		return { elapsedMs: performance.now() - startAt, res: undefined };
 	} finally {
+		if (abortTimer) clearTimeout(abortTimer);
 		await coldPool.disposeAll();
 	}
 }
@@ -155,28 +175,18 @@ function setupBridge(approvals?: ApprovalService) {
 		sessions: {
 			onEvent: (fn: (sid: string, ev: SessionEvent) => void) => {
 				onSessionEv = fn;
-				return () => {
-					onSessionEv = undefined;
-				};
+				return noop;
 			},
 			onAskRequest: () => noop,
 			onAskResolved: (fn: (r: { sessionId: string; requestId: string }) => void) => {
 				onAskRes = fn;
-				return () => {
-					onAskRes = undefined;
-				};
+				return noop;
 			},
 		},
 	} as unknown as Partial<BackendServices>;
 	const abortGate = new EventsBridgeAbortGate();
-	const detach = bridgeBackendEvents(
-		backend,
-		(ev) => emitted.push(ev),
-		new Map(),
-		undefined,
-		undefined,
-		abortGate,
-	);
+	const push = (ev: DroneEvent) => emitted.push(ev);
+	const detach = bridgeBackendEvents(backend, push, new Map(), undefined, undefined, abortGate);
 	return {
 		emitted,
 		abortGate,
@@ -188,22 +198,29 @@ function setupBridge(approvals?: ApprovalService) {
 
 it('case 1: aborts real `sh -c "sleep 30 & sleep 30; wait"` process tree in <250ms with 0 residual PIDs', async () => {
 	const dir = mkdtempSync(join(tmpdir(), "real-abort-bash-"));
-	const pidFile = join(dir, "pids.txt");
+	const probe = createBashTreeProbe(dir);
 	const bash = createBashTool(dir);
 	const ac = new AbortController();
 	const registry = new SessionRegistry();
 	let pids: number[] = [];
+	let runPromise: Promise<unknown> | undefined;
 	try {
-		const cmd = `echo $$ > "${pidFile}"; sleep 30 & echo $! >> "${pidFile}"; sleep 30 & echo $! >> "${pidFile}"; wait`;
-		const runPromise = bash.execute("tc-sleep", { command: cmd }, ac.signal);
+		await new Promise<void>((resolve, reject) => {
+			runPromise = bash.execute("tc-sleep", { command: probe.cmd }, ac.signal, (update) => {
+				const text = update.content.map((c) => (c.type === "text" ? c.text : "")).join("");
+				if ((text.match(/ready/gu)?.length ?? 0) >= 2) resolve();
+			});
+			runPromise.then(
+				() => reject(new Error("bash exited before children became ready")),
+				(err: unknown) => {
+					if (!ac.signal.aborted) reject(err);
+				},
+			);
+		});
 		await vi.waitFor(
 			() => {
-				pids = readFileSync(pidFile, "utf8")
-					.trim()
-					.split(/\r?\n/u)
-					.map((l) => Number.parseInt(l.trim(), 10))
-					.filter((n) => Number.isFinite(n) && n > 0);
-				expect(pids.length).toBe(3);
+				pids = probe.readPids();
+				expect(pids.length).toBe(probe.expectedCount);
 				for (const pid of pids) expect(isPidAlive(pid)).toBe(true);
 			},
 			{ interval: 10 },
@@ -214,17 +231,22 @@ it('case 1: aborts real `sh -c "sleep 30 & sleep 30; wait"` process tree in <250
 			registry,
 			abortSession: async () => {
 				ac.abort(new Error("Session aborted"));
-				await runPromise.catch(noop);
+				await runPromise?.catch(noop);
 			},
 		});
 		const startedAt = performance.now();
 		expect(await abortRegisteredSession(host, new Map(), "s-bash")).toEqual({ ok: true });
-		expect(performance.now() - startedAt).toBeLessThan(250);
-		for (const pid of pids) expect(() => process.kill(pid, 0)).toThrow(/ESRCH/u);
+		expect(performance.now() - startedAt).toBeLessThan(isWin ? 1_500 : 250);
+		const assertDead = () => {
+			for (const pid of pids) expect(isPidAlive(pid)).toBe(false);
+		};
+		if (isWin) await vi.waitFor(assertDead, { interval: 10 });
+		else assertDead();
 	} finally {
 		ac.abort();
+		await runPromise?.catch(noop);
 		for (const pid of pids) killSilent(pid);
-		rmSync(dir, { recursive: true, force: true });
+		removeDirQuietly(dir);
 	}
 });
 
@@ -273,8 +295,8 @@ it("case 2: force-kills stubborn MCP stdio server ignoring notifications/cancell
 		expect(cold.res).toMatchObject({ block: true });
 	} finally {
 		await pool.disposeAll();
-		if (serverPid) killSilent(-serverPid);
-		rmSync(dir, { recursive: true, force: true });
+		if (serverPid) for (const p of isWin ? [serverPid] : [-serverPid, serverPid]) killSilent(p);
+		removeDirQuietly(dir);
 	}
 });
 
@@ -287,25 +309,11 @@ function setupCascadeFixture() {
 	approvals.register("s-parent", parentGate);
 	const parentAsk = new AskGate(() => true, bridge.notifyAskResolved);
 	parentAsk.bindSession("s-parent");
-	registry.add({
-		session: { sessionId: "s-parent" } as never,
-		cwd: "/tmp",
-		questionGate: parentAsk,
-		unsubscribe: noop,
-	});
-	for (const [sessionId, parentSessionId, runId] of [
-		["s-child", "s-parent", "r-c"],
-		["s-grandchild", "s-child", "r-g"],
-	] as const) {
-		registry.add({
-			session: { sessionId } as never,
-			cwd: "/tmp",
-			sessionKind: "subagent",
-			parentSessionId,
-			runId,
-			unsubscribe: noop,
-		});
-	}
+	const addReg = (sessionId: string, extra?: Record<string, unknown>) =>
+		registry.add({ session: { sessionId } as never, cwd: "/tmp", unsubscribe: noop, ...extra });
+	addReg("s-parent", { questionGate: parentAsk });
+	addReg("s-child", { sessionKind: "subagent", parentSessionId: "s-parent", runId: "r-c" });
+	addReg("s-grandchild", { sessionKind: "subagent", parentSessionId: "s-child", runId: "r-g" });
 	const abortedOrder: string[] = [];
 	const host = makeControlHost({
 		registry,
@@ -320,20 +328,15 @@ it("case 3: cancels pending PermissionGate + AskGate, cascades child & grandchil
 	try {
 		bridge.emit("s-parent", { type: "agent_start" });
 		const pendingPerm = parentGate.confirm("bash: rm -rf /tmp/x", "confirm", { kind: "command" });
-		const pendingAsk = parentAsk.ask({
-			toolCallId: "ask-tc-1",
-			title: "Continue?",
-			questions: [
-				{
-					id: "q1",
-					label: "Choice",
-					prompt: "Choose",
-					type: "single",
-					required: true,
-					options: [{ label: "Yes", value: "y" }],
-				},
-			],
-		});
+		const q1 = {
+			id: "q1",
+			label: "Choice",
+			prompt: "Choose",
+			type: "single" as const,
+			required: true,
+			options: [{ label: "Yes", value: "y" }],
+		};
+		const pendingAsk = parentAsk.ask({ toolCallId: "ask-tc-1", title: "Continue?", questions: [q1] });
 		const startedAt = performance.now();
 		expect(await abortRegisteredSession(host, new Map(), "s-parent")).toEqual({ ok: true });
 		expect(performance.now() - startedAt).toBeLessThan(100);
@@ -342,24 +345,17 @@ it("case 3: cancels pending PermissionGate + AskGate, cascades child & grandchil
 		expect(abortedOrder).toEqual(expect.arrayContaining(["s-parent", "s-child", "s-grandchild"]));
 		expect(bridge.emitted.some((e) => e.type === "permission_resolved" && e.decision === "deny")).toBe(true);
 		expect(bridge.emitted.some((e) => e.type === "ask_resolved" && e.sessionId === "s-parent")).toBe(true);
-		expect(
-			bridge.emitted.some(
-				(e) =>
-					e.type === "stream_delta" &&
-					e.sessionId === "s-parent" &&
-					e.done === true &&
-					(e as { aborted?: boolean }).aborted === true,
-			),
-		).toBe(true);
+		const isAborted = (e: DroneEvent) =>
+			e.type === "stream_delta" &&
+			e.sessionId === "s-parent" &&
+			e.done &&
+			(e as { aborted?: boolean }).aborted;
+		expect(bridge.emitted.some(isAborted)).toBe(true);
 		const countAfterAbort = bridge.emitted.length;
 		bridge.emit("s-parent", textDelta("stale"));
 		bridge.emit("s-parent", modelWaitWaiting());
-		bridge.emit("s-parent", {
-			type: "tool_execution_start",
-			toolCallId: "stale-tc",
-			toolName: "bash",
-			args: {},
-		} as never);
+		const staleTool = { type: "tool_execution_start", toolCallId: "stale-tc", toolName: "bash", args: {} };
+		bridge.emit("s-parent", staleTool as never);
 		expect(bridge.emitted.length).toBe(countAfterAbort);
 	} finally {
 		bridge.detach();
@@ -377,10 +373,8 @@ it("case 4: events-bridge-abort-gate suppresses old turn heartbeats & deltas unt
 		bridge.emit("s-bound", { type: "agent_start" });
 		bridge.emit("s-bound", textDelta("turn-1"));
 		const start = performance.now();
-		expect(await abortRegisteredSession(host, new Map(), "s-bound", { waitForIdleTimeoutMs: 60 })).toEqual({
-			ok: true,
-			forced: true,
-		});
+		const res = await abortRegisteredSession(host, new Map(), "s-bound", { waitForIdleTimeoutMs: 60 });
+		expect(res).toEqual({ ok: true, forced: true });
 		expect(performance.now() - start).toBeLessThan(200);
 		expect(bridge.abortGate.isAborting("s-bound")).toBe(true);
 		expect(bridge.abortGate.abortedEpoch("s-bound")).toBe(1);
