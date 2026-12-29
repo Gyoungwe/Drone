@@ -305,7 +305,10 @@ export function createHostEventBus(
 		childContext,
 	});
 	bridgeResearchLedgerUpdated(bus, cwd);
-	bridgeHostUiEvents(bus, { cwd, getSessionId: () => bridge?.askGate?.boundSessionId?.() });
+	bridgeHostUiEvents(bus, {
+		cwd,
+		...(bridge?.askGate?.boundSessionId ? { getSessionId: () => bridge.askGate?.boundSessionId?.() } : {}),
+	});
 	deps.onEventBusCreated?.(cwd, bus);
 	return bus;
 }

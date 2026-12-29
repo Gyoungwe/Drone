@@ -12,9 +12,11 @@ import { PI_BOTS_BATCH_SETTLED_TOPIC, PI_BOTS_EVENTS } from "./pi-bots-events";
 import type { PiBotsHandoffRecord, PiBotsRunRecord } from "./pi-bots-store";
 import {
 	formatWakeupSummary,
+	parseBatchSettledEvent,
 	type ReceiptVerification,
 	resolveWakeupTrustTier,
 	safeWakeupText as safeText,
+	sanitizeBatchSummary,
 } from "./pi-bots-wakeup-format";
 
 type RunEvent = {
@@ -184,26 +186,6 @@ interface SettledWakeupState {
 	readonly hostManagedBatches: Set<string>;
 }
 
-function parseBatchSettledEvent(value: unknown) {
-	if (!value || typeof value !== "object") return undefined;
-	const r = value as Record<string, unknown>;
-	const str = (k: string) => (typeof r[k] === "string" && r[k].trim() ? r[k].trim() : undefined);
-	const [batchId, parentSessionId, key, summary] = [
-		str("batchId"),
-		str("parentSessionId"),
-		str("key"),
-		typeof r.summary === "string" && r.summary.trim() ? r.summary : undefined,
-	];
-	if (r.v !== 1 || !batchId || !parentSessionId || !key || !summary) return undefined;
-	return {
-		batchId,
-		parentSessionId,
-		key,
-		summary,
-		claim: typeof r.claim === "function" ? (r.claim as () => void) : undefined,
-	};
-}
-
 function normalizeActivitySeq(value: unknown): number {
 	return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : 0;
 }
@@ -280,6 +262,14 @@ async function handleRunEvent(
 	await dispatchSettledWakeup(deps, parentId, run, verified, settledState);
 }
 
+function safeClaim(claim?: () => void): void {
+	try {
+		claim?.();
+	} catch {
+		/* isolate throwing claim callback */
+	}
+}
+
 async function handleBatchSettledEvent(
 	deps: LifecycleDeps,
 	raw: unknown,
@@ -287,21 +277,30 @@ async function handleBatchSettledEvent(
 ): Promise<void> {
 	const event = parseBatchSettledEvent(raw);
 	if (!event) return;
+	const boundId = deps.boundSessionId?.();
+	if (!boundId) return;
 	const caller = getChildEventCaller(raw);
-	if (caller ? caller !== event.parentSessionId : deps.boundSessionId?.() !== event.parentSessionId) return;
+	if (caller) {
+		if (caller !== event.parentSessionId) return;
+		const live = deps.registry?.get(caller);
+		if (deps.registry && (live?.sessionKind !== "subagent" || live.readOnly)) return;
+	} else if (boundId !== event.parentSessionId) {
+		return;
+	}
 	if (settledState.hostManagedBatches.has(event.batchId)) {
-		event.claim?.();
+		safeClaim(event.claim);
 		return;
 	}
 	if (!deps.wakeParentSession) return;
+	const summary = sanitizeBatchSummary(event.summary, event.untrusted);
+	if (!summary) return;
 	if (settledState.accepted.has(event.key) || settledState.inFlight.has(event.key)) {
-		event.claim?.();
+		safeClaim(event.claim);
 		return;
 	}
-	event.claim?.();
+	safeClaim(event.claim);
 	settledState.inFlight.add(event.key);
 	try {
-		const summary = safeText(event.summary, 4000) ?? event.summary.slice(0, 4000);
 		const accepted = await deps.wakeParentSession(event.parentSessionId, event.key, summary);
 		if (accepted) settledState.accepted.add(event.key);
 	} finally {
@@ -379,5 +378,7 @@ export function attachPiBotsRunLifecycle(bus: EventBus, deps: LifecycleDeps): ()
 		offSettled();
 		offBatchSettled();
 		settledState.hostManagedBatches.clear();
+		settledState.accepted.clear();
+		settledState.inFlight.clear();
 	};
 }

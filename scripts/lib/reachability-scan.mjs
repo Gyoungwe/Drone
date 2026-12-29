@@ -119,16 +119,23 @@ export function scanEvents(roots) {
 	const consts = new Map();
 	const emits = new Map();
 	const ons = new Map();
+	const objRefs = [];
 	for (const f of files) {
 		const txt = readFileSync(f, "utf8");
 		for (const m of txt.matchAll(/\b([A-Z][A-Z0-9_]+)\s*=\s*["']((?:pi-[a-z-]+|drone):[a-z0-9_./:-]+)["']/g))
 			consts.set(m[1], m[2]);
 		for (const obj of txt.matchAll(/\b([A-Z][A-Z0-9_]+)\s*=\s*(?:Object\.freeze\s*\(\s*)?\{([\s\S]*?)\}/g)) {
 			for (const prop of obj[2].matchAll(
-				/\b([a-zA-Z0-9_]+)\s*:\s*["']((?:pi-[a-z-]+|drone):[a-z0-9_./:-]+)["']/g,
-			))
-				consts.set(`${obj[1]}.${prop[1]}`, prop[2]);
+				/\b([a-zA-Z0-9_]+)\s*:\s*(?:["']((?:pi-[a-z-]+|drone):[a-z0-9_./:-]+)["']|([A-Z][A-Z0-9_]+))/g,
+			)) {
+				if (prop[2]) consts.set(`${obj[1]}.${prop[1]}`, prop[2]);
+				else if (prop[3]) objRefs.push([`${obj[1]}.${prop[1]}`, prop[3]]);
+			}
 		}
+	}
+	for (const [key, ref] of objRefs) {
+		const resolved = consts.get(ref);
+		if (resolved) consts.set(key, resolved);
 	}
 	for (const f of files) {
 		const txt = readFileSync(f, "utf8");

@@ -1,6 +1,8 @@
+import { resolve } from "node:path";
 import type { EventBus } from "@earendil-works/pi-coding-agent";
-import { hasControlChar, redactSecrets } from "@gyoungwe/drone-contracts";
+import { CONTROL_CHAR_RE, hasControlChar, redactSecrets } from "@gyoungwe/drone-contracts";
 import type { ComputeJob, MemoryGroomSuggestedEvent } from "@gyoungwe/drone-contracts/nsh-protocol";
+import { getChildEventCaller } from "./child-event-bus";
 
 export const LAB_TOOLS_TASK_UPDATED_TOPIC = "pi-lab-tools:task.updated/v1" as const;
 export const MEMORY_GROOM_SUGGESTED_TOPIC = "pi-core:memory.groom.suggested" as const;
@@ -12,6 +14,44 @@ const labTaskUpdatedListeners = new Set<LabTaskUpdatedListener>();
 const memoryGroomSuggestedListeners = new Set<MemoryGroomSuggestedListener>();
 
 const VALID_TASK_STATUSES = new Set(["running", "completed", "failed", "cancelled"]);
+const MAX_GROOM_APPLICABLE = 100_000;
+const ESC = String.fromCharCode(0x1b);
+const BEL = String.fromCharCode(0x07);
+const ANSI_ESCAPE_RE = new RegExp(
+	`${ESC}(?:\\[[0-9;?]*[ -/]*[@-~]|\\][^${BEL}${ESC}]*(?:${BEL}|${ESC}\\\\))`,
+	"g",
+);
+const CONTROL_STRIP_RE = new RegExp(CONTROL_CHAR_RE.source, "gu");
+
+function isPlainRecord(raw: unknown): raw is Record<string, unknown> {
+	return Boolean(raw) && typeof raw === "object" && !Array.isArray(raw);
+}
+
+function ownProp(obj: Record<string, unknown>, key: string): unknown {
+	return Object.hasOwn(obj, key) ? obj[key] : undefined;
+}
+
+function sameResolvedPath(left: string, right: string): boolean {
+	const a = resolve(left);
+	const b = resolve(right);
+	return process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
+
+function resolveBoundSession(getSessionId?: () => string | undefined): {
+	readonly allowed: boolean;
+	readonly sessionId?: string;
+} {
+	if (!getSessionId) return { allowed: true };
+	try {
+		const raw = getSessionId();
+		if (typeof raw !== "string") return { allowed: false };
+		const trimmed = raw.trim();
+		if (!trimmed || hasControlChar(trimmed)) return { allowed: false };
+		return { allowed: true, sessionId: trimmed };
+	} catch {
+		return { allowed: false };
+	}
+}
 
 function mapTaskState(status: string): ComputeJob["state"] {
 	if (status === "running") return "running";
@@ -28,7 +68,13 @@ function formatElapsed(elapsedMs: unknown): string {
 
 function sanitizeText(raw: unknown, maxLen: number): string | undefined {
 	if (typeof raw !== "string") return undefined;
-	const cleaned = redactSecrets(raw.replaceAll(/[\r\n\t]+/gu, " ").trim(), undefined, "[redacted]", {
+	const stripped = raw
+		.replaceAll(ANSI_ESCAPE_RE, "")
+		.replaceAll(/[\r\n\t]+/gu, " ")
+		.replaceAll(CONTROL_STRIP_RE, "")
+		.trim();
+	if (!stripped) return undefined;
+	const cleaned = redactSecrets(stripped, undefined, "[redacted]", {
 		highEntropy: false,
 	}).slice(0, maxLen);
 	return cleaned || undefined;
@@ -41,31 +87,42 @@ function parseTimestamp(raw: unknown): number | undefined {
 }
 
 function parseLabTaskJob(raw: unknown, fallbackCwd: string, sessionId?: string): ComputeJob | undefined {
-	if (!raw || typeof raw !== "object") return undefined;
-	const p = raw as Record<string, unknown>;
-	const validId = (v: unknown): v is string =>
-		typeof v === "string" && Boolean(v.trim()) && !hasControlChar(v);
-	if (p.v !== 1 || !validId(p.taskId) || !validId(p.host)) return undefined;
-	if (typeof p.status !== "string" || !VALID_TASK_STATUSES.has(p.status)) return undefined;
-	const state = mapTaskState(p.status);
-	const logSnippet = sanitizeText(p.outputPreview, 240);
-	const started = parseTimestamp(p.startedAt);
-	const finished = parseTimestamp(p.finishedAt);
-	const exitCode = typeof p.exitCode === "number" ? p.exitCode : undefined;
-	return {
-		id: p.taskId.trim().slice(0, 128),
-		hostId: p.host.trim().slice(0, 128),
-		name: sanitizeText(p.title, 140) ?? p.taskId.trim(),
-		state,
-		progress: state === "running" ? 0 : 1,
-		elapsed: formatElapsed(p.elapsedMs),
-		...(fallbackCwd ? { projectDir: fallbackCwd } : {}),
-		...(sessionId ? { sessionId } : {}),
-		...(started !== undefined ? { started } : {}),
-		...(finished !== undefined ? { finished } : {}),
-		...(exitCode !== undefined ? { exitCode } : {}),
-		...(logSnippet ? { logSnippet } : {}),
-	};
+	try {
+		if (!isPlainRecord(raw)) return undefined;
+		const validId = (v: unknown): v is string =>
+			typeof v === "string" && Boolean(v.trim()) && !hasControlChar(v);
+		const v = ownProp(raw, "v");
+		const taskId = ownProp(raw, "taskId");
+		const host = ownProp(raw, "host");
+		const status = ownProp(raw, "status");
+		if (v !== 1 || !validId(taskId) || !validId(host)) return undefined;
+		if (typeof status !== "string" || !VALID_TASK_STATUSES.has(status)) return undefined;
+		const safeCwd = fallbackCwd.trim();
+		if (safeCwd && hasControlChar(safeCwd)) return undefined;
+		const state = mapTaskState(status);
+		const logSnippet = sanitizeText(ownProp(raw, "outputPreview"), 240);
+		const started = parseTimestamp(ownProp(raw, "startedAt"));
+		const finished = parseTimestamp(ownProp(raw, "finishedAt"));
+		const rawExit = ownProp(raw, "exitCode");
+		const exitCode = typeof rawExit === "number" && Number.isSafeInteger(rawExit) ? rawExit : undefined;
+		const id = taskId.trim().slice(0, 128);
+		return {
+			id,
+			hostId: host.trim().slice(0, 128),
+			name: sanitizeText(ownProp(raw, "title"), 140) ?? id,
+			state,
+			progress: state === "running" ? 0 : 1,
+			elapsed: formatElapsed(ownProp(raw, "elapsedMs")),
+			...(safeCwd ? { projectDir: safeCwd } : {}),
+			...(sessionId ? { sessionId } : {}),
+			...(started !== undefined ? { started } : {}),
+			...(finished !== undefined ? { finished } : {}),
+			...(exitCode !== undefined ? { exitCode } : {}),
+			...(logSnippet ? { logSnippet } : {}),
+		};
+	} catch {
+		return undefined;
+	}
 }
 
 /** Subscribe to `pi-lab-tools:task.updated/v1` notifications bridged from active session buses. */
@@ -91,7 +148,9 @@ export function bridgeLabTaskUpdated(
 	getSessionId?: () => string | undefined,
 ): () => void {
 	return bus.on(LAB_TOOLS_TASK_UPDATED_TOPIC, (raw: unknown) => {
-		const job = parseLabTaskJob(raw, fallbackCwd, getSessionId?.());
+		const bound = resolveBoundSession(getSessionId);
+		if (!bound.allowed) return;
+		const job = parseLabTaskJob(raw, fallbackCwd, bound.sessionId);
 		if (!job) return;
 		for (const listener of labTaskUpdatedListeners) {
 			try {
@@ -103,32 +162,46 @@ export function bridgeLabTaskUpdated(
 	});
 }
 
-/** Forward `pi-core:memory.groom.suggested` events from a session bus into host NSH subscribers. */
-export function bridgeMemoryGroomSuggested(bus: EventBus, fallbackCwd: string): () => void {
-	return bus.on(MEMORY_GROOM_SUGGESTED_TOPIC, (raw: unknown) => {
-		if (!raw || typeof raw !== "object") return;
-		const payload = raw as { v?: unknown; projectPath?: unknown; applicable?: unknown };
-		if (payload.v !== 1) return;
-		if (
-			typeof payload.applicable !== "number" ||
-			!Number.isFinite(payload.applicable) ||
-			payload.applicable <= 0
-		) {
-			return;
+function parseMemoryGroomEvent(raw: unknown, fallbackCwd: string): MemoryGroomSuggestedEvent | undefined {
+	try {
+		if (!isPlainRecord(raw)) return undefined;
+		if (ownProp(raw, "v") !== 1) return undefined;
+		const rawApplicable = ownProp(raw, "applicable");
+		if (typeof rawApplicable !== "number" || !Number.isFinite(rawApplicable)) return undefined;
+		const applicableCount = Math.min(MAX_GROOM_APPLICABLE, Math.trunc(rawApplicable));
+		if (applicableCount < 1) return undefined;
+		const safeFallback = fallbackCwd.trim();
+		if (!safeFallback || hasControlChar(safeFallback)) return undefined;
+		const rawProjectPath = ownProp(raw, "projectPath");
+		if (rawProjectPath !== undefined) {
+			if (typeof rawProjectPath !== "string" || !rawProjectPath.trim() || hasControlChar(rawProjectPath)) {
+				return undefined;
+			}
+			if (!sameResolvedPath(rawProjectPath.trim(), safeFallback)) return undefined;
 		}
-		const rawPath =
-			typeof payload.projectPath === "string" &&
-			payload.projectPath.trim() &&
-			!hasControlChar(payload.projectPath)
-				? payload.projectPath.trim()
-				: fallbackCwd;
-		if (!rawPath) return;
-		const event: MemoryGroomSuggestedEvent = {
+		return {
 			type: "memory_groom_suggested",
-			projectCwd: rawPath,
-			applicableCount: Math.trunc(payload.applicable),
+			projectCwd: safeFallback,
+			applicableCount,
 			suggestedAt: Date.now(),
 		};
+	} catch {
+		return undefined;
+	}
+}
+
+/** Forward `pi-core:memory.groom.suggested` events from a session bus into host NSH subscribers. */
+export function bridgeMemoryGroomSuggested(
+	bus: EventBus,
+	fallbackCwd: string,
+	getSessionId?: () => string | undefined,
+): () => void {
+	return bus.on(MEMORY_GROOM_SUGGESTED_TOPIC, (raw: unknown) => {
+		if (getChildEventCaller(raw)) return;
+		const bound = resolveBoundSession(getSessionId);
+		if (!bound.allowed) return;
+		const event = parseMemoryGroomEvent(raw, fallbackCwd);
+		if (!event) return;
 		for (const listener of memoryGroomSuggestedListeners) {
 			try {
 				listener(event);
@@ -145,7 +218,7 @@ export function bridgeHostUiEvents(
 	options: { readonly cwd: string; readonly getSessionId?: () => string | undefined },
 ): () => void {
 	const offTask = bridgeLabTaskUpdated(bus, options.cwd, options.getSessionId);
-	const offGroom = bridgeMemoryGroomSuggested(bus, options.cwd);
+	const offGroom = bridgeMemoryGroomSuggested(bus, options.cwd, options.getSessionId);
 	return () => {
 		offTask();
 		offGroom();
