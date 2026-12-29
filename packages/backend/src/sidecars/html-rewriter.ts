@@ -20,12 +20,13 @@ const PDFJS_M_RE =
 const PDFJS_VULN_RE = /(?:https?:\/\/|(?<![:\w])\/\/)[^"'`\s<>]*pdfjs-dist@3\.4\.120[^"'`\s<>]*/giu;
 const BARE_VULN_RE = /pdfjs-dist@3\.4\.120/giu;
 const LINK_OPEN_RE = /<(link)\b/giu;
-const SCRIPT_OPEN_RE = /<script\b/giu;
-const SCRIPT_CLOSE_RE = /<\/script\s*>/giu;
+const SCRIPT_OR_COMMENT_RE = /<!--|<script\b/giu;
+const SCRIPT_CLOSE_RE = /<\/script(?:[\s/][^>]*)?>/giu;
 const SCRIPT_OR_STYLE_OPEN_RE = /<(script|style)\b/giu;
 const HREF_ATTR_GLOBAL_RE = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>"'`]+))/giu;
 const SRC_ATTR_GLOBAL_RE = /\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>"'`]+))/giu;
 const HAS_HREF_ATTR_RE = /\bhref\s*=/iu;
+const HAS_SCRIPT_HREF_ATTR_RE = /(?:^|[\s/])(?:xlink:)?href\s*=/iu;
 const HAS_SRC_ATTR_RE = /\bsrc\s*=/iu;
 const IMPORTMAP_ATTR_RE = /\btype\s*=\s*(?:"importmap"|'importmap'|importmap(?:\s|$))/iu;
 const CSS_IMPORT_RE = /@import\s+(?:url\(\s*)?(?:"([^"]*)"|'([^']*)'|([^\s)"';<>]+))\s*\)?[^;<]*;?/giu;
@@ -51,10 +52,16 @@ const ESC_MAP: Readonly<Record<string, string>> = {
 };
 const escAttr = (v: string) => v.replaceAll(/[&"'<>]/gu, (c) => ESC_MAP[c] ?? c);
 const decodeCssEscapes = (raw: string): string =>
-	raw.replaceAll(/\\([0-9a-f]{1,6})\s?/giu, (full, hex: string) => {
-		const cp = Number.parseInt(hex, 16);
-		return cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : full;
-	});
+	raw.replaceAll(
+		/\\(?:([0-9a-f]{1,6})[\t\n\f\r ]?|([^\n\r\f0-9a-f]))/giu,
+		(full, hex?: string, lit?: string) => {
+			if (hex) {
+				const cp = Number.parseInt(hex, 16);
+				return cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : "\ufffd";
+			}
+			return lit ?? full;
+		},
+	);
 const isExternalCssUrl = (raw: string | undefined): boolean =>
 	isExternalOrUnsafeUrl(raw, { allowSafeDataOrBlob: true }) ||
 	Boolean(raw?.includes("\\") && isExternalOrUnsafeUrl(decodeCssEscapes(raw), { allowSafeDataOrBlob: true }));
@@ -66,6 +73,7 @@ const isVerifiedSameOriginScriptSrc = (raw: string | undefined): boolean => {
 	return Boolean(norm) && !isExternalOrUnsafeUrl(raw, { allowSafeDataOrBlob: false });
 };
 const canStampScriptNonce = (attrs: string): boolean => {
+	if (HAS_SCRIPT_HREF_ATTR_RE.test(attrs)) return false;
 	if (!HAS_SRC_ATTR_RE.test(attrs)) return true;
 	const srcs = extractAttrMatches(attrs, SRC_ATTR_GLOBAL_RE);
 	return srcs.length === 1 && isVerifiedSameOriginScriptSrc(srcs[0]);
@@ -107,10 +115,18 @@ function replaceScriptElements(
 	let out = "";
 	let pos = 0;
 	for (;;) {
-		SCRIPT_OPEN_RE.lastIndex = pos;
-		const m = SCRIPT_OPEN_RE.exec(html);
+		SCRIPT_OR_COMMENT_RE.lastIndex = pos;
+		const m = SCRIPT_OR_COMMENT_RE.exec(html);
 		if (!m) return out + html.slice(pos);
-		const tagEnd = findHtmlTagEnd(html, SCRIPT_OPEN_RE.lastIndex);
+		if (m[0] === "<!--") {
+			const commentEnd = html.indexOf("-->", m.index + 4);
+			if (commentEnd === -1)
+				throw new Error("SECURITY_ERROR: Unterminated HTML comment in external sidecar document");
+			out += html.slice(pos, commentEnd + 3);
+			pos = commentEnd + 3;
+			continue;
+		}
+		const tagEnd = findHtmlTagEnd(html, SCRIPT_OR_COMMENT_RE.lastIndex);
 		if (tagEnd === -1) throw new Error("SECURITY_ERROR: Unterminated HTML tag in external sidecar document");
 		SCRIPT_CLOSE_RE.lastIndex = tagEnd + 1;
 		const close = SCRIPT_CLOSE_RE.exec(html);
@@ -119,7 +135,7 @@ function replaceScriptElements(
 		const end = close.index + close[0].length;
 		out += replacer(
 			html.slice(m.index, end),
-			html.slice(SCRIPT_OPEN_RE.lastIndex, tagEnd),
+			html.slice(SCRIPT_OR_COMMENT_RE.lastIndex, tagEnd),
 			html.slice(tagEnd + 1, close.index),
 		);
 		pos = end;
