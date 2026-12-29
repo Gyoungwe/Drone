@@ -190,6 +190,28 @@ export const TRUSTED_PROVIDER_POLICIES: readonly TrustedProviderPolicy[] = [
 		issuer: "https://www.ebi.ac.uk",
 		audience: "https://www.ebi.ac.uk",
 	},
+	{
+		provider: "polite-email",
+		displayName: ["科研礼貌池联系邮箱", "Polite Pool Contact Email"],
+		method: "email",
+		allowedDeliveries: ["email_param", "env"],
+		defaultDelivery: "email_param",
+		allowedDomains: ["api.unpaywall.org", "api.crossref.org", "eutils.ncbi.nlm.nih.gov"],
+		allowedEnvKeys: ["USER_EMAIL"],
+		issuer: "https://api.crossref.org",
+		audience: "https://api.crossref.org",
+	},
+	{
+		provider: "crossref",
+		displayName: ["Crossref API", "Crossref API"],
+		method: "api_key",
+		allowedDeliveries: ["env", "header"],
+		defaultDelivery: "env",
+		allowedDomains: ["api.crossref.org"],
+		allowedEnvKeys: ["CROSSREF_API_KEY"],
+		issuer: "https://api.crossref.org",
+		audience: "https://api.crossref.org",
+	},
 ];
 
 const POLICY_BY_ID = new Map<string, TrustedProviderPolicy>();

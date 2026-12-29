@@ -67,9 +67,9 @@ export const SCIENCE_PROVIDERS: Readonly<Record<string, ScienceProviderSpec>> = 
 		delivery: "env",
 		envKeys: ["ALPHAGENOME_API_KEY"],
 		required: true,
-		keyGuideUrl: "https://deepmind.google.com/science/alphagenome",
+		keyGuideUrl: "https://alphagenome.google/api",
 		privacyNote:
-			"仅需要模型服务的命令必填；storage.googleapis.com 公共文件下载禁止转交此密钥，公开数据源不共享授权。",
+			"仅限非商业科研用途（非临床诊断，条款见 https://alphagenome.google/terms）；仅向 gdmscience.googleapis.com 注入，禁止向 storage.googleapis.com 公共文件下载转交此密钥。",
 	},
 	openfda: {
 		id: "openfda",
@@ -146,6 +146,30 @@ export const SCIENCE_PROVIDERS: Readonly<Record<string, ScienceProviderSpec>> = 
 		required: false,
 		keyGuideUrl: "https://www.ebi.ac.uk/Tools/webservices/",
 		privacyNote: "仅在调用 EBI 异步序列服务且经用户明确同意时向 www.ebi.ac.uk 提交联系邮箱。",
+	},
+	"polite-email": {
+		id: "polite-email",
+		provider: "polite-email",
+		displayName: ["科研礼貌池联系邮箱", "Polite Pool Contact Email"],
+		domains: ["api.unpaywall.org", "api.crossref.org", "eutils.ncbi.nlm.nih.gov"],
+		method: "email",
+		delivery: "email_param",
+		envKeys: ["USER_EMAIL"],
+		required: false,
+		keyGuideUrl: "https://api.crossref.org/swagger-ui/index.html",
+		privacyNote: "非密钥联系邮箱，仅向 Unpaywall、CrossRef 与 NCBI 礼貌池请求附带，用于提升公共 API 稳定性。",
+	},
+	crossref: {
+		id: "crossref",
+		provider: "crossref",
+		displayName: ["Crossref API", "Crossref API"],
+		domains: ["api.crossref.org"],
+		method: "api_key",
+		delivery: "env",
+		envKeys: ["CROSSREF_API_KEY"],
+		required: false,
+		keyGuideUrl: "https://www.crossref.org/services/metadata-delivery/plus-service/",
+		privacyNote: "可选密钥，仅向 api.crossref.org 注入，用于引文核验的高配额 Crossref Metadata Plus 检索。",
 	},
 };
 

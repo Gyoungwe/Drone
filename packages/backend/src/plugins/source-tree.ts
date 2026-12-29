@@ -32,6 +32,46 @@ export const DEFAULT_SOURCE_TREE_LIMITS: Required<SourceTreeLimits> = {
 const PROTO_SEGMENT_RE = /^(?:__proto__|constructor|prototype)$/iu;
 const DRIVE_PREFIX_RE = /^[A-Za-z]:/u;
 const ENCODED_UNSAFE_RE = /(?:%2f|%5c|%00|%25(?:2f|5c|00|2e))/iu;
+const IGNORED_SOURCE_NAMES = new Set(["__pycache__", ".ds_store"]);
+const IGNORED_SOURCE_EXT_RE = /\.(?:pyc|pyo)$/iu;
+const LICENSE_TEXT_RULES: ReadonlyArray<readonly [RegExp, string]> = [
+	[/\bapache\s+license\b[\s\S]{0,120}\bversion\s+2\.0\b|\bapache-2\.0\b/iu, "Apache-2.0"],
+	[/\bmit\s+license\b|permission is hereby granted,\s*free of charge/iu, "MIT"],
+	[/\bgnu\s+general\s+public\s+license\b[\s\S]{0,80}\bversion\s+3\b/iu, "GPL-3.0"],
+	[/\bgnu\s+general\s+public\s+license\b[\s\S]{0,80}\bversion\s+2\b/iu, "GPL-2.0"],
+	[/\bmozilla\s+public\s+license\b[\s\S]{0,80}\bversion\s+2\.0\b|\bmpl-2\.0\b/iu, "MPL-2.0"],
+	[/\bisc\s+license\b/iu, "ISC"],
+	[/\bbsd\s+3-clause\b|neither the name of/iu, "BSD-3-Clause"],
+	[/\bbsd\s+2-clause\b/iu, "BSD-2-Clause"],
+];
+const LICENSE_CANDIDATE_FILES = ["LICENSE", "LICENSE.md", "LICENSE.txt", "COPYING", "SKILL_LICENSES.md"];
+
+export const isIgnoredSourceEntry = (name: string): boolean =>
+	IGNORED_SOURCE_NAMES.has(name.toLowerCase()) || IGNORED_SOURCE_EXT_RE.test(name);
+
+export const isIgnoredSourcePath = (relPath: string): boolean =>
+	relPath.split("/").some((seg) => isIgnoredSourceEntry(seg));
+
+export function detectSpdxLicenseFromText(rawText: string): string | null {
+	const sample = rawText.slice(0, 4096);
+	for (const [pattern, spdx] of LICENSE_TEXT_RULES) if (pattern.test(sample)) return spdx;
+	return null;
+}
+
+export function detectLicenseFromTree(
+	files: ReadonlyMap<string, { readonly content: Buffer }>,
+): string | null {
+	const byLower = new Map<string, { readonly content: Buffer }>();
+	for (const [k, v] of files) byLower.set(k.toLowerCase(), v);
+	for (const candidate of LICENSE_CANDIDATE_FILES) {
+		const entry = files.get(candidate) ?? byLower.get(candidate.toLowerCase());
+		const detected = entry
+			? detectSpdxLicenseFromText(entry.content.subarray(0, 4096).toString("utf8"))
+			: null;
+		if (detected) return detected;
+	}
+	return null;
+}
 
 function decodeSegmentSafely(seg: string): string {
 	let cur = seg;
@@ -101,25 +141,24 @@ export function validateSourceTreeEntries(
 	limits?: SourceTreeLimits,
 ): readonly SafeSourceFile[] {
 	const cfg = { ...DEFAULT_SOURCE_TREE_LIMITS, ...limits };
-	if (entries.length > cfg.maxFiles) {
-		throw new NshHostError("BUNDLE_TOO_LARGE", `Plugin file count exceeds limit (${cfg.maxFiles})`);
-	}
 	const seenLower = new Map<string, string>();
 	const out: SafeSourceFile[] = [];
 	let totalBytes = 0;
 
 	for (const entry of entries) {
 		const rel = assertSafeTreeRelativePath(entry.relativePath, cfg.maxDepth);
+		if (isIgnoredSourcePath(rel)) continue;
+		if (out.length >= cfg.maxFiles) {
+			throw new NshHostError("BUNDLE_TOO_LARGE", `Plugin file count exceeds limit (${cfg.maxFiles})`);
+		}
 		const lower = rel.toLowerCase();
 		const prev = seenLower.get(lower);
-		if (prev) {
+		if (prev)
 			throw new NshHostError(
 				"CASE_COLLISION",
 				`Case-insensitive path collision between "${prev}" and "${rel}"`,
 			);
-		}
 		seenLower.set(lower, rel);
-
 		const sizeBytes = entry.content.byteLength;
 		if (sizeBytes > cfg.maxFileBytes) {
 			throw new NshHostError(
@@ -134,14 +173,8 @@ export function validateSourceTreeEntries(
 				`Plugin total size exceeds limit (${cfg.maxTotalBytes} bytes)`,
 			);
 		}
-		out.push({
-			relativePath: rel,
-			content: entry.content,
-			sizeBytes,
-			sha256: sha256Hex(entry.content),
-		});
+		out.push({ relativePath: rel, content: entry.content, sizeBytes, sha256: sha256Hex(entry.content) });
 	}
-
 	return out.sort((a, b) => a.relativePath.localeCompare(b.relativePath));
 }
 
@@ -152,12 +185,8 @@ async function readRegularFileBounded(filePath: string, maxBytes: number): Promi
 	);
 	try {
 		const stat = await handle.stat();
-		if (!stat.isFile()) {
-			throw new NshHostError("INVALID_PATH", `Refused non-regular file: ${filePath}`);
-		}
-		if (stat.nlink > 1) {
-			throw new NshHostError("INVALID_PATH", `Refused hardlinked file: ${filePath}`);
-		}
+		if (!stat.isFile()) throw new NshHostError("INVALID_PATH", `Refused non-regular file: ${filePath}`);
+		if (stat.nlink > 1) throw new NshHostError("INVALID_PATH", `Refused hardlinked file: ${filePath}`);
 		if (stat.size > maxBytes) {
 			throw new NshHostError("BUNDLE_TOO_LARGE", `File exceeds max allowed bytes (${maxBytes})`);
 		}
@@ -209,6 +238,7 @@ export async function readSafeSourceTree(
 			if (entry.isSymbolicLink() || (!entry.isDirectory() && !entry.isFile())) {
 				throw new NshHostError("INVALID_PATH", `Refused symlink or special file: ${prefix}${entry.name}`);
 			}
+			if (isIgnoredSourceEntry(entry.name)) continue;
 			const rel = assertSafeTreeRelativePath(`${prefix}${entry.name}`, cfg.maxDepth);
 			if (entry.isDirectory()) {
 				const lowerDir = rel.toLowerCase();
@@ -238,6 +268,7 @@ export async function copyStaticSnapshot(files: readonly SafeSourceFile[], destD
 	await mkdir(destDir, { recursive: true, mode: 0o700 });
 	for (const file of files) {
 		const rel = assertSafeTreeRelativePath(file.relativePath);
+		if (isIgnoredSourcePath(rel)) continue;
 		const target = join(destDir, rel);
 		await mkdir(dirname(target), { recursive: true, mode: 0o700 });
 		await writeFile(target, file.content, { mode: 0o600 });

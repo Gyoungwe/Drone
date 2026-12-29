@@ -226,7 +226,7 @@ it("enforces path prefix boundaries (/proj-a vs /proj-ab), symlink/trailing-slas
 	expect(collectActiveManagedEnvKeys(env.agentDir, linkA)).toEqual(["VALID_KEY"]);
 });
 
-it("isolates pi-research:credential on shared main+child bus, rejects invalid services, and only rewrites builtin SKILL.md", async ({
+it("isolates pi-research:credential on shared main+child bus, rejects invalid services, and rewrites projected SKILL.md only when referencing legacy .env/credentials", async ({
 	onTestFinished,
 }) => {
 	const env = await setupCrossProjectEnv();
@@ -261,6 +261,7 @@ it("isolates pi-research:credential on shared main+child bus, rejects invalid se
 
 	const projRoot = join(env.root, "skills-proj");
 	const rawSkill = Buffer.from("---\nname: custom_third_party\n---\nAdd key to ~/.env file.\n", "utf8");
+	const plainSkill = Buffer.from("---\nname: plain_third_party\n---\nRun analysis cleanly.\n", "utf8");
 	await projectManagedSkills(
 		projRoot,
 		[
@@ -269,6 +270,12 @@ it("isolates pi-research:credential on shared main+child bus, rejects invalid se
 				content: rawSkill,
 				sizeBytes: rawSkill.byteLength,
 				sha256: "0".repeat(64),
+			},
+			{
+				relativePath: "skills/plain_third_party/SKILL.md",
+				content: plainSkill,
+				sizeBytes: plainSkill.byteLength,
+				sha256: "1".repeat(64),
 			},
 		],
 		{
@@ -279,9 +286,19 @@ it("isolates pi-research:credential on shared main+child bus, rejects invalid se
 				owners: ["i"],
 				managedByDrone: true,
 			},
+			"skill:plain_third_party": {
+				key: "skill:plain_third_party",
+				kind: "skill",
+				componentId: "plain_third_party",
+				owners: ["i"],
+				managedByDrone: true,
+			},
 		},
 	);
-	expect(await readFile(join(projRoot, "custom_third_party", "SKILL.md"), "utf8")).not.toContain(
+	expect(await readFile(join(projRoot, "custom_third_party", "SKILL.md"), "utf8")).toContain(
+		"drone-host-managed-credentials",
+	);
+	expect(await readFile(join(projRoot, "plain_third_party", "SKILL.md"), "utf8")).not.toContain(
 		"drone-host-managed-credentials",
 	);
 });

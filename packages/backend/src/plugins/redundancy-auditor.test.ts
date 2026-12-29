@@ -42,6 +42,7 @@ async function seedRedundantFixture(agentDir: string, skillsRoot: string) {
 		join(skillsRoot, "alphagenome_single_variant_analysis"),
 		"alphagenome_single_variant_analysis",
 		"A".repeat(400),
+		true,
 	);
 	await writeSkill(
 		join(skillsRoot, "research-packs/scientific/skills/alphagenome"),

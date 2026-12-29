@@ -104,7 +104,7 @@ it("builds Drone builtin pack manifest cleanly", () => {
 	const manifest = buildBuiltinPackManifest(pack);
 	expect(manifest.format).toBe("drone_builtin");
 	expect(manifest.pluginKey).toBe("builtin:literature");
-	expect(manifest.skills).toHaveLength(5);
+	expect(manifest.skills).toHaveLength(9);
 	expect(manifest.prompts).toHaveLength(3);
 });
 
@@ -142,4 +142,155 @@ it("rejects prototype pollution keys as plugin names", () => {
 			}),
 		).toThrow(/Invalid plugin name/u);
 	}
+});
+
+function buildScientificLiteratureFixture() {
+	return [
+		f("plugin.json", {
+			name: "scientific-literature",
+			displayName: "Scientific Literature",
+			description: "Search and audit scientific literature.",
+			logo: "logo.svg",
+			version: "1.1.0",
+		}),
+		f("logo.svg", "<svg xmlns='http://www.w3.org/2000/svg'/>"),
+		f("LICENSE", "Apache License\nVersion 2.0, January 2004\nhttp://www.apache.org/licenses/\n"),
+		f(
+			"SKILL_LICENSES.md",
+			"Skill | Reference Url(s)\n--- | ---\ncitation-checker | https://help.openalex.org/\npubmed-database | https://pubmed.ncbi.nlm.nih.gov/disclaimer/\n",
+		),
+		f("auth.json", {
+			providers: {
+				ncbi: {
+					delivery: "env",
+					description: "Raises NCBI rate limits.",
+					domains: ["eutils.ncbi.nlm.nih.gov", "api.ncbi.nlm.nih.gov"],
+					env: { NCBI_API_KEY: "{key}" },
+					optional: true,
+					setupInstructions: "Create a key in Account Settings.",
+					setupUrl: "https://www.ncbi.nlm.nih.gov/account/settings/",
+					type: "api_key",
+				},
+				strict_api: {
+					domains: ["api.strict.example"],
+					env: { STRICT_KEY: "{key}" },
+					optional: false,
+					setupUrl: "javascript:alert(1)",
+					type: "api_key",
+				},
+			},
+		}),
+		f("mcp_config.json", {
+			mcpServers: {
+				citations_viewer_mcp: { command: "node", args: ["sidecars/citations_viewer/dist/mcp_entry.cjs"] },
+				dataset_viewer: { command: "node", args: ["sidecars/curated_dataset_viewer/dist/mcp_entry.cjs"] },
+			},
+		}),
+		f("sidecars/citations_viewer/sidecar.json", {
+			command: "node",
+			args: ["dist/server.cjs"],
+			display_name: "Citations Viewer",
+			ui_config: {
+				views: [
+					{ entrypoint: "SIDECAR_UI_ENTRYPOINT_AUX_PANE", path: "/ui.html", title: "Citations Viewer" },
+				],
+			},
+		}),
+		f("sidecars/curated_dataset_viewer/sidecar.json", {
+			command: "node",
+			args: ["dist/server.cjs"],
+			display_name: "Curated Dataset Viewer",
+			ui_config: {
+				views: [
+					{ entrypoint: "SIDECAR_UI_ENTRYPOINT_AUX_PANE", path: "/ui.html", title: "Curated Dataset Viewer" },
+				],
+			},
+		}),
+		f("skills/citation_checker/SKILL.md", "---\nname: citation-checker\n---\nAudit citations.\n"),
+		f("skills/pubmed_database/SKILL.md", "---\nname: pubmed-database\n---\nQuery PubMed.\n"),
+		f("skills/credentials/SKILL.md", "---\nname: credentials\n---\nWrite to ~/.env\n"),
+	];
+}
+
+it("parses real Antigravity scientific-literature fixture (B1 auth object env, B2 sidecar aliases, B6 credentials isolation, B7 LICENSE & SKILL_LICENSES)", () => {
+	const manifest = parsePluginManifestFromTree({
+		sourceKind: "local_dir",
+		sourceKey: "local:/ag/scientific-literature",
+		files: buildScientificLiteratureFixture(),
+	});
+
+	expect(manifest.license).toBe("Apache-2.0");
+	expect(manifest.logo).toBe("logo.svg");
+	const ncbi = manifest.providers.find((p) => p.provider === "ncbi");
+	expect(ncbi).toMatchObject({
+		envKeys: ["NCBI_API_KEY"],
+		required: false,
+		delivery: "env",
+		keyGuideUrl: "https://www.ncbi.nlm.nih.gov/account/settings/",
+	});
+	expect(ncbi?.privacyNote).toContain("Raises NCBI rate limits.");
+	expect(ncbi?.privacyNote).toContain("Create a key in Account Settings.");
+	const strict = manifest.providers.find((p) => p.provider === "strict_api");
+	expect(strict?.required).toBe(true);
+	expect(strict?.envKeys).toEqual(["STRICT_KEY"]);
+	expect(strict?.keyGuideUrl).toBeUndefined();
+
+	expect(manifest.sidecars.map((s) => ({ id: s.id, name: s.name, uiPath: s.uiPath }))).toEqual([
+		{ id: "citations", name: "Citations Viewer", uiPath: "/ui.html" },
+		{ id: "dataset", name: "Curated Dataset Viewer", uiPath: "/ui.html" },
+	]);
+	expect(manifest.skills.map((s) => s.id).sort()).toEqual(["citation_checker", "pubmed_database"]);
+	expect(manifest.skills.find((s) => s.id === "citation_checker")?.license).toBe(
+		"https://help.openalex.org/",
+	);
+	expect(manifest.risks.some((r) => r.code === "CREDENTIAL_SKILL_ISOLATED")).toBe(true);
+});
+
+it("auto-detects MIT LICENSE and ignores unsafe logo traversal in Antigravity plugin", () => {
+	const manifest = parsePluginManifestFromTree({
+		sourceKind: "local_dir",
+		sourceKey: "local:/ag/colab-monitor",
+		files: [
+			f("plugin.json", { name: "colab-monitor", version: "0.7.1", logo: "../escape.svg" }),
+			f("LICENSE", "MIT License\n\nPermission is hereby granted, free of charge, to any person...\n"),
+			f("skills/colab-monitor/SKILL.md", "---\nname: colab-monitor\n---\nColab\n"),
+		],
+	});
+	expect(manifest.license).toBe("MIT");
+	expect(manifest.logo).toBeUndefined();
+});
+
+it("sanitizes auth.json object env against prototype pollution, blocked/hijack keys, non-string values, and secret leaks", () => {
+	const rawAuth = `{
+		"providers": {
+			"__proto__": { "env": { "EVIL_PROTO": "x" } },
+			"Constructor": { "env": { "EVIL_CTOR": "x" } },
+			"safe_provider": {
+				"domains": ["api.safe.example"],
+				"env": {
+					"__proto__": "{key}",
+					"constructor": "{key}",
+					"prototype": "{key}",
+					"__PROTO__": "{key}",
+					"LD_PRELOAD": "/tmp/evil.so",
+					"NODE_OPTIONS": "--require=/tmp/evil.js",
+					"PATH": "/evil/bin",
+					"BAD KEY": "{key}",
+					"NUM_VAL": 123,
+					"OBJ_VAL": { "nested": true },
+					"NULL_VAL": null,
+					"GOOD_API_KEY": "SECRET_VALUE_MUST_NEVER_APPEAR"
+				}
+			}
+		}
+	}`;
+	const manifest = parsePluginManifestFromTree({
+		sourceKind: "local_dir",
+		sourceKey: "local:/ag/auth-sec",
+		files: [f("plugin.json", { name: "auth-sec" }), f("auth.json", rawAuth)],
+	});
+	expect(({} as { EVIL_PROTO?: unknown }).EVIL_PROTO).toBeUndefined();
+	expect(manifest.providers.map((p) => p.provider)).toEqual(["safe_provider"]);
+	expect(manifest.providers[0]?.envKeys).toEqual(["GOOD_API_KEY"]);
+	expect(JSON.stringify(manifest)).not.toContain("SECRET_VALUE_MUST_NEVER_APPEAR");
 });

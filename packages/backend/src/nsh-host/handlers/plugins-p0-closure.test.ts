@@ -90,8 +90,8 @@ it("P0-1: fetches/caches builtin science pack, projects skills, reads SKILL.md, 
 		previewDigest: preview.previewDigest,
 	})) as PluginsInstallResult;
 
-	// Fetcher called once per skill (5 skills); install hit cache!
-	expect(fetcher).toHaveBeenCalledTimes(5);
+	// Fetcher called once per skill (9 skills); install hit cache!
+	expect(fetcher).toHaveBeenCalledTimes(9);
 	// Managed skill projected to <agentDir>/skills/<id>/SKILL.md
 	expect(await readFile(join(agentDir, "skills", "literature_search_arxiv", "SKILL.md"), "utf8")).toContain(
 		"# Official literature_search_arxiv",

@@ -12,9 +12,9 @@ export const SCIENCE_SKILLS_REPO = "google-deepmind/science-skills";
 export const SCIENCE_SKILLS_DEFAULT_REF = "main";
 export const SCIENCE_SKILLS_BASELINE_COMMIT = "370f8f33";
 export const SCIENCE_SKILLS_COMMIT = SCIENCE_SKILLS_BASELINE_COMMIT;
-export const SCIENCE_CATALOG_REVISION = `drone-science-packs@2026-12-28+${SCIENCE_SKILLS_COMMIT}`;
+export const SCIENCE_CATALOG_REVISION = `drone-science-packs@2026-12-29+${SCIENCE_SKILLS_COMMIT}`;
 
-/** 3 skills in google-deepmind/science-skills@370f8f33 excluded from the 6 primary packs. */
+/** 3 skills in google-deepmind/science-skills excluded from the 6 primary packs. */
 export const ISOLATED_SCIENCE_SKILLS = {
 	credentials: {
 		reason: "isolated_host_account_wizard",
@@ -22,6 +22,15 @@ export const ISOLATED_SCIENCE_SKILLS = {
 	},
 	predictingthepast: { reason: "standalone_skill_catalog", note: "保留在单技能目录，避免无关首装。" },
 	workflow_skill_creator: { reason: "standalone_skill_catalog", note: "保留在单技能目录，避免无关首装。" },
+} as const;
+
+/** Legacy skills superseded by upgraded Antigravity 1.1.0 parity skills. */
+export const RETIRED_SCIENCE_SKILLS = {
+	alphagenome_single_variant_analysis: {
+		supersededBy: "alphagenome_model",
+		reason: "superseded_by_alphagenome_v2_sdk",
+		note: "已被 AlphaGenome v2 SDK 技能 alphagenome_model 取代，升级后可归档清理。",
+	},
 } as const;
 
 export interface SciencePackMcpDef {
@@ -114,8 +123,8 @@ export const SCIENCE_PACKS: readonly SciencePackDefinition[] = [
 			"检索论文、追踪预印本与正式版关系，逐条核对稿件中的引文依据。",
 			"Find papers, trace preprint-to-publication versions, and audit manuscript citations.",
 		],
-		sourcesSummary: "PubMed · Europe PMC · OpenAlex · arXiv · bioRxiv",
-		version: "1.0.0",
+		sourcesSummary: "PubMed · Europe PMC · OpenAlex · arXiv · bioRxiv · Citation Checker",
+		version: "1.1.0",
 		license: "Apache-2.0 (code) / CC-BY-4.0 (docs)",
 		commands: [
 			{
@@ -127,10 +136,19 @@ export const SCIENCE_PACKS: readonly SciencePackDefinition[] = [
 					"literature_search_openalex",
 					"literature_search_arxiv",
 					"literature_search_biorxiv",
+					"paper_finder",
 				],
 			},
-			{ name: "/citation-audit", task: ["核对引文", "Citation audit"], skillIds: ["pubmed_database"] },
-			{ name: "/doi-check", task: ["核对 DOI", "DOI check"], skillIds: ["literature_search_openalex"] },
+			{
+				name: "/citation-audit",
+				task: ["核对引文", "Citation audit"],
+				skillIds: ["citation_checker", "citation_check_viewer", "pubmed_database"],
+			},
+			{
+				name: "/doi-check",
+				task: ["核对 DOI", "DOI check"],
+				skillIds: ["literature_search_openalex", "paper_finder"],
+			},
 		],
 		skills: [
 			"pubmed_database",
@@ -138,6 +156,10 @@ export const SCIENCE_PACKS: readonly SciencePackDefinition[] = [
 			"literature_search_openalex",
 			"literature_search_arxiv",
 			"literature_search_biorxiv",
+			"citation_checker",
+			"citation_check_viewer",
+			"paper_finder",
+			"paper_processing",
 		],
 		providerIds: ["ncbi", "openalex"],
 		mcpServers: [CITATIONS_MCP],
@@ -153,7 +175,7 @@ export const SCIENCE_PACKS: readonly SciencePackDefinition[] = [
 			"Compare variant annotations, regulatory elements, and observed tissue expression.",
 		],
 		sourcesSummary: "ClinVar · Ensembl · GTEx · gnomAD · AlphaGenome",
-		version: "1.0.0",
+		version: "1.1.0",
 		license: "Apache-2.0 (code) / CC-BY-4.0 (docs)",
 		commands: [
 			{
@@ -164,7 +186,11 @@ export const SCIENCE_PACKS: readonly SciencePackDefinition[] = [
 			{
 				name: "/atlas",
 				task: ["查看图谱", "Atlas"],
-				skillIds: ["alphagenome_atlas_website_links", "alphagenome_variant_impact_score"],
+				skillIds: [
+					"alphagenome_model",
+					"alphagenome_atlas_website_links",
+					"alphagenome_variant_impact_score",
+				],
 				requiresProvider: "alphagenome",
 			},
 			{
@@ -174,8 +200,8 @@ export const SCIENCE_PACKS: readonly SciencePackDefinition[] = [
 			},
 		],
 		skills: [
+			"alphagenome_model",
 			"alphagenome_atlas_website_links",
-			"alphagenome_single_variant_analysis",
 			"alphagenome_variant_impact_score",
 			"clinvar_database",
 			"dbsnp_database",
@@ -241,7 +267,7 @@ export const SCIENCE_PACKS: readonly SciencePackDefinition[] = [
 			"Compare clinical trial endpoints, drug labels, safety reports, and pathways.",
 		],
 		sourcesSummary: "ClinicalTrials.gov · openFDA · Open Targets · Reactome",
-		version: "1.0.0",
+		version: "1.1.0",
 		license: "Apache-2.0 (code) / CC-BY-4.0 (docs)",
 		commands: [
 			{ name: "/trial-compare", task: ["比较试验", "Trial compare"], skillIds: ["clinical_trials_database"] },
@@ -320,14 +346,22 @@ export const SCIENCE_PACKS: readonly SciencePackDefinition[] = [
 			"整理 CSV 数据字典、审阅缺失值与单位冲突，汇总环境清单与集群作业回执。",
 			"Curate CSV dictionaries, audit missing values and unit conflicts, and review run receipts.",
 		],
-		sourcesSummary: "CSV · Python · R · HPC · Colab",
-		version: "1.0.0",
+		sourcesSummary: "CSV · Dataset Curator · Ontologies · Python · R · HPC",
+		version: "1.1.0",
 		license: "Apache-2.0 (code) / CC-BY-4.0 (docs)",
 		commands: [
 			{
 				name: "/dataset-curate",
 				task: ["整理数据集", "Dataset curate"],
-				skillIds: ["embl_ebi_ols", "quickgo_database"],
+				skillIds: [
+					"dataset_curator",
+					"curated_dataset_viewer",
+					"paper_processing",
+					"map_ncbi_taxonomy",
+					"map_uberon",
+					"embl_ebi_ols",
+					"quickgo_database",
+				],
 			},
 			{ name: "/runtime-check", task: ["检查环境", "Runtime check"], skillIds: ["uv"] },
 			{ name: "/run-receipt", task: ["读取作业回执", "Run receipt"] },
@@ -338,6 +372,11 @@ export const SCIENCE_PACKS: readonly SciencePackDefinition[] = [
 			"protein_sequence_similarity_search",
 			"embl_ebi_ols",
 			"quickgo_database",
+			"dataset_curator",
+			"curated_dataset_viewer",
+			"paper_processing",
+			"map_ncbi_taxonomy",
+			"map_uberon",
 			"uv",
 		],
 		providerIds: ["ncbi-compute", "ebi-contact"],

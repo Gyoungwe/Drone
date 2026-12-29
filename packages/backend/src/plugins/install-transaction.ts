@@ -219,12 +219,17 @@ export class PluginInstallTransactionManager {
 		const nextOwners = this.store.read().componentOwners;
 		try {
 			await projectManagedSkills(projectionRoot, input.files, nextOwners);
+			const pluginDataDir =
+				/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/u.test(installId) && !installId.includes("..")
+					? join(this.store.rootDir, "data", installId)
+					: undefined;
 			await syncPluginMcpServersOnInstall(
 				this.agentDir,
 				input.manifest,
 				input.scope,
 				input.projectCwd,
 				nextOwners,
+				{ revisionDir, ...(pluginDataDir ? { pluginDataDir } : {}) },
 			);
 		} catch (err) {
 			this.store.writeLocked({ plugins: current.plugins, componentOwners: current.componentOwners });

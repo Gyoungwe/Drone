@@ -59,6 +59,21 @@ describe("domain table", () => {
 	it("drives the rule layer with the shared ids", () => {
 		expect(ruleHint("帮我做单细胞聚类")?.domains).toEqual(["single-cell-omics"]);
 		expect(ruleHint("把结果存进 Obsidian 知识库")?.domains).toEqual(["knowledge-base"]);
+		expect(ruleHint("Use AlphaGenome to score chr11:5226929:C>T and check GTEx eQTLs")?.domains).toContain(
+			"genomics",
+		);
+		expect(ruleHint("Check ClinVar, gnomAD, dbSNP, JASPAR, and Uberon taxonomy")?.domains).toContain(
+			"genomics",
+		);
+		expect(
+			ruleHint("Search OpenAlex, bioRxiv, Europe PMC and run paper-finder for fulltext")?.domains,
+		).toContain("literature-web");
+		expect(ruleHint("帮我做一下DOI核验")?.domains).toContain("literature-web");
+		expect(ruleHint("帮我做文献数据策展与结构化抽取并校验 provenance")?.domains).toContain("data-compute");
+		expect(ruleHint("Run dataset curation and extract a structured dataset")?.domains).toContain(
+			"data-compute",
+		);
+		expect(ruleHint("查一下 openFDA 药物不良反应和 OpenTargets 靶点")?.domains).toContain("imaging-medical");
 	});
 });
 

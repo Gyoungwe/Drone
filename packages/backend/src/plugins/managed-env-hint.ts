@@ -4,7 +4,7 @@ import { isBlockedEnvKey } from "../nsh-host/handlers/settings-guards";
 import { GrantService } from "./grant-service";
 import { canonicalizeProviderId, getTrustedProvider } from "./provider-registry";
 import { PluginRegistryStore } from "./registry";
-import { SCIENCE_PACKS } from "./science-packs";
+import { ISOLATED_SCIENCE_SKILLS } from "./science-packs";
 import { isHijackEnvKey } from "./secret-injector";
 import {
 	getHostPluginSecurityContext,
@@ -13,20 +13,40 @@ import {
 } from "./session-skill-env";
 import type { SafeSourceFile } from "./source-tree";
 
-const BUILTIN_SCIENCE_SKILL_IDS = new Set(SCIENCE_PACKS.flatMap((pack) => pack.skills));
+/** Skills quarantined and replaced by Drone's host-managed credential store (never projected, even on local AG imports). */
+export const ISOLATED_CREDENTIAL_SKILL_IDS: ReadonlySet<string> = new Set(
+	Object.entries(ISOLATED_SCIENCE_SKILLS)
+		.filter(([, meta]) => meta.reason === "isolated_host_account_wizard")
+		.map(([id]) => id.toLowerCase()),
+);
+
+export function isIsolatedCredentialSkill(skillId: string): boolean {
+	const clean = skillId
+		.trim()
+		.toLowerCase()
+		.replaceAll("\\", "/")
+		.replaceAll(/^\/+|\/+$/gu, "");
+	if (!clean) return false;
+	return clean.split("/").some((seg) => {
+		const norm = seg.replaceAll("-", "_");
+		return ISOLATED_CREDENTIAL_SKILL_IDS.has(norm) || /^_*credentials_*$/u.test(norm);
+	});
+}
+
 const DRONE_CREDENTIALS_NOTICE_MARKER = "<!-- drone-host-managed-credentials -->";
 const LEGACY_CREDENTIALS_HINT_RE =
-	/~\/\.env|\bcredentials\s+skill\b|safe\s+credentials\s+protocol|\b\.env\s+file\b/iu;
+	/~\/\.env|\$HOME\\\.env|`?credentials`?\s+skill\b|safe\s+credentials\s+protocol|`?\.env`?\s+file\b|via\s+`?credentials`?\b/iu;
 const FRONTMATTER_PREFIX_RE = /^\uFEFF?---\r?\n[\s\S]*?\r?\n---\r?\n?/u;
+const SKILL_MD_PATH_RE = /(?:^|\/)SKILL\.md$/u;
 const DRONE_CREDENTIALS_NOTICE = [
 	DRONE_CREDENTIALS_NOTICE_MARKER,
 	"> **Drone Host-Managed Credentials:** API keys configured in Drone Plugin Accounts are automatically injected into `bash` child processes as environment variables. Do **NOT** look for the quarantined `credentials` skill, do **NOT** read or edit `~/.env`, and do **NOT** ask the user to paste plaintext keys. Run this skill's CLI scripts directly.",
 	"",
 ].join("\n");
 
-/** Prepends a Drone host-managed credentials notice to projected builtin science `SKILL.md` files referencing `~/.env` or the quarantined `credentials` skill. */
+/** Prepends a Drone host-managed credentials notice to any projected skill `SKILL.md` referencing `~/.env` or the quarantined `credentials` skill. */
 export function withManagedCredentialsNotice(skillId: string, file: SafeSourceFile): SafeSourceFile {
-	if (!BUILTIN_SCIENCE_SKILL_IDS.has(skillId) || file.relativePath !== "SKILL.md") return file;
+	if (!skillId.trim() || !SKILL_MD_PATH_RE.test(file.relativePath)) return file;
 	const text = file.content.toString("utf8");
 	if (text.includes(DRONE_CREDENTIALS_NOTICE_MARKER) || !LEGACY_CREDENTIALS_HINT_RE.test(text)) {
 		return file;
