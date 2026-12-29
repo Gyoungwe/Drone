@@ -97,8 +97,12 @@ export function mergeBudgetMaxTrigger(
 	getMaxTriggerTokens: (() => number | null | undefined) | undefined,
 ): CompactionBudgetOptions | undefined {
 	if (!getMaxTriggerTokens || budget?.maxTriggerTokens !== undefined) return budget;
-	const dynamicCap = getMaxTriggerTokens();
-	return dynamicCap !== undefined ? { ...budget, maxTriggerTokens: dynamicCap } : budget;
+	try {
+		const dynamicCap = getMaxTriggerTokens();
+		return dynamicCap !== undefined ? { ...budget, maxTriggerTokens: dynamicCap } : budget;
+	} catch {
+		return budget;
+	}
 }
 
 function modelContextOf(ctx: ExtensionContext): CompactionSoftCapModelContext | undefined {

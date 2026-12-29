@@ -1,10 +1,19 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createEventBus, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { DEFAULT_EVAP_CONFIG, type EvapConfig } from "@gyoungwe/drone-contracts";
+import { DEFAULT_EVAP_CONFIG, type EvapConfig, evapConfigFile } from "@gyoungwe/drone-contracts";
 import { describe, expect, it, vi } from "vitest";
 import { registerCompactionGuard } from "../compaction/guard.ts";
+import { readCompactionMaxTriggerTokens } from "../evaporation/config.ts";
 import { registerEvapExtension } from "../evaporation/extension.ts";
 import { registerTurnContext, TURN_CONTEXT_CUSTOM_TYPE } from "../turn-context/index.ts";
-import { getBudgetCoordinator, resolveCoordinatedThresholds, sampleContextBudget } from "./sampler.ts";
+import {
+	getBudgetCoordinator,
+	mergeBudgetMaxTrigger,
+	resolveCoordinatedThresholds,
+	sampleContextBudget,
+} from "./sampler.ts";
 
 function makeMockCtx(opts: {
 	contextWindow?: number;
@@ -274,5 +283,41 @@ describe("SharedBudgetCoordinator cross-module coordination (turn-context & isol
 			tier: 2,
 		});
 		expect(getBudgetCoordinator(piA).consumeEvapSavings("same-sess")).toBeUndefined();
+	});
+});
+
+describe("Item #713: fail-safe compactionMaxTriggerTokens read & merge", () => {
+	it("returns null for missing/corrupted/non-object/dirty evaporation.json and catches throwing getter", () => {
+		const dir = mkdtempSync(join(tmpdir(), "sampler-evap-cap-"));
+		try {
+			expect(readCompactionMaxTriggerTokens(dir)).toBeNull();
+			const file = evapConfigFile(dir);
+			mkdirSync(join(dir, "drone"), { recursive: true });
+			for (const raw of [
+				"{",
+				"[]",
+				"null",
+				"123",
+				'"text"',
+				JSON.stringify({ compactionMaxTriggerTokens: "240000" }),
+				JSON.stringify({ compactionMaxTriggerTokens: -5 }),
+				JSON.stringify({ compactionMaxTriggerTokens: 10_000 }),
+				JSON.stringify({ compactionMaxTriggerTokens: 240_000.5 }),
+				JSON.stringify({ compactionMaxTriggerTokens: true }),
+			]) {
+				writeFileSync(file, raw, "utf8");
+				expect(readCompactionMaxTriggerTokens(dir)).toBeNull();
+			}
+			writeFileSync(file, JSON.stringify({ compactionMaxTriggerTokens: 320_000 }), "utf8");
+			expect(readCompactionMaxTriggerTokens(dir)).toBe(320_000);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+		const base = { env: {} };
+		expect(
+			mergeBudgetMaxTrigger(base, () => {
+				throw new Error("boom");
+			}),
+		).toBe(base);
 	});
 });

@@ -113,9 +113,11 @@ describe("Item #713: default full-window compaction & user-configurable soft cap
 describe("Item #713: explicit user/provider/env soft-cap overrides & fallback", () => {
 	it("applies user-configured caps (240K/400K/120K) on any window and falls back when cap >= natural trigger", () => {
 		for (const [window, cap] of [
+			[1_048_576, 32_000],
 			[1_048_576, 240_000],
 			[1_048_576, 400_000],
 			[200_000, 120_000],
+			[45_000, 32_000],
 		] as const) {
 			const res = computePercentageCompactionBudget(window, { maxTriggerTokens: cap, env: {} });
 			expect(res.softCapApplied).toBe(true);
@@ -125,14 +127,25 @@ describe("Item #713: explicit user/provider/env soft-cap overrides & fallback", 
 			expect(res.triggerTokens).toBeLessThan(res.emergencyTokens);
 			expect(res.emergencyTokens).toBeLessThanOrEqual(window);
 		}
-		// Cap larger than natural trigger on 200K safely falls back to real window
-		const aboveNatural = computePercentageCompactionBudget(200_000, { maxTriggerTokens: 500_000, env: {} });
-		expect(aboveNatural).toMatchObject({
-			softCapApplied: false,
-			triggerTokens: 160_000,
-			effectiveBudgetTokens: 200_000,
-		});
-		// Precedence: env > provider > option
+		// Caps >= natural trigger (500K on 200K, 2M on 1M, 32K on 32.7K) safely fall back to real window
+		for (const [window, cap, expectedTrigger] of [
+			[200_000, 500_000, 160_000],
+			[1_048_576, 2_000_000, 983_040],
+			[32_768, 32_000, 24_576],
+		] as const) {
+			const aboveNatural = computePercentageCompactionBudget(window, { maxTriggerTokens: cap, env: {} });
+			expect(aboveNatural).toMatchObject({
+				softCapApplied: false,
+				triggerTokens: expectedTrigger,
+				effectiveBudgetTokens: window,
+			});
+			expect(aboveNatural.warnTokens).toBeLessThan(aboveNatural.triggerTokens);
+			expect(aboveNatural.triggerTokens).toBeLessThan(aboveNatural.emergencyTokens);
+			expect(aboveNatural.emergencyTokens).toBeLessThanOrEqual(window);
+		}
+	});
+
+	it("enforces env > provider > option precedence and clamps low positive caps to 32K", () => {
 		const envWins = computePercentageCompactionBudget(1_048_576, {
 			model: { provider: "google-ai-ultra", modelId: "gemini-4-neon" },
 			providerMaxTriggerTokens: { "google-ai-ultra/gemini-4-neon": 225_000 },
@@ -147,7 +160,6 @@ describe("Item #713: explicit user/provider/env soft-cap overrides & fallback", 
 			env: {},
 		});
 		expect(providerWins.triggerTokens).toBe(225_000);
-		// Clamps low positive cap to MIN_SOFT_CAP_TRIGGER_TOKENS
 		expect(
 			computePercentageCompactionBudget(1_048_576, { maxTriggerTokens: 5_000, env: {} }).triggerTokens,
 		).toBe(MIN_SOFT_CAP_TRIGGER_TOKENS);
@@ -182,7 +194,10 @@ describe("Item #713: env disable flags, adversarial inputs & invariants", () => 
 			expect(res.warnTokens).toBeLessThan(res.triggerTokens);
 			expect(res.triggerTokens).toBeLessThan(res.emergencyTokens);
 		}
-		for (const badEnv of ["-100", "0.5", "240000.5", "abc", "Infinity", "-Infinity", "NaN", "1e6", ""]) {
+		const badEnvs = "-100,0.5,240000.5,100000px,9007199254740992,abc,Infinity,-Infinity,NaN,1e6,,   ".split(
+			",",
+		);
+		for (const badEnv of badEnvs) {
 			const res = computePercentageCompactionBudget(1_048_576, {
 				maxTriggerTokens: 300_000,
 				env: { [COMPACTION_MAX_TRIGGER_ENV]: badEnv },
@@ -190,8 +205,15 @@ describe("Item #713: env disable flags, adversarial inputs & invariants", () => 
 			expect(res.softCapApplied).toBe(true);
 			expect(res.triggerTokens).toBe(300_000);
 		}
+		expect(
+			computePercentageCompactionBudget(1_048_576, {
+				env: { [COMPACTION_MAX_TRIGGER_ENV]: "  240000  " },
+			}).triggerTokens,
+		).toBe(240_000);
 	});
+});
 
+describe("Item #713: extreme window invariants", () => {
 	it("enforces strict warn < trigger < emergency < contextWindow invariants on extreme bounds", () => {
 		for (const b of [
 			computePercentageCompactionBudget(1_048_576, { minReserveTokens: 1_048_575, env: {} }),

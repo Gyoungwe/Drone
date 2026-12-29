@@ -21,12 +21,22 @@ it("reads legacy flags, writes private settings only, and refuses corrupted data
 		expect(readChannelWatchEnabled(dir)).toBe(false);
 		expect(readContextManagerMode(dir)).toBe("off");
 		expect(readCompactionMaxTriggerTokens(dir)).toBeNull();
+		// Writing compactionMaxTriggerTokens before evaporation.json exists must preserve legacy contextEvaporation flags
+		writeCompactionMaxTriggerTokens(dir, 300_000);
+		expect(readCompactionMaxTriggerTokens(dir)).toBe(300_000);
+		expect(readContextManagerMode(dir)).toBe("off");
+		expect(readFileSync(shared, "utf8")).toEqual(raw);
 		writeChannelWatchEnabled(dir, true);
 		writeContextManagerMode(dir, "evaporation");
-		writeCompactionMaxTriggerTokens(dir, 300_000);
 		expect(readChannelWatchEnabled(dir)).toBe(true);
 		expect(readContextManagerMode(dir)).toBe("evaporation");
 		expect(readCompactionMaxTriggerTokens(dir)).toBe(300_000);
+		writeCompactionMaxTriggerTokens(dir, 0);
+		expect(readCompactionMaxTriggerTokens(dir)).toBeNull();
+		writeCompactionMaxTriggerTokens(dir, 32_000);
+		expect(readCompactionMaxTriggerTokens(dir)).toBe(32_000);
+		writeCompactionMaxTriggerTokens(dir, 2_000_000);
+		expect(readCompactionMaxTriggerTokens(dir)).toBe(2_000_000);
 		writeCompactionMaxTriggerTokens(dir, null);
 		expect(readCompactionMaxTriggerTokens(dir)).toBeNull();
 		expect(() => writeCompactionMaxTriggerTokens(dir, 10_000)).toThrow(RangeError);

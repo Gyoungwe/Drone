@@ -56,7 +56,11 @@ export function readCompactionMaxTriggerTokens(dir: string): number | null {
 export function writeCompactionMaxTriggerTokens(dir: string, tokens: number | null) {
 	const normalized = normalizeCompactionMaxTriggerTokens(tokens);
 	if (normalized === undefined) throw new RangeError("Invalid compactionMaxTriggerTokens");
+	const hasPrimary = existsSync(evapConfigFile(dir));
 	config(dir, "evaporation").updateSync((data) => {
+		if (!hasPrimary && Object.keys(data).length === 0) {
+			Object.assign(data, legacyEvap(config(dir, "settings").readSync()));
+		}
 		Object.assign(data, compactionMaxTriggerTokensPatch(normalized));
 	});
 	if (readCompactionMaxTriggerTokens(dir) !== normalized) {

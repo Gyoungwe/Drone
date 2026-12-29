@@ -354,18 +354,19 @@ function coreSettings(ctx: NshHostContext): Record<string, RpcHandler> {
 		"settings.patch": async (rawPatch): Promise<DroneSettingsSnapshot> => {
 			const { fastBrainEnabled, ...patch } = parseSettingsPatchObject(rawPatch);
 			validateSettingsPatch(patch, fastBrainEnabled);
-			if (patch.autoCompact !== undefined) writePiAutoCompact(ctx, patch.autoCompact);
-			if (patch.compactionMaxTriggerTokens !== undefined) {
-				writeCompactionMaxTriggerTokens(ctx.agentDir, patch.compactionMaxTriggerTokens);
-			}
-			if (patch.permissionMode !== undefined) syncRuntimePermissionMode(ctx, patch.permissionMode);
+			const { compactionMaxTriggerTokens: cap, ...prefPatch } = patch;
+			if (prefPatch.autoCompact !== undefined) writePiAutoCompact(ctx, prefPatch.autoCompact);
+			if (cap !== undefined) writeCompactionMaxTriggerTokens(ctx.agentDir, cap);
+			if (prefPatch.permissionMode !== undefined) syncRuntimePermissionMode(ctx, prefPatch.permissionMode);
 			if (fastBrainEnabled !== undefined) {
 				await brain.setMode(fastBrainEnabled ? "local" : null);
 			}
-			if (patch.translationModel !== undefined) {
-				await ctx.backend.models?.setTranslationModel(patch.translationModel || null);
+			if (prefPatch.translationModel !== undefined) {
+				await ctx.backend.models?.setTranslationModel(prefPatch.translationModel || null);
 			}
-			return snapshot(await state.update((old) => ({ ...old, ...patch })));
+			return snapshot(
+				await state.update(({ compactionMaxTriggerTokens: _cap, ...old }) => ({ ...old, ...prefPatch })),
+			);
 		},
 	};
 }
