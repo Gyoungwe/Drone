@@ -118,6 +118,18 @@ export class StreamDeltaCoalescer {
 		return this.pending !== null;
 	}
 
+	/** Synchronously drops buffered plain-text deltas for `sessionId` without emitting them (used on 0ms abort). */
+	dropSession(sessionId: string): boolean {
+		const prefix = `${sessionId}\0`;
+		for (const key of this.lastEmitAt.keys()) {
+			if (key.startsWith(prefix)) this.lastEmitAt.delete(key);
+		}
+		if (this.pending?.sessionId !== sessionId) return false;
+		this.pending = null;
+		this.clearTimer();
+		return true;
+	}
+
 	dispose(): void {
 		try {
 			this.flush();

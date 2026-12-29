@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Readable, Writable } from "node:stream";
+import { notifySessionAbortStarted } from "./events-bridge-abort-gate";
 import { sanitizeErrorMessage } from "./hardening";
 import {
 	type ClientToHostFrame,
@@ -20,6 +21,9 @@ import { type DroneEvent, NshHostError } from "./types";
 
 const MISSING_BUNDLED_PKG_RE =
 	/(?:Cannot find (?:package|module)\s+['"](@gyoungwe\/pi-[a-z0-9-]+)(?:\/[^'"]*)?['"]|\b((?:@gyoungwe\/)?pi-[a-z0-9-]+)\s+is not installed\b)/iu;
+
+/** Control-plane RPC methods exempt from the normal in-flight concurrency cap. */
+const HIGH_PRIORITY_RPC_METHODS = new Set(["sessions.abort", "ops.approveAction"]);
 
 function missingExtensionError(error: unknown): NshHostError | null {
 	try {
@@ -120,6 +124,11 @@ export class NshPipeServer {
 	/** Synchronously flushes any buffered plain-text delta into the ring buffer and ready peers. */
 	flushEvents(): void {
 		this.coalescer.flush();
+	}
+
+	/** Synchronously discards buffered plain-text deltas for an aborting session without emitting them. */
+	dropSessionEvents(sessionId: string): boolean {
+		return this.coalescer.dropSession(sessionId);
 	}
 
 	currentSeq(): number {
@@ -284,7 +293,8 @@ export class NshPipeServer {
 			return;
 		}
 		if (frame.type === "invoke") {
-			if (this.inFlight >= 64) {
+			const highPriority = HIGH_PRIORITY_RPC_METHODS.has(frame.method);
+			if (!highPriority && this.inFlight >= 64) {
 				peer.send({
 					type: "result",
 					id: frame.id,
@@ -294,9 +304,13 @@ export class NshPipeServer {
 				});
 				return;
 			}
-			this.inFlight++;
+			if (frame.method === "sessions.abort" && typeof frame.args[0] === "string" && frame.args[0]) {
+				this.coalescer.dropSession(frame.args[0]);
+				notifySessionAbortStarted(frame.args[0]);
+			}
+			if (!highPriority) this.inFlight++;
 			void this.handleInvoke(peer, frame).finally(() => {
-				this.inFlight--;
+				if (!highPriority) this.inFlight--;
 			});
 			return;
 		}

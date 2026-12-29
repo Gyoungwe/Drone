@@ -81,3 +81,39 @@ it("normalizes integer/string JSON-RPC ids, tracks batch arrays, handles inbound
 	await expect(tC.start()).rejects.toThrow("spawn ENOENT");
 	expect(poolC.activeCount("f3-c")).toBe(0);
 });
+
+it("abortScopeInFlight sends notifications/cancelled, waits graceMs, and force-kills stubborn transports", async () => {
+	const sent: unknown[] = [];
+	let closed = false;
+	const pool = new HostMcpTransportPool({
+		idleTtlMs: 60_000,
+		baseFactory: () => ({
+			start: async () => undefined,
+			send: async (msg) => {
+				sent.push(msg);
+			},
+			close: async () => {
+				closed = true;
+			},
+			onMessage: () => () => undefined,
+			onError: () => () => undefined,
+			onClose: () => () => undefined,
+		}),
+	});
+	pool.bindSessionScope("sess-stubborn", "scope-1");
+	const transport = pool.factoryForScope("scope-1")(makeDeferredEntry("tooluniverse"), "/tmp", undefined);
+	await transport.start();
+	await transport.send({ jsonrpc: "2.0", id: 42, method: "tools/call" });
+
+	const startedAt = performance.now();
+	const res = await pool.abortScopeInFlight("sess-stubborn", 50);
+	expect(performance.now() - startedAt).toBeLessThan(200);
+	expect(res).toEqual({ cancelled: 1, killed: 1 });
+	expect(closed).toBe(true);
+	expect(pool.activeCount("sess-stubborn")).toBe(0);
+	expect(sent).toContainEqual({
+		jsonrpc: "2.0",
+		method: "notifications/cancelled",
+		params: { requestId: 42, reason: "Session aborted" },
+	});
+});

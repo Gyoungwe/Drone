@@ -105,7 +105,7 @@ export interface SessionHost {
 	sessionExtensionDependencies(): SessionExtensionDependencies;
 	reloadMcpSessions(cwd?: string): Promise<import("./session-resources").McpReloadReceipt | undefined>;
 	emitEvent(sessionId: string, event: SessionEvent): void;
-	abort(sessionId: string): Promise<void>;
+	abort(sessionId: string): Promise<import("./session-control-abort").AbortSessionResult | undefined>;
 	prompt(sessionId: string, text: string, images?: ImageInput[]): Promise<PromptReceipt>;
 	openSession(path: string): Promise<SessionMeta>;
 	closeSession(sessionId: string): Promise<void>;

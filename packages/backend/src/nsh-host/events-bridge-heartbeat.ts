@@ -5,8 +5,14 @@ import {
 	type ComputeJob as SharedComputeJob,
 } from "@drone/shared";
 import { getHostPluginSecurityContext } from "../plugins/session-skill-env";
-import { routing, toolStep } from "./conversation-trace";
+import { modelErrorStep, routing, toolStep } from "./conversation-trace";
 import { sanitizeErrorMessage } from "./hardening";
+import {
+	formatReasoningFallbackDetail,
+	messageHasThinkingBlock,
+	readReasoningTokens,
+	type ThinkingTraceState,
+} from "./trace-detail";
 import type { ComputeJob, DroneEvent, ProcessTraceStep, SubagentHandoffSnapshot } from "./types";
 
 export const TOOL_UPDATE_THROTTLE_MS = 1500;
@@ -118,6 +124,37 @@ export function routeHintStep(message: unknown, agentDir?: string, cwd?: string)
 	if (!hint) return null;
 	const latencyMs = readRouteLatencyMs(message);
 	return routing({ ...hint.route, ...(latencyMs !== undefined ? { latencyMs } : {}) }, agentDir, cwd);
+}
+
+export function mapMessageEndStep(
+	sessionId: string,
+	messageId: string,
+	blockId: number,
+	message: Extract<SessionEvent, { type: "message_end" }>["message"],
+	thinking: ThinkingTraceState,
+	agentDir?: string,
+	cwd?: string,
+): ProcessTraceStep | null {
+	const routeStep = routeHintStep(message, agentDir, cwd);
+	if (routeStep) return routeStep;
+	if (message.role === "assistant" && message.stopReason === "error")
+		return modelErrorStep(message.errorMessage);
+	if (
+		message.role === "assistant" &&
+		!thinking.hasBlock.has(sessionId) &&
+		!messageHasThinkingBlock(message)
+	) {
+		const reasoning = readReasoningTokens(message);
+		if (reasoning > 0)
+			return {
+				id: `think-usage-${messageId}-${blockId}`,
+				kind: "thinking",
+				label: "深度思考",
+				status: "done",
+				detail: formatReasoningFallbackDetail(reasoning),
+			};
+	}
+	return null;
 }
 
 function extractPartialText(partialResult: unknown): string {

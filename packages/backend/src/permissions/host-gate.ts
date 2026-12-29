@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { realpathSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
 import type { ExtensionContext, InlineExtension, ToolCallEvent } from "@earendil-works/pi-coding-agent";
@@ -20,12 +21,16 @@ import { type HostMcpLookupPi, resolveHostMcpToolMeta } from "./host-mcp-meta";
 import { createFinalCheckExtension, registerHostedStart } from "./host-proof";
 
 export { placeFinalPermissionCheckLast } from "./host-proof";
+export type PermissionConfirmWithSignal = (
+	...args: [...Parameters<PermissionConfirm>, signal?: AbortSignal]
+) => Promise<boolean>;
+
 export interface PermissionGateOptions {
 	bundled?: readonly BundledExtensionPackage[];
 	/** 会话项目根：路径工具解析后落在全部工作区根之外时，读写分离处置 */
 	projectRoot?: string;
-	/** 直接确认通道（携带元数据）；缺省回退 ctx.ui.select(..., { blockedKind: "permission" }) / ctx.ui.confirm */
-	confirm?: PermissionConfirm;
+	/** 直接确认通道（携带元数据与可选 AbortSignal）；缺省回退 ctx.ui.select / ctx.ui.confirm */
+	confirm?: PermissionConfirmWithSignal;
 	/** 会话权限模式实时读取（每次 tool_call 调，切换即时生效）；缺省恒 default */
 	getMode?: () => PermissionMode;
 	/** 本会话关掉项目内编辑自动放行 */
@@ -194,14 +199,22 @@ function buildRunDirContext(options: PermissionGateOptions | undefined, interact
 
 function createCheck(agentDir: string, options?: PermissionGateOptions, pi?: HostMcpLookupPi) {
 	const projectRoot = options?.projectRoot ? resolve(options.projectRoot) : null;
+	const activeSignal = new AsyncLocalStorage<AbortSignal | undefined>();
 	const request = harnessRequests(
 		() => options?.bundled ?? [],
 		(bus) => {
-			if (options?.confirm)
-				respond(bus, CONFIRM_PERMISSION, (args: Parameters<PermissionConfirm>) => options.confirm?.(...args));
+			if (options?.confirm) {
+				respond(bus, CONFIRM_PERMISSION, (args: Parameters<PermissionConfirm>) =>
+					options.confirm?.(...args, activeSignal.getStore()),
+				);
+			}
 		},
 	);
 	const check = (event: ToolCallEvent, ctx: ExtensionContext) => {
+		const signal = ctx.signal;
+		if (signal?.aborted) {
+			return Promise.resolve({ block: true, reason: "Permission check aborted" });
+		}
 		const mode = options?.getMode?.() ?? "default";
 		const input = (event.input && typeof event.input === "object" ? event.input : {}) as Record<
 			string,
@@ -240,7 +253,10 @@ function createCheck(agentDir: string, options?: PermissionGateOptions, pi?: Hos
 			interactive,
 			mcpToolMeta: resolveHostMcpToolMeta(event.toolName, pi, options?.getMcpToolMeta),
 		};
-		return withDeadline(request<PermissionResult>(EVALUATE_PERMISSION, data)).catch((error: unknown) => ({
+		return withDeadline(
+			activeSignal.run(signal, () => request<PermissionResult>(EVALUATE_PERMISSION, data)),
+			signal,
+		).catch((error: unknown) => ({
 			block: true,
 			reason: `Permission check failed: ${String(error)}`,
 		}));
@@ -251,17 +267,27 @@ function createCheck(agentDir: string, options?: PermissionGateOptions, pi?: Hos
 // Includes loading the isolated service and any interactive confirmation.
 // Only log the fixed event topic and deadline. Never include tool arguments.
 const timeoutMs = 120_000;
-async function withDeadline(evaluation: Promise<PermissionResult>): Promise<PermissionResult> {
+async function withDeadline(
+	evaluation: Promise<PermissionResult>,
+	signal?: AbortSignal,
+): Promise<PermissionResult> {
+	if (signal?.aborted) return { block: true, reason: "Permission check aborted" };
 	let timer: NodeJS.Timeout | undefined;
-	const deadline = new Promise<PermissionResult>((resolve) => {
+	let onAbort: (() => void) | undefined;
+	const stop = new Promise<PermissionResult>((resolve) => {
 		timer = setTimeout(() => {
 			resolve({ block: true, reason: `Permission check timed out after ${timeoutMs} ms` });
 			console.warn("permission_gate_timeout", { topic: EVALUATE_PERMISSION, timeoutMs });
 		}, timeoutMs);
+		if (signal) {
+			onAbort = () => resolve({ block: true, reason: "Permission check aborted" });
+			signal.addEventListener("abort", onAbort, { once: true });
+		}
 	});
 	try {
-		return await Promise.race([evaluation, deadline]);
+		return await Promise.race([evaluation, stop]);
 	} finally {
 		clearTimeout(timer);
+		if (signal && onAbort) signal.removeEventListener("abort", onAbort);
 	}
 }

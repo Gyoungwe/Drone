@@ -131,7 +131,7 @@ export class SessionService {
 	readonly recovery = new SessionRecovery();
 	readonly modelWait = new ModelWaitMonitor(
 		(sessionId, event) => this.emitEvent(sessionId, event),
-		(sessionId) => this.abort(sessionId),
+		(sessionId) => this.abort(sessionId).then(() => undefined),
 		{ resolveBaseUrl: (id) => this.parentModel(id)?.baseUrl },
 	);
 	readonly eventRates = new EventRateTracker();
@@ -272,7 +272,8 @@ export class SessionService {
 	openSubagentSession = (sessionId: string) => openSubagentSessionOnHost(this, sessionId);
 	sendSubagentMessage = (...args: SessionsSchemaTypes["sendSubagentMessage"]) =>
 		this.control.sendChildMessage(...args, "user");
-	stopSubagentSession = (...args: SessionsSchemaTypes["stopSubagentSession"]) => this.control.abort(...args);
+	stopSubagentSession = (...args: SessionsSchemaTypes["stopSubagentSession"]) =>
+		this.control.abort(...args).then(() => undefined);
 	archiveSession = async (sessionId: string) => {
 		this.archive.archiveSession(sessionId);
 		if (this.registry.get(sessionId)) await this.closeSession(sessionId).catch(() => undefined);

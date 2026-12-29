@@ -52,3 +52,28 @@ it("honors an existing session approval after the UI handler disappears", async 
 	expect(requests).toEqual(["ssh:user@hpc:22:routine", "bash: remembered*"]);
 	gate.dispose();
 });
+
+it("cancelPending resolves pending confirms false, notifies onCanceled, and preserves sessionAllowed", async () => {
+	const canceled: Array<{ sessionId: string; requestId: string; answered: boolean }> = [];
+	const gate = new PermissionGate(
+		() => undefined,
+		(res) => canceled.push({ sessionId: res.sessionId, requestId: res.requestId, answered: res.answered }),
+	);
+	gate.bindSession("s-cancel");
+
+	const allowed = gate.confirm("bash: ls", "List", { kind: "command" });
+	gate.respond(gate.listPending()[0]?.id ?? "", "allowSession");
+	expect(await allowed).toBe(true);
+
+	const pending = gate.confirm("bash: rm -rf /tmp/x", "Remove", { kind: "command" });
+	expect(gate.listPending()).toHaveLength(1);
+	const reqId = gate.listPending()[0]?.id ?? "";
+
+	expect(gate.cancelPending()).toBe(1);
+	expect(await pending).toBe(false);
+	expect(gate.listPending()).toHaveLength(0);
+	expect(canceled).toEqual([{ sessionId: "s-cancel", requestId: reqId, answered: false }]);
+	// Session allowlist remains intact after cancelPending.
+	await expect(gate.confirm("bash: ls", "List again", { kind: "command" })).resolves.toBe(true);
+	gate.dispose();
+});

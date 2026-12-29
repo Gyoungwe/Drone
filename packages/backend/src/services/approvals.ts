@@ -77,6 +77,11 @@ export class ApprovalService {
 		this.gates.delete(sessionId);
 	}
 
+	/** Immediately cancel all pending approvals for `sessionId` (e.g. on abort) and notify observers. */
+	cancelSession(sessionId: string): number {
+		return this.gates.get(sessionId)?.cancelPending() ?? 0;
+	}
+
 	/** Read all pending requests for host observers and remote control. */
 	listPending(): PermissionRequest[] {
 		return [...this.gates.values()].flatMap((gate) => gate.listPending());

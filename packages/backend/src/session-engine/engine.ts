@@ -1,4 +1,5 @@
 import { createAntigravityCompatCredentialStore } from "./antigravity-credential-compat";
+import { installLanEndpointGuard } from "./lan-endpoint-guard";
 import { registerProviderEntries } from "./provider-entries";
 import {
 	type AgentSession,
@@ -35,6 +36,7 @@ export class SessionEngine {
 			const created = ModelRuntime.create({ credentials })
 				.then(async (runtime) => {
 					try {
+						installLanEndpointGuard(runtime);
 						await registerProviderEntries(runtime, this.providerEntries());
 						return runtime;
 					} catch (error) {

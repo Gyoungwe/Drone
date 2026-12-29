@@ -1,30 +1,26 @@
-import type {
-	SessionEvent,
-	AskRequest as SharedAskRequest,
-	PermissionRequest as SharedPermissionRequest,
-	PermissionResolved as SharedPermissionResolved,
-} from "@drone/shared";
+import type { SessionEvent } from "@drone/shared";
 import { extractTodos, newPromptIds, TODO_TOOL_NAME } from "@drone/shared";
 import type { BackendServices } from "../create-backend";
 import { getAgentDir } from "../session-engine/sdk";
 import { attachActivityToTrace, SessionActivityTracker } from "./activity-classifier";
+import { capabilityStep, childSnapshot, panelSnapshot, recallSteps, toolStep } from "./conversation-trace";
 import {
-	capabilityStep,
-	childSnapshot,
-	modelErrorStep,
-	panelSnapshot,
-	recallSteps,
-	toolStep,
-} from "./conversation-trace";
+	createAbortedTerminalDelta,
+	EventsBridgeAbortGate,
+	onSessionAbortStarted,
+} from "./events-bridge-abort-gate";
 import {
+	mapAskRequest,
+	mapPermissionRequest,
+	mapResolvedDecision,
 	subscribeApprovalAndAskBridgeEvents,
 	subscribeHostBusUiEvents,
 	subscribeScheduleBridgeEvents,
 } from "./events-bridge-dispatch";
 import {
 	makeTraceEvent,
+	mapMessageEndStep,
 	mapSharedComputeJob,
-	routeHintStep,
 	SessionHeartbeatTracker,
 	type BridgeTraceEvent as TraceEvent,
 } from "./events-bridge-heartbeat";
@@ -36,58 +32,15 @@ import {
 	clearThinkingTraceState,
 	createThinkingTraceState,
 	finalizeDanglingThinking,
-	formatReasoningFallbackDetail,
-	messageHasThinkingBlock,
-	readReasoningTokens,
 	type ThinkingTraceState,
 	updateThinkingStep,
 } from "./trace-detail";
 import { TurnDeliverablesTracker } from "./turn-deliverables";
 import { resolveLiveSessionCwd, TurnInlineImagesTracker } from "./turn-inline-images";
-import type {
-	AskRequest,
-	DroneEvent,
-	PermissionDecision,
-	PermissionRequest,
-	ProcessTraceStep,
-	SubagentHandoffSnapshot,
-} from "./types";
+import type { DroneEvent, ProcessTraceStep, SubagentHandoffSnapshot } from "./types";
 
-export { mapSharedComputeJob };
-
-export function mapAskRequest(req: SharedAskRequest): AskRequest {
-	return {
-		requestId: req.id,
-		sessionId: req.sessionId,
-		title: req.title ?? req.questions[0]?.prompt ?? "Question",
-		questions: req.questions.map((q) => ({
-			id: q.id,
-			prompt: q.prompt,
-			options: q.options.map((opt) => opt.label),
-			multiSelect: q.type === "multi",
-		})),
-	};
-}
-
-function mapResolvedDecision(res: SharedPermissionResolved): PermissionDecision {
-	if (!res.answered || res.answer === "deny") return "deny";
-	if (res.answer === "allowAlways") return "always";
-	return res.answer === "allowSession" ? "session" : "once";
-}
-
-export function mapPermissionRequest(req: SharedPermissionRequest): PermissionRequest {
-	return {
-		requestId: req.id,
-		sessionId: req.sessionId,
-		action: req.kind ?? "tool",
-		subject: req.title,
-		risk: req.kind === "command" || req.sessionOnly === true ? "high" : "medium",
-		sessionOnly: req.sessionOnly,
-		explicit: req.explicit,
-		sessionScope: req.sessionScope,
-		notes: typeof req.message === "string" ? req.message : undefined,
-	};
-}
+export { EventsBridgeAbortGate } from "./events-bridge-abort-gate";
+export { mapAskRequest, mapPermissionRequest, mapSharedComputeJob };
 
 interface SessionTraceState {
 	readonly toolArgsBySession: Map<string, Map<string, unknown>>;
@@ -134,37 +87,6 @@ function mapThinkingUpdate(
 	const idx = typeof rawIdx === "number" && Number.isFinite(rawIdx) ? rawIdx : 0;
 	const stepId = `think-${messageId}-${idx}-${blockId}`;
 	return updateThinkingStep(state.thinking, sessionId, stepId, delta);
-}
-
-function mapMessageEnd(
-	sessionId: string,
-	messageId: string,
-	blockId: number,
-	message: Extract<SessionEvent, { type: "message_end" }>["message"],
-	state: SessionTraceState,
-	agentDir?: string,
-	cwd?: string,
-): ProcessTraceStep | null {
-	const routeStep = routeHintStep(message, agentDir, cwd);
-	if (routeStep) return routeStep;
-	if (message.role === "assistant" && message.stopReason === "error")
-		return modelErrorStep(message.errorMessage);
-	if (
-		message.role === "assistant" &&
-		!state.thinking.hasBlock.has(sessionId) &&
-		!messageHasThinkingBlock(message)
-	) {
-		const reasoning = readReasoningTokens(message);
-		if (reasoning > 0)
-			return {
-				id: `think-usage-${messageId}-${blockId}`,
-				kind: "thinking",
-				label: "深度思考",
-				status: "done",
-				detail: formatReasoningFallbackDetail(reasoning),
-			};
-	}
-	return null;
 }
 
 function mapToolExecution(
@@ -219,7 +141,15 @@ function mapSessionEvent(
 		return rawChild ? trace([], state.subagents.upsert(sessionId, rawChild)) : null;
 	}
 	if (event.type === "message_end") {
-		const step = mapMessageEnd(sessionId, messageId, blockId, event.message, state, agentDir, cwd);
+		const step = mapMessageEndStep(
+			sessionId,
+			messageId,
+			blockId,
+			event.message,
+			state.thinking,
+			agentDir,
+			cwd,
+		);
 		return step ? trace([step]) : null;
 	}
 	if (event.type === "message_update") {
@@ -271,76 +201,103 @@ function emitTurnSideEffects(
 	if (imageEvent) emit({ ...imageEvent, ...streamClock(event) });
 }
 
-function subscribeSessionEvents(
-	backend: Partial<BackendServices>,
-	emit: (event: DroneEvent) => void,
-	messageIds: Map<string, string>,
-	unsubs: Array<() => void>,
-	activityTracker: SessionActivityTracker,
-	agentDir?: string,
-) {
-	const blocks = new Map<string, number>();
-	const active = new Set<string>();
-	const state = createSessionTraceState(agentDir);
-	const knowledgeActivity = new KnowledgeActivityBridge();
-	if (!backend.sessions?.onEvent) return;
+interface SessionBridgeRuntime {
+	readonly backend: Partial<BackendServices>;
+	readonly emit: (event: DroneEvent) => void;
+	readonly messageIds: Map<string, string>;
+	readonly activityTracker: SessionActivityTracker;
+	readonly abortGate: EventsBridgeAbortGate;
+	readonly blocks: Map<string, number>;
+	readonly active: Set<string>;
+	readonly state: SessionTraceState;
+	readonly knowledgeActivity: KnowledgeActivityBridge;
+}
+
+function clearRuntimeSession(rt: SessionBridgeRuntime, sessionId: string, dropMessageId = false): void {
+	rt.active.delete(sessionId);
+	rt.blocks.delete(sessionId);
+	clearSessionTraceState(rt.state, sessionId);
+	if (dropMessageId) rt.messageIds.delete(sessionId);
+}
+
+function handleBridgedSessionEvent(rt: SessionBridgeRuntime, sessionId: string, event: SessionEvent): void {
+	if (rt.abortGate.shouldSuppressSessionEvent(sessionId, event.type)) {
+		if (event.type === "agent_end" || event.type === "agent_settled")
+			clearRuntimeSession(rt, sessionId, true);
+		return;
+	}
+	const isAssistantStart = event.type === "message_start" && event.message.role === "assistant";
+	if ((event.type === "agent_start" || isAssistantStart) && !rt.messageIds.has(sessionId))
+		rt.messageIds.set(sessionId, newPromptIds().assistantMessageId);
+	if (isAssistantStart) {
+		rt.blocks.set(sessionId, event.message.timestamp);
+		rt.state.thinking.hasBlock.delete(sessionId);
+	}
+	if (isAssistantStart || ACTIVE_SESSION_EVENTS.has(event.type)) rt.active.add(sessionId);
+	const id = rt.messageIds.get(sessionId) ?? `msg_${sessionId}`;
+	const willRetry = event.type === "agent_end" && Boolean((event as { willRetry?: boolean }).willRetry);
+	const isTerminal =
+		(event.type === "agent_end" && !willRetry) ||
+		(event.type === "agent_settled" && (rt.messageIds.has(sessionId) || rt.active.has(sessionId)));
+	if (
+		isTerminal ||
+		event.type === "tool_execution_start" ||
+		event.type === "agent_end" ||
+		(event.type === "message_end" && event.message.role === "assistant")
+	) {
+		const finalized = finalizeDanglingThinking(rt.state.thinking, sessionId);
+		if (finalized.length > 0) rt.emit({ ...makeTraceEvent(sessionId, id, finalized), ...streamClock(event) });
+	}
+	const cwd = resolveLiveSessionCwd(rt.backend.sessions, sessionId);
+	const cachedToolArgs =
+		event.type === "tool_execution_end"
+			? rt.state.toolArgsBySession.get(sessionId)?.get(event.toolCallId)
+			: undefined;
+	const rawMapped: TraceEvent | null = isTerminal
+		? rt.state.inlineImages.attachTerminal(rt.state.deliverables.terminalDelta(sessionId, id), sessionId, cwd)
+		: mapSessionEvent(sessionId, event, id, rt.blocks.get(sessionId) ?? 0, rt.state, getAgentDir(), cwd);
+	const mapped = attachActivityToTrace(rt.activityTracker, sessionId, event, rawMapped, isTerminal);
+	persistTurnTiming(rt.backend.sessions, sessionId, rt.state.timing.observe(sessionId, event));
+	if (isTerminal || event.type === "agent_settled") clearRuntimeSession(rt, sessionId);
+	if (mapped?.type === "stream_delta") {
+		mapped.messageId = rt.messageIds.get(sessionId) ?? mapped.messageId;
+		if (mapped.done) rt.messageIds.delete(sessionId);
+	}
+	if (mapped) rt.emit({ ...mapped, ...streamClock(event) });
+	if (mapped && "handoff" in mapped && mapped.handoff)
+		rt.emit({ type: "subagent_handoff", sessionId, ...streamClock(event), handoff: mapped.handoff });
+	const childUpdate = rt.state.subagents.applyChildEvent(sessionId, event);
+	if (childUpdate)
+		rt.emit({
+			type: "subagent_handoff",
+			sessionId: childUpdate.parentSessionId,
+			handoff: childUpdate.snapshot,
+		});
+	emitTurnSideEffects(
+		sessionId,
+		event,
+		mapped,
+		id,
+		cachedToolArgs,
+		cwd,
+		rt.state,
+		rt.knowledgeActivity,
+		rt.emit,
+	);
+}
+
+function subscribeSessionEvents(rt: SessionBridgeRuntime, unsubs: Array<() => void>): void {
 	unsubs.push(
-		backend.sessions.onEvent((sessionId, event) => {
-			const isAssistantStart = event.type === "message_start" && event.message.role === "assistant";
-			if ((event.type === "agent_start" || isAssistantStart) && !messageIds.has(sessionId))
-				messageIds.set(sessionId, newPromptIds().assistantMessageId);
-			if (isAssistantStart) {
-				blocks.set(sessionId, event.message.timestamp);
-				state.thinking.hasBlock.delete(sessionId);
-			}
-			if (isAssistantStart || ACTIVE_SESSION_EVENTS.has(event.type)) active.add(sessionId);
-			const id = messageIds.get(sessionId) ?? `msg_${sessionId}`;
-			const blockId = blocks.get(sessionId) ?? 0;
-			const willRetry = event.type === "agent_end" && Boolean((event as { willRetry?: boolean }).willRetry);
-			const isTerminal =
-				(event.type === "agent_end" && !willRetry) ||
-				(event.type === "agent_settled" && (messageIds.has(sessionId) || active.has(sessionId)));
-			if (
-				event.type === "tool_execution_start" ||
-				event.type === "agent_end" ||
-				isTerminal ||
-				(event.type === "message_end" && event.message.role === "assistant")
-			) {
-				const finalized = finalizeDanglingThinking(state.thinking, sessionId);
-				if (finalized.length > 0)
-					emit({ ...makeTraceEvent(sessionId, id, finalized), ...streamClock(event) });
-			}
-			const cwd = resolveLiveSessionCwd(backend.sessions, sessionId);
-			const cachedToolArgs =
-				event.type === "tool_execution_end"
-					? state.toolArgsBySession.get(sessionId)?.get(event.toolCallId)
-					: undefined;
-			const rawMapped: TraceEvent | null = isTerminal
-				? state.inlineImages.attachTerminal(state.deliverables.terminalDelta(sessionId, id), sessionId, cwd)
-				: mapSessionEvent(sessionId, event, id, blockId, state, getAgentDir(), cwd);
-			const mapped = attachActivityToTrace(activityTracker, sessionId, event, rawMapped, isTerminal);
-			persistTurnTiming(backend.sessions, sessionId, state.timing.observe(sessionId, event));
-			if (isTerminal || event.type === "agent_settled") {
-				active.delete(sessionId);
-				blocks.delete(sessionId);
-				clearSessionTraceState(state, sessionId);
-			}
-			if (mapped?.type === "stream_delta") {
-				mapped.messageId = messageIds.get(sessionId) ?? mapped.messageId;
-				if (mapped.done) messageIds.delete(sessionId);
-			}
-			if (mapped) emit({ ...mapped, ...streamClock(event) });
-			if (mapped && "handoff" in mapped && mapped.handoff)
-				emit({ type: "subagent_handoff", sessionId, ...streamClock(event), handoff: mapped.handoff });
-			const childUpdate = state.subagents.applyChildEvent(sessionId, event);
-			if (childUpdate)
-				emit({
-					type: "subagent_handoff",
-					sessionId: childUpdate.parentSessionId,
-					handoff: childUpdate.snapshot,
-				});
-			emitTurnSideEffects(sessionId, event, mapped, id, cachedToolArgs, cwd, state, knowledgeActivity, emit);
+		onSessionAbortStarted((sessionId) => {
+			const { entered } = rt.abortGate.beginAbort(sessionId);
+			const id = rt.messageIds.get(sessionId) ?? `msg_${sessionId}`;
+			clearRuntimeSession(rt, sessionId, true);
+			if (entered) rt.emit(createAbortedTerminalDelta(sessionId, id));
 		}),
+	);
+	if (!rt.backend.sessions?.onEvent) return;
+	unsubs.push(
+		rt.backend.sessions.onEvent((sessionId, event) => handleBridgedSessionEvent(rt, sessionId, event)),
 	);
 }
 
@@ -351,13 +308,30 @@ export function bridgeBackendEvents(
 	messageIds = new Map<string, string>(),
 	activityTracker = new SessionActivityTracker(),
 	agentDir?: string,
+	abortGate = new EventsBridgeAbortGate(),
 ): () => void {
 	const unsubs: Array<() => void> = [];
-	subscribeSessionEvents(backend, emit, messageIds, unsubs, activityTracker, agentDir);
+	const gatedEmit = (event: DroneEvent) => {
+		if (!abortGate.shouldSuppressDroneEvent(event)) emit(event);
+	};
+	subscribeSessionEvents(
+		{
+			backend,
+			emit: gatedEmit,
+			messageIds,
+			activityTracker,
+			abortGate,
+			blocks: new Map(),
+			active: new Set(),
+			state: createSessionTraceState(agentDir),
+			knowledgeActivity: new KnowledgeActivityBridge(),
+		},
+		unsubs,
+	);
 	if (backend.sessions?.onTrustRequest)
 		unsubs.push(
 			backend.sessions.onTrustRequest((req) =>
-				emit({
+				gatedEmit({
 					type: "permission_request",
 					request: {
 						requestId: req.id,
@@ -370,7 +344,7 @@ export function bridgeBackendEvents(
 				}),
 			),
 		);
-	subscribeApprovalAndAskBridgeEvents(backend, emit, activityTracker, unsubs, {
+	subscribeApprovalAndAskBridgeEvents(backend, gatedEmit, activityTracker, unsubs, {
 		mapAskRequest,
 		mapPermissionRequest,
 		mapResolvedDecision,
@@ -378,12 +352,13 @@ export function bridgeBackendEvents(
 	if (backend.computeAdapter?.onJobUpdated)
 		unsubs.push(
 			backend.computeAdapter.onJobUpdated((job) =>
-				emit({ type: "job_updated", job: mapSharedComputeJob(job) }),
+				gatedEmit({ type: "job_updated", job: mapSharedComputeJob(job) }),
 			),
 		);
-	if (backend.onRemoteBindingUpdated) unsubs.push(backend.onRemoteBindingUpdated((event) => emit(event)));
-	subscribeScheduleBridgeEvents(backend, emit, unsubs);
-	subscribeHostBusUiEvents(emit, unsubs);
+	if (backend.onRemoteBindingUpdated)
+		unsubs.push(backend.onRemoteBindingUpdated((event) => gatedEmit(event)));
+	subscribeScheduleBridgeEvents(backend, gatedEmit, unsubs);
+	subscribeHostBusUiEvents(gatedEmit, unsubs);
 	return () => {
 		for (const unsub of unsubs.splice(0)) {
 			try {

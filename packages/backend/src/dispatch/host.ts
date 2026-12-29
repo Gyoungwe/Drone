@@ -193,7 +193,7 @@ export interface DispatchSessionRunner {
 	createSession: SessionService["createSession"];
 	prompt: (sessionId: string, text: string) => Promise<unknown>;
 	closeSession: SessionService["closeSession"];
-	abort?: (sessionId: string) => Promise<void> | void;
+	abort?: (sessionId: string) => unknown;
 	onEvent?: (listener: (sessionId: string, event: SessionEvent) => void) => () => void;
 	bots: Pick<BotHostRuntime, "store">;
 }

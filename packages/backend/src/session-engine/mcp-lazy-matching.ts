@@ -1,6 +1,13 @@
 import { createRequire } from "node:module";
 import { mcpNamespace } from "@earendil-works/pi-mcp";
-import { type ExtensionAPI, type McpServerEntry, TOOL_SEARCH_TOOL_NAME } from "./sdk";
+import {
+	isMcpServerAllowedByPolicy,
+	isToolAllowedByPolicy,
+	TURN_GATE_POLICY_CHANNEL,
+	type TurnGatePolicy,
+	type TurnGatePolicyRequest,
+} from "@gyoungwe/drone-contracts";
+import { type ExtensionAPI, type ExtensionContext, type McpServerEntry, TOOL_SEARCH_TOOL_NAME } from "./sdk";
 
 const requirePi = createRequire(import.meta.resolve("@earendil-works/pi-coding-agent"));
 const piMcpModule: {
@@ -228,4 +235,44 @@ export async function formatCombinedMcpStatus(
 		return;
 	}
 	ctx.ui.notify(lines.join("\n"), "info");
+}
+
+export function readLazyTurnGatePolicy(pi: ExtensionAPI, ctx: ExtensionContext): TurnGatePolicy | undefined {
+	const sessionId = ctx.sessionManager?.getSessionId?.() ?? "";
+	if (!sessionId || typeof pi.events?.emit !== "function") return undefined;
+	const req: TurnGatePolicyRequest = { v: 1, sessionId };
+	pi.events.emit(TURN_GATE_POLICY_CHANNEL, req);
+	return req.policy;
+}
+
+export async function mergeLazyBeforeAgentStart(
+	pi: ExtensionAPI,
+	subInstances: readonly {
+		readonly beforeAgentStartHandlers: readonly ((ev: unknown, ctx: ExtensionContext) => unknown)[];
+	}[],
+	lazyPending: ReadonlyMap<string, McpServerEntry>,
+	event: { systemPromptOptions: { sections: Record<string, string | undefined> } },
+	ctx: ExtensionContext,
+): Promise<void> {
+	const policy = readLazyTurnGatePolicy(pi, ctx);
+	const sections = event.systemPromptOptions.sections;
+	let merged = sections[MCP_SERVERS_SECTION_KEY];
+	for (const sub of subInstances) {
+		const subSections: Record<string, string> =
+			sections.codemode !== undefined ? { codemode: sections.codemode } : {};
+		const subEvent = {
+			...event,
+			systemPromptOptions: { ...event.systemPromptOptions, sections: subSections },
+		};
+		for (const h of sub.beforeAgentStartHandlers) await h(subEvent, ctx);
+		merged = mergeServersSectionText(merged, subSections[MCP_SERVERS_SECTION_KEY]);
+	}
+	const allowed = [...lazyPending.values()].filter((e) => isMcpServerAllowedByPolicy(e.name, policy));
+	if (allowed.length > 0) {
+		if (isToolAllowedByPolicy(TOOL_SEARCH_TOOL_NAME, policy)) ensureToolSearchActive(pi);
+		merged = mergeLazyServersSection(merged, allowed);
+	}
+	if (policy) merged = filterServersSectionByPolicy(merged, (s) => isMcpServerAllowedByPolicy(s, policy));
+	if (merged) sections[MCP_SERVERS_SECTION_KEY] = merged;
+	else delete sections[MCP_SERVERS_SECTION_KEY];
 }

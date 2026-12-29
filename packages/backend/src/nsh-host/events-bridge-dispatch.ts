@@ -17,6 +17,40 @@ import type {
 
 const SCHEDULE_RUN_KINDS = new Set<DispatchEvent["kind"]>(["started", "completed", "failed", "skipped"]);
 
+export function mapAskRequest(req: SharedAskRequest): AskRequest {
+	return {
+		requestId: req.id,
+		sessionId: req.sessionId,
+		title: req.title ?? req.questions[0]?.prompt ?? "Question",
+		questions: req.questions.map((q) => ({
+			id: q.id,
+			prompt: q.prompt,
+			options: q.options.map((opt) => opt.label),
+			multiSelect: q.type === "multi",
+		})),
+	};
+}
+
+export function mapResolvedDecision(res: SharedPermissionResolved): PermissionDecision {
+	if (!res.answered || res.answer === "deny") return "deny";
+	if (res.answer === "allowAlways") return "always";
+	return res.answer === "allowSession" ? "session" : "once";
+}
+
+export function mapPermissionRequest(req: SharedPermissionRequest): PermissionRequest {
+	return {
+		requestId: req.id,
+		sessionId: req.sessionId,
+		action: req.kind ?? "tool",
+		subject: req.title,
+		risk: req.kind === "command" || req.sessionOnly === true ? "high" : "medium",
+		sessionOnly: req.sessionOnly,
+		explicit: req.explicit,
+		sessionScope: req.sessionScope,
+		notes: typeof req.message === "string" ? req.message : undefined,
+	};
+}
+
 interface ExtendedDispatchEvent extends DispatchEvent {
 	readonly auditRunId?: string;
 	readonly proposalCount?: number;
