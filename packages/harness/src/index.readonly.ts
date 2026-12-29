@@ -12,5 +12,7 @@ import { makeSlideInspectTool } from "./slides/index.ts";
 export default function droneHarnessReadOnly(pi: ExtensionAPI): void {
 	registerHarnessAgentsDir(pi);
 	registerPermissions(pi, { registerCommand: false });
-	pi.registerTool(makeSlideInspectTool(pi));
+	if (typeof pi.registerTool === "function") {
+		pi.registerTool(makeSlideInspectTool(pi));
+	}
 }
