@@ -44,6 +44,8 @@ export function refreshTurnHarnessOverride(
 			...snapshot,
 			effective: BUILTIN_HARNESS_EFFECTIVE,
 			effectiveHash: "",
+			provenance: {},
+			diffs: [],
 		};
 	}
 	const state = getTurnHarnessOverride(pi);
@@ -99,6 +101,7 @@ export function matchCustomDomainAliases(
 }
 
 export function applyCustomEvapFromSnapshot(base: EvapConfig, snapshot: HarnessConfigSnapshot): EvapConfig {
+	if (isDroneSafeMode()) return base;
 	const evap = snapshot.effective.evaporation;
 	const prov = snapshot.provenance;
 	const has = (key: keyof HarnessEffective["evaporation"]) => {

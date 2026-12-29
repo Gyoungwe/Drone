@@ -1,10 +1,12 @@
 import { isAbsolute, join, resolve } from "node:path";
 import {
 	createSealedJsonLayer,
+	HISTORY_FILE_RE,
 	isDroneSafeMode,
 	realpathNative,
 	resolveCanonicalProjectTrust,
 	type SealedJsonLayerHandle,
+	scanHarnessText,
 	type UiOverrideScope,
 	type UiOverridesHistoryEntry,
 	type UiOverridesSnapshot,
@@ -12,7 +14,7 @@ import {
 } from "@gyoungwe/drone-contracts";
 import { ProjectTrustStore } from "../session-engine/engine";
 import {
-	DEFAULT_UI_OVERRIDES_EFFECTIVE,
+	cloneDefaultUiOverridesEffective,
 	enforceUiOverridesInvariants,
 	validateUiOverridesPayload,
 } from "./ui-overrides-schema";
@@ -81,6 +83,23 @@ function collectHistory(
 	return history;
 }
 
+function sanitizeTamperReason(reason: string | undefined): string {
+	if (!reason) return "tampered";
+	if (reason.includes("Seal SHA-256 mismatch")) return "Seal SHA-256 mismatch";
+	if (reason.includes("symlink rejected")) return "Symlink rejected";
+	if (reason.includes("Invalid ui overrides file")) return "Invalid or oversized file";
+	if (reason.includes("Forbidden key") || reason.includes("non-plain object")) return "Forbidden object key";
+	if (
+		reason.includes("Unsafe ") ||
+		reason.includes("Invalid UI overrides") ||
+		reason.includes("Project UI overrides")
+	) {
+		return "Schema validation failed";
+	}
+	if (reason.includes("JSON")) return "Corrupted JSON";
+	return "Tampered or unreadable configuration";
+}
+
 function buildSnapshot(
 	globalLayer: SealedJsonLayerHandle<UiOverridesV1>,
 	projectLayer: SealedJsonLayerHandle<UiOverridesV1> | undefined,
@@ -94,8 +113,10 @@ function buildSnapshot(
 	const globalValue = globalLoad.status === "ok" ? globalLoad.value : null;
 	const projectValue = projectLoad?.status === "ok" ? projectLoad.value : null;
 	const tamperReasons: string[] = [];
-	if (globalLoad.status === "tampered") tamperReasons.push(`global: ${globalLoad.reason ?? "tampered"}`);
-	if (projectLoad?.status === "tampered") tamperReasons.push(`project: ${projectLoad.reason ?? "tampered"}`);
+	if (globalLoad.status === "tampered")
+		tamperReasons.push(`global: ${sanitizeTamperReason(globalLoad.reason)}`);
+	if (projectLoad?.status === "tampered")
+		tamperReasons.push(`project: ${sanitizeTamperReason(projectLoad.reason)}`);
 	const tamperReason = tamperReasons.length > 0 ? tamperReasons.join("; ") : undefined;
 	const base = {
 		global: globalValue,
@@ -108,7 +129,7 @@ function buildSnapshot(
 	if (safeMode || tamperReason) {
 		return {
 			...base,
-			effective: DEFAULT_UI_OVERRIDES_EFFECTIVE,
+			effective: cloneDefaultUiOverridesEffective(),
 			status: safeMode ? "safe_mode" : "tampered",
 			...(tamperReason ? { tamperReason } : {}),
 			clampWarnings,
@@ -132,7 +153,7 @@ export function createUiOverridesStore(
 	options: UiOverridesStoreOptions = {},
 ): UiOverridesStore {
 	const { cwd } = options;
-	if (cwd !== undefined && (!cwd || !isAbsolute(cwd))) {
+	if (cwd !== undefined && (!cwd || cwd.includes("\0") || !isAbsolute(cwd))) {
 		throw new Error("Invalid cwd: must be an absolute path");
 	}
 	const resolvedAgentDir = (() => {
@@ -142,7 +163,15 @@ export function createUiOverridesStore(
 			return resolve(agentDir);
 		}
 	})();
-	const projectCwd = cwd ? realpathNative(cwd) : null;
+	const projectCwd = cwd
+		? (() => {
+				try {
+					return realpathNative(cwd);
+				} catch {
+					throw new Error("Invalid cwd: directory does not exist or is inaccessible");
+				}
+			})()
+		: null;
 	const lookupTrust = options.lookupTrust ?? defaultLookupTrust;
 	const isSafeMode = () => options.safeMode ?? isDroneSafeMode();
 	const isProjectTrusted = () =>
@@ -168,6 +197,10 @@ export function createUiOverridesStore(
 			isSafeMode(),
 		);
 	const save = (scope: UiOverrideScope, data: unknown, summary = "Save UI overrides") => {
+		if (typeof summary !== "string" || summary.length > 500) {
+			throw new Error("Invalid UI overrides history summary");
+		}
+		scanHarnessText(summary, "uiOverrides.summary");
 		targetLayer(scope).write(validateUiOverridesPayload(data, scope), summary);
 		return get();
 	};
@@ -176,6 +209,9 @@ export function createUiOverridesStore(
 		return get();
 	};
 	const rollback = (scope: UiOverrideScope, snapshotId: string) => {
+		if (!HISTORY_FILE_RE.test(snapshotId)) {
+			throw new Error("Invalid UI overrides snapshot id");
+		}
 		const layer = targetLayer(scope);
 		layer.write(layer.snapshot(snapshotId).value, `Rollback ${snapshotId}`);
 		return get();

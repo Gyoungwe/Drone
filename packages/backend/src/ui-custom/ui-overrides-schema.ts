@@ -48,6 +48,10 @@ export const DEFAULT_UI_OVERRIDES_EFFECTIVE: UiOverridesEffective = {
 	homeCards: [],
 };
 
+export function cloneDefaultUiOverridesEffective(): UiOverridesEffective {
+	return structuredClone(DEFAULT_UI_OVERRIDES_EFFECTIVE);
+}
+
 const STRICT = { additionalProperties: false } as const;
 const ID_STR = Type.String({ pattern: "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,47}$" });
 const SEC_ARR = Type.Array(Type.String({ pattern: "^[a-z][a-z0-9_-]{0,31}$" }), { maxItems: 16 });
@@ -55,6 +59,12 @@ const BUILTIN_PRESETS = new Set<string>(UI_BUILTIN_DOCK_PRESETS);
 const HIDEABLE_ROUTES = new Set<string>(UI_HIDEABLE_SIDEBAR_ROUTES);
 const ALL_ROUTES = new Set<string>(UI_ALL_SIDEBAR_ROUTES);
 const HIDEABLE_TABS = new Set<string>(UI_HIDEABLE_INSPECTOR_TABS);
+const HTML_TAG_RE = /<\s*\/?\s*[a-z][a-z0-9:-]*(?:[\s/>]|$)/iu;
+const DANGEROUS_URI_RE = /\b(?:javascript|vbscript|file)\s*:|data\s*:\s*text\/html/iu;
+const CSS_INJECT_RE = /\bexpression\s*\(|@import\b|\burl\s*\(/iu;
+const PROMPT_XSS_RE =
+	/<\s*\/?\s*(?:script|iframe|svg|img|style|object|embed)\b|(?:\b(?:javascript|vbscript)\s*:|data\s*:\s*text\/html)/iu;
+const SCHEME_PREFIX_RE = /^(?:https?|javascript|vbscript|data|file):/iu;
 const PROJECT_FORBIDDEN =
 	"themePreset accentPalette fontSize readingLineHeight tableDensity sidebar inspector".split(
 		" ",
@@ -91,7 +101,10 @@ const HomeCardsSchema = Type.Array(
 		action: Type.Union([
 			obj({ kind: Type.Literal("open_route"), route: lit(UI_NAV_ROUTE_TARGETS) }),
 			obj({ kind: Type.Literal("open_custom_view"), viewId: str("^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$") }),
-			obj({ kind: Type.Literal("run_skill"), skillSlug: str("^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,95}$") }),
+			obj({
+				kind: Type.Literal("run_skill"),
+				skillSlug: str("^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}(?:[:/][a-zA-Z0-9][a-zA-Z0-9._-]{0,63})?$"),
+			}),
 			obj({ kind: Type.Literal("prefill_prompt"), prompt: Type.String({ minLength: 1, maxLength: 500 }) }),
 		]),
 	}),
@@ -128,6 +141,46 @@ export const ProjectUiOverridesSchema = obj({
 	homeCards: Type.Optional(HomeCardsSchema),
 });
 
+function assertSafeUiLabel(text: string | undefined, field: string, required: boolean): void {
+	if (text === undefined) return;
+	if (required && !text.trim()) throw new Error(`UI overrides ${field} must not be blank`);
+	if (HTML_TAG_RE.test(text) || DANGEROUS_URI_RE.test(text) || CSS_INJECT_RE.test(text)) {
+		throw new Error(`Unsafe HTML, URI, or CSS payload blocked in uiOverrides.${field}`);
+	}
+}
+
+function assertNoTraversalToken(token: string, field: string): void {
+	if (token.includes("..") || SCHEME_PREFIX_RE.test(token)) {
+		throw new Error(`Unsafe identifier blocked in uiOverrides.${field}`);
+	}
+}
+
+function validateUiSubfields(payload: UiOverridesV1): void {
+	if (payload.dock?.activePreset) assertNoTraversalToken(payload.dock.activePreset, "dock.activePreset");
+	for (const preset of payload.dock?.customPresets ?? []) {
+		assertNoTraversalToken(preset.id, "dock.customPresets.id");
+		assertSafeUiLabel(preset.name, "dock.customPresets.name", true);
+		assertSafeUiLabel(preset.description, "dock.customPresets.description", false);
+		for (const panel of preset.panels) assertNoTraversalToken(panel, "dock.customPresets.panels");
+	}
+	for (const card of payload.homeCards ?? []) {
+		assertNoTraversalToken(card.id, "homeCards.id");
+		assertSafeUiLabel(card.title, "homeCards.title", true);
+		assertSafeUiLabel(card.subtitle, "homeCards.subtitle", false);
+		if (card.action.kind === "open_custom_view") {
+			assertNoTraversalToken(card.action.viewId, "homeCards.action.viewId");
+		} else if (card.action.kind === "run_skill") {
+			assertNoTraversalToken(card.action.skillSlug, "homeCards.action.skillSlug");
+		} else if (card.action.kind === "prefill_prompt") {
+			if (!card.action.prompt.trim())
+				throw new Error("UI overrides homeCards.action.prompt must not be blank");
+			if (PROMPT_XSS_RE.test(card.action.prompt)) {
+				throw new Error("Unsafe HTML or URI payload blocked in uiOverrides.homeCards.action.prompt");
+			}
+		}
+	}
+}
+
 export function validateUiOverridesPayload(raw: unknown, scope: UiOverrideScope = "global"): UiOverridesV1 {
 	assertNoForbiddenKeys(raw, "uiOverrides");
 	const schema = scope === "project" ? ProjectUiOverridesSchema : GlobalUiOverridesSchema;
@@ -140,6 +193,7 @@ export function validateUiOverridesPayload(raw: unknown, scope: UiOverrideScope 
 	}
 	scanHarnessText(raw, "uiOverrides");
 	const payload = raw as UiOverridesV1;
+	validateUiSubfields(payload);
 	const presetIds = payload.dock?.customPresets?.map((item) => item.id) ?? [];
 	if (new Set(presetIds).size !== presetIds.length) throw new Error("Duplicate dock customPreset id");
 	if (presetIds.some((id) => BUILTIN_PRESETS.has(id))) {
@@ -147,7 +201,7 @@ export function validateUiOverridesPayload(raw: unknown, scope: UiOverrideScope 
 	}
 	const cardIds = payload.homeCards?.map((item) => item.id) ?? [];
 	if (new Set(cardIds).size !== cardIds.length) throw new Error("Duplicate homeCard id");
-	return payload;
+	return structuredClone(payload);
 }
 
 const LOCK_RULES = {
@@ -179,7 +233,7 @@ function resolveDock(
 	const byId = new Map<string, DockCustomPreset>();
 	for (const preset of [...(g?.dock?.customPresets ?? []), ...(p?.dock?.customPresets ?? [])]) {
 		if (BUILTIN_PRESETS.has(preset.id)) w.push(`Ignored colliding dock preset: ${preset.id}`);
-		else byId.set(preset.id, preset);
+		else byId.set(preset.id, structuredClone(preset));
 	}
 	let customPresets = [...byId.values()];
 	if (customPresets.length > MAX_DOCK_CUSTOM_PRESETS) {
@@ -224,7 +278,7 @@ export function enforceUiOverridesInvariants(
 				defaultCollapsedSections: [...new Set(g?.inspector?.defaultCollapsedSections ?? [])],
 			},
 			dock: resolveDock(g, p, w),
-			homeCards: rawCards.slice(0, MAX_HOME_SHORTCUT_CARDS),
+			homeCards: rawCards.slice(0, MAX_HOME_SHORTCUT_CARDS).map((card) => structuredClone(card)),
 		},
 		clampWarnings: w,
 	};

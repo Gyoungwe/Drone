@@ -3,6 +3,7 @@ import {
 	mkdirSync,
 	mkdtempSync,
 	readdirSync,
+	readFileSync,
 	rmSync,
 	statSync,
 	symlinkSync,
@@ -20,6 +21,19 @@ import { configStore } from "./store.ts";
 interface DemoPayload {
 	readonly version: number;
 	readonly label?: string;
+}
+
+const DIR_SYMLINK_TYPE = process.platform === "win32" ? "junction" : "dir";
+
+function trySymlinkFile(target: string, linkPath: string): boolean {
+	try {
+		symlinkSync(target, linkPath, "file");
+		return true;
+	} catch (error) {
+		const code = (error as NodeJS.ErrnoException).code;
+		if (process.platform === "win32" && (code === "EPERM" || code === "EACCES")) return false;
+		throw error;
+	}
 }
 
 const tempDirs: string[] = [];
@@ -120,8 +134,9 @@ describe("sealed-json-store symlink, hardlink, and safe-mode invariants", () => 
 
 		const { layer, dir, file } = makeDemoLayer(root);
 		mkdirSync(dir, { recursive: true });
-		symlinkSync(outside, file);
-		expect(layer.load().status).toBe("tampered");
+		if (trySymlinkFile(outside, file)) {
+			expect(layer.load().status).toBe("tampered");
+		}
 
 		const root2 = makeDir();
 		const d2 = makeDemoLayer(root2);
@@ -150,5 +165,78 @@ describe("sealed-json-store symlink, hardlink, and safe-mode invariants", () => 
 		vi.unstubAllEnvs();
 		expect(store.get().effective.deliveryStyle.language).toBe("zh");
 		expect(readEvapConfig(agentDir).tiers.snip).toBe(45);
+	});
+});
+
+describe("sealed-json-store adversarial history, symlink, and safe-mode checks", () => {
+	it("rejects malicious historyIds, preserves non-snapshot files during pruning, and enforces boundary counts", () => {
+		const root = makeDir();
+		const { layer, historyDir } = makeDemoLayer(root);
+
+		for (let i = 1; i <= MAX_HISTORY_SNAPSHOTS; i += 1) {
+			layer.write({ version: 1, label: `v${i}` }, `step ${i}`);
+		}
+		writeFileSync(join(historyDir, "readme.txt"), "keep-me");
+		expect(layer.list("global").entries).toHaveLength(MAX_HISTORY_SNAPSHOTS);
+
+		layer.write({ version: 1, label: "v21" }, "step 21");
+		expect(layer.list("global").entries).toHaveLength(MAX_HISTORY_SNAPSHOTS);
+		expect(readdirSync(historyDir)).toContain("readme.txt");
+
+		const badIds = [
+			"../../etc/passwd",
+			"../override.json",
+			"/etc/passwd",
+			"..",
+			".",
+			"a\\b.json",
+			`1700000000000-${"a".repeat(64)}.json\0`,
+			`1700000000000-${"A".repeat(64)}.json`,
+			`1700000000000-${"a".repeat(63)}.json`,
+			`${"1".repeat(200)}.json`,
+		];
+		for (const badId of badIds) {
+			expect(() => layer.snapshot(badId)).toThrow(/Unknown history snapshot/u);
+		}
+	});
+
+	it("rejects symlinked parent/target dirs on write and malformed seals", () => {
+		const root = makeDir();
+		const outsideDir = makeDir("drone-outside-");
+		symlinkSync(outsideDir, join(root, "drone"), DIR_SYMLINK_TYPE);
+		const { layer } = makeDemoLayer(root);
+		expect(() => layer.write({ version: 1, label: "x" }, "x")).toThrow(/symlink rejected/u);
+		expect(layer.load().status).toBe("tampered");
+
+		const root2 = makeDir();
+		const d2 = makeDemoLayer(root2);
+		mkdirSync(d2.dir, { recursive: true });
+		const outsideFile = join(outsideDir, "target.json");
+		writeFileSync(outsideFile, "{}");
+		if (trySymlinkFile(outsideFile, d2.file)) {
+			expect(() => d2.layer.write({ version: 1, label: "x" }, "x")).toThrow(/symlink rejected/u);
+		}
+
+		const root3 = makeDir();
+		const d3 = makeDemoLayer(root3);
+		d3.layer.write({ version: 1, label: "ok" }, "ok");
+		const origSeal = JSON.parse(readFileSync(d3.sealFile, "utf8")) as { sha256: string };
+		writeFileSync(d3.sealFile, JSON.stringify({ sha256: origSeal.sha256.toUpperCase() }));
+		expect(d3.layer.load().status).toBe("tampered");
+		writeFileSync(d3.sealFile, "null");
+		expect(d3.layer.load().status).toBe("tampered");
+		writeFileSync(d3.sealFile, JSON.stringify({ sha256: origSeal.sha256.slice(0, 32) }));
+		expect(d3.layer.load().status).toBe("tampered");
+	});
+
+	it("clears provenance/diffs and bypasses applyCustomEvapFromSnapshot in safe mode", () => {
+		const agentDir = makeDir("drone-safemode-evap-");
+		configStore(agentDir).save("global", { evaporation: { snipThreshold: 45 } });
+		vi.stubEnv(DRONE_SAFE_MODE_ENV, "1");
+		const fakePi = {};
+		const snap = refreshTurnHarnessOverride(fakePi, agentDir);
+		expect(snap.provenance).toEqual({});
+		expect(snap.diffs).toEqual([]);
+		expect(readEvapConfig(agentDir, undefined, snap).tiers.snip).not.toBe(45);
 	});
 });

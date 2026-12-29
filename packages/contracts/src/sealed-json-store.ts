@@ -1,7 +1,19 @@
 import { createHash } from "node:crypto";
-import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import {
+	closeSync,
+	constants,
+	fstatSync,
+	lstatSync,
+	mkdirSync,
+	openSync,
+	readdirSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+} from "node:fs";
 import { join } from "node:path";
 import { atomicWriteFileSync } from "./atomic-write.ts";
+import { assertNoForbiddenKeys } from "./guards/harness-text-guard.ts";
 
 export const MAX_SEALED_FILE_BYTES = 2_000_000;
 export const MAX_HISTORY_SNAPSHOTS = 20;
@@ -71,11 +83,25 @@ export function statNoSymlink(filePath: string, label = "Config") {
 }
 
 export function readSafeFile(filePath: string, maxBytes = MAX_SEALED_FILE_BYTES, label = "Config"): string {
-	const info = statNoSymlink(filePath, label);
-	if (!info?.isFile() || info.nlink > 1 || info.size > maxBytes) {
+	const preInfo = statNoSymlink(filePath, label);
+	if (!preInfo?.isFile() || preInfo.nlink > 1 || preInfo.size > maxBytes) {
 		throw new Error(`Invalid ${label.toLowerCase()} file: ${filePath}`);
 	}
-	return readFileSync(filePath, "utf8");
+	const openFlags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0);
+	const fd = openSync(filePath, openFlags);
+	try {
+		const info = fstatSync(fd);
+		if (!info.isFile() || info.nlink > 1 || info.size > maxBytes) {
+			throw new Error(`Invalid ${label.toLowerCase()} file: ${filePath}`);
+		}
+		const text = readFileSync(fd, "utf8");
+		if (Buffer.byteLength(text, "utf8") > maxBytes) {
+			throw new Error(`Invalid ${label.toLowerCase()} file: ${filePath}`);
+		}
+		return text;
+	} finally {
+		closeSync(fd);
+	}
 }
 
 export function writeAtomicVerified(
@@ -141,9 +167,14 @@ function loadSealedLayer<T>(cfg: ResolvedLayerCfg<T>): SealedJsonLoadResult<T> {
 			return { status: "missing", value: cfg.emptyValue() };
 		}
 		const rawText = readSafeFile(paths.file, maxBytes, label);
-		const parsedSeal = JSON.parse(readSafeFile(paths.sealFile, maxBytes, label)) as { sha256?: unknown };
+		const parsedSeal: unknown = JSON.parse(readSafeFile(paths.sealFile, maxBytes, label));
+		const sealSha =
+			parsedSeal && typeof parsedSeal === "object" && !Array.isArray(parsedSeal)
+				? (parsedSeal as { sha256?: unknown }).sha256
+				: undefined;
 		if (
-			parsedSeal.sha256 !== computeLayerDigest(cfg, rawText) ||
+			typeof sealSha !== "string" ||
+			sealSha !== computeLayerDigest(cfg, rawText) ||
 			readSafeFile(paths.file, maxBytes, label) !== rawText
 		) {
 			return { status: "tampered", value: cfg.emptyValue(), reason: "Seal SHA-256 mismatch" };
@@ -156,13 +187,18 @@ function loadSealedLayer<T>(cfg: ResolvedLayerCfg<T>): SealedJsonLoadResult<T> {
 }
 
 function readSealedSnapshot<T>(cfg: ResolvedLayerCfg<T>, id: string): { summary: string; value: T } {
-	if (!listHistoryNames(cfg.paths, cfg.label).includes(id))
+	if (!HISTORY_FILE_RE.test(id) || !listHistoryNames(cfg.paths, cfg.label).includes(id))
 		throw new Error(`Unknown history snapshot: ${id}`);
 	const text = readSafeFile(join(cfg.paths.historyDir, id), cfg.maxBytes, cfg.label);
-	if (!id.endsWith(`${canonicalDigest(text)}.json`)) throw new Error(`Corrupted history snapshot: ${id}`);
-	const parsed = JSON.parse(text) as { summary?: unknown; value?: unknown };
-	if (typeof parsed.summary !== "string") throw new Error("Invalid history summary");
-	return { summary: parsed.summary, value: cfg.validate(parsed.value) };
+	if (!id.endsWith(`-${canonicalDigest(text)}.json`)) throw new Error(`Corrupted history snapshot: ${id}`);
+	const parsed: unknown = JSON.parse(text);
+	assertNoForbiddenKeys(parsed, "history");
+	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+		throw new Error("Invalid history snapshot payload");
+	}
+	const record = parsed as { summary?: unknown; value?: unknown };
+	if (typeof record.summary !== "string") throw new Error("Invalid history summary");
+	return { summary: record.summary, value: cfg.validate(record.value) };
 }
 
 function writeSealedLayer<T>(cfg: ResolvedLayerCfg<T>, value: T, summary: string): void {
@@ -172,8 +208,13 @@ function writeSealedLayer<T>(cfg: ResolvedLayerCfg<T>, value: T, summary: string
 		throw new Error(`Invalid ${label.toLowerCase()} history summary`);
 	}
 	verifyDirs(paths, label);
+	statNoSymlink(paths.file, label);
+	statNoSymlink(paths.sealFile, label);
 	const prior = listHistoryNames(paths, label);
 	const stamp = Math.max(Date.now(), Number(prior[0]?.slice(0, 13) ?? 0) + 1);
+	if (!Number.isSafeInteger(stamp) || stamp >= 10_000_000_000_000) {
+		throw new Error(`Invalid ${label.toLowerCase()} history timestamp`);
+	}
 	const historyText = JSON.stringify({ value: validated, summary });
 	mkdirSync(paths.historyDir, { recursive: true, mode: 0o700 });
 	cfg.beforeWrite?.(validated);
@@ -209,7 +250,7 @@ export function createSealedJsonLayer<T>(options: SealedJsonLayerOptions<T>): Se
 		...options,
 		label: options.label ?? "Config",
 		maxBytes: options.maxBytes ?? MAX_SEALED_FILE_BYTES,
-		maxHistory: options.maxHistory ?? MAX_HISTORY_SNAPSHOTS,
+		maxHistory: Math.max(1, options.maxHistory ?? MAX_HISTORY_SNAPSHOTS),
 	};
 	return {
 		load: () => loadSealedLayer(cfg),

@@ -1,4 +1,7 @@
+import { isAbsolute } from "node:path";
 import {
+	assertNoForbiddenKeys,
+	HISTORY_FILE_RE,
 	isDroneSafeMode,
 	type UiOverrideScope,
 	type UiOverridesGetParams,
@@ -8,22 +11,41 @@ import {
 	type UiSafeModeStatus,
 } from "@gyoungwe/drone-contracts";
 import { createUiOverridesStore } from "../../ui-custom/ui-overrides-store";
+import { sanitizeErrorMessage } from "../hardening";
 import { type NshHostContext, NshHostError, type RpcHandler } from "../types";
 
 const VALID_SCOPES = new Set<string>(["global", "project"]);
+const ABS_PATH_RE =
+	/(?:[A-Za-z]:[\\/]|\/(?:Users|home|var|tmp|private|etc|opt|Volumes|mnt|root)\/)[^\s"'`,;)]+/gu;
 
-function asRecord(raw: unknown): Record<string, unknown> {
+export function redactUiErrorPaths(message: string): string {
+	return sanitizeErrorMessage(message).replaceAll(ABS_PATH_RE, "<path>");
+}
+
+function asStrictRecord(raw: unknown, allowedKeys: readonly string[]): Record<string, unknown> {
 	if (raw === undefined || raw === null) return {};
 	if (typeof raw !== "object" || Array.isArray(raw)) {
 		throw new NshHostError("INVALID_PARAMS", "Expected an object parameter");
 	}
-	return raw as Record<string, unknown>;
+	try {
+		assertNoForbiddenKeys(raw, "params");
+	} catch (error) {
+		mapUiError(error);
+	}
+	const allowed = new Set(allowedKeys);
+	const record = raw as Record<string, unknown>;
+	for (const key of Object.keys(record)) {
+		if (!allowed.has(key)) {
+			throw new NshHostError("INVALID_PARAMS", `Unexpected parameter: ${key}`);
+		}
+	}
+	return record;
 }
 
 function optionalCwd(raw: unknown): string | undefined {
 	if (raw === undefined || raw === null || raw === "") return undefined;
-	if (typeof raw !== "string") {
-		throw new NshHostError("INVALID_PARAMS", "cwd must be a string");
+	if (typeof raw !== "string" || raw.includes("\0") || !isAbsolute(raw)) {
+		throw new NshHostError("INVALID_PARAMS", "cwd must be an absolute path string");
 	}
 	return raw;
 }
@@ -37,14 +59,27 @@ function requireScope(raw: unknown): UiOverrideScope {
 
 function mapUiError(error: unknown): never {
 	if (error instanceof NshHostError) throw error;
-	const message = error instanceof Error ? error.message : String(error);
-	if (message.includes("PROJECT_UNTRUSTED")) {
+	const rawMessage = error instanceof Error ? error.message : String(error);
+	if (rawMessage.includes("PROJECT_UNTRUSTED")) {
 		throw new NshHostError(
 			"PROJECT_UNTRUSTED",
 			"Project is not trusted; project-level UI overrides cannot be modified",
 		);
 	}
-	throw new NshHostError("INVALID_PARAMS", message);
+	if (rawMessage.includes("symlink rejected")) {
+		throw new NshHostError("INVALID_PARAMS", "UI overrides storage symlink rejected");
+	}
+	if (rawMessage.includes("Invalid ui overrides file") || rawMessage.includes("write mismatch")) {
+		throw new NshHostError("INVALID_PARAMS", "UI overrides storage integrity check failed");
+	}
+	if (rawMessage.includes("Unknown history snapshot")) {
+		throw new NshHostError("INVALID_PARAMS", "Unknown history snapshot");
+	}
+	if (rawMessage.includes("Corrupted history snapshot")) {
+		throw new NshHostError("INVALID_PARAMS", "Corrupted history snapshot");
+	}
+	const sanitized = redactUiErrorPaths(rawMessage);
+	throw new NshHostError("INVALID_PARAMS", sanitized);
 }
 
 export function resolveHostSafeModeStatus(
@@ -77,11 +112,16 @@ export function createUiOverridesHandlers(ctx: NshHostContext): Record<string, R
 
 	return {
 		"uiOverrides.get": (rawParams) => {
-			const params = asRecord(rawParams) as UiOverridesGetParams;
+			const params = asStrictRecord(rawParams, ["cwd"]) as UiOverridesGetParams;
 			return run(optionalCwd(params.cwd), (store) => store.get());
 		},
 		"uiOverrides.save": (rawParams) => {
-			const params = asRecord(rawParams) as Partial<UiOverridesSaveParams>;
+			const params = asStrictRecord(rawParams, [
+				"scope",
+				"cwd",
+				"data",
+				"summary",
+			]) as Partial<UiOverridesSaveParams>;
 			const scope = requireScope(params.scope);
 			if (!params.data || typeof params.data !== "object" || Array.isArray(params.data)) {
 				throw new NshHostError("INVALID_PARAMS", "data must be an object");
@@ -92,18 +132,25 @@ export function createUiOverridesHandlers(ctx: NshHostContext): Record<string, R
 			return run(optionalCwd(params.cwd), (store) => store.save(scope, params.data, params.summary));
 		},
 		"uiOverrides.reset": (rawParams) => {
-			const params = asRecord(rawParams) as Partial<UiOverridesResetParams>;
+			const params = asStrictRecord(rawParams, ["scope", "cwd"]) as Partial<UiOverridesResetParams>;
 			const scope = requireScope(params.scope);
 			return run(optionalCwd(params.cwd), (store) => store.reset(scope));
 		},
 		"uiOverrides.rollback": (rawParams) => {
-			const params = asRecord(rawParams) as Partial<UiOverridesRollbackParams>;
+			const params = asStrictRecord(rawParams, [
+				"scope",
+				"cwd",
+				"snapshotId",
+			]) as Partial<UiOverridesRollbackParams>;
 			const scope = requireScope(params.scope);
-			if (typeof params.snapshotId !== "string" || !params.snapshotId.trim()) {
-				throw new NshHostError("INVALID_PARAMS", "snapshotId must be a non-empty string");
+			if (typeof params.snapshotId !== "string" || !HISTORY_FILE_RE.test(params.snapshotId)) {
+				throw new NshHostError("INVALID_PARAMS", "snapshotId must be a valid snapshot identifier");
 			}
 			return run(optionalCwd(params.cwd), (store) => store.rollback(scope, params.snapshotId as string));
 		},
-		"uiOverrides.safeModeStatus": () => resolveHostSafeModeStatus(ctx),
+		"uiOverrides.safeModeStatus": (rawParams) => {
+			asStrictRecord(rawParams, []);
+			return resolveHostSafeModeStatus(ctx);
+		},
 	};
 }
