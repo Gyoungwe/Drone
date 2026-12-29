@@ -234,7 +234,7 @@ export async function materializeBuiltinPackFiles(
 				: await readCachedSkillFiles(cacheDir, id);
 		if (cached) {
 			collected.push(...cached);
-			cachedOrigins.add(classifyCachedSkillOrigin(cacheDir, id, commitSha));
+			cachedOrigins.add(classifyCachedSkillOrigin(cacheDir, id, commitSha, options.localPluginRoots));
 		} else {
 			missing.push(id);
 		}
@@ -259,8 +259,9 @@ export async function materializeBuiltinPackFiles(
 			throw err;
 		}
 	}
+	cachedOrigins.add("cached_upstream");
 	await pruneOldScienceCacheDirs(agentDir, commitSha);
-	return finishMaterialize(collected, false, commitSha, "cached_upstream");
+	return finishMaterialize(collected, false, commitSha, summarizeSourceOrigin(cachedOrigins));
 }
 
 /** Reconciles `<projectionRoot>/<skillId>` on disk for Drone-managed skills when toggled; never deletes unmanaged user skills. */

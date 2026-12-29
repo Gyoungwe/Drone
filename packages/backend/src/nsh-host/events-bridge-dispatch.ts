@@ -12,7 +12,11 @@ import {
 } from "../extensions/host-ui-event-bridges";
 import { subscribeUiCustomizationUpdated } from "../ui-custom/ui-custom-events";
 import type { SessionActivityTracker } from "./activity-classifier";
-import { resolveResourceProposalRisk } from "./events-bridge-proposal-risk";
+import {
+	resolveResourceProposalRisk,
+	sanitizePermissionString,
+	sanitizePermissionValue,
+} from "./events-bridge-proposal-risk";
 import type {
 	AskQuestionOption,
 	AskRequest,
@@ -125,22 +129,25 @@ function resolvePermissionRisk(req: SharedPermissionRequest): PermissionRequest[
 }
 
 export function mapPermissionRequest(req: SharedPermissionRequest): PermissionRequest {
+	const risk = resolvePermissionRisk(req);
 	return {
 		requestId: req.id,
 		sessionId: req.sessionId,
 		action: req.kind ?? "tool",
-		subject: req.title,
-		risk: resolvePermissionRisk(req),
+		subject: typeof req.title === "string" ? sanitizePermissionString(req.title) : req.title,
+		risk,
 		sessionOnly: req.sessionOnly,
 		explicit: req.explicit,
 		sessionScope: req.sessionScope,
-		notes: typeof req.message === "string" ? req.message : undefined,
+		notes: typeof req.message === "string" ? sanitizePermissionString(req.message) : undefined,
 		...(req.scenario ? { scenario: req.scenario } : {}),
-		...(req.intentSummary ? { intentSummary: req.intentSummary } : {}),
-		...(req.options ? { options: req.options } : {}),
+		...(req.intentSummary ? { intentSummary: sanitizePermissionString(req.intentSummary) } : {}),
+		...(req.options ? { options: sanitizePermissionValue(req.options) } : {}),
 		...(req.allowDenyFeedback !== undefined ? { allowDenyFeedback: req.allowDenyFeedback } : {}),
-		...(req.credentialContext ? { credentialContext: req.credentialContext } : {}),
-		...(req.resourceProposalContext ? { resourceProposalContext: req.resourceProposalContext } : {}),
+		...(req.credentialContext ? { credentialContext: sanitizePermissionValue(req.credentialContext) } : {}),
+		...(req.resourceProposalContext
+			? { resourceProposalContext: sanitizePermissionValue(req.resourceProposalContext) }
+			: {}),
 	};
 }
 

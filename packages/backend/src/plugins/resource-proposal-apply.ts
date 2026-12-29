@@ -82,10 +82,33 @@ export type AppliedProposalResult =
 			readonly receipt?: Record<string, unknown>;
 	  };
 
+const LOCAL_ABS_PATH_RE =
+	/(?:[A-Za-z]:[\\/][^\s"'`<>|]+|(?<![A-Za-z0-9_.:/-])\/(?:Users|home|private|var|tmp|opt|etc|root|Volumes|mnt|Library|Applications|srv|usr|bin|sbin|lib|data)\/[^\s"'`<>|]+)/gu;
+// biome-ignore lint/suspicious/noControlCharactersInRegex: strip ANSI escape sequences before control chars
+const RECEIPT_ANSI_RE = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))/gu;
+const RECEIPT_CTRL_OR_FORMAT_RE = /[\p{Cc}\p{Cf}]/gu;
+
+export function sanitizeReceiptErrorText(raw: unknown): string {
+	const text = (raw instanceof Error ? raw.message : String(raw ?? ""))
+		.replaceAll(RECEIPT_ANSI_RE, "")
+		.replaceAll(/[\r\n\t]+/gu, " ")
+		.replaceAll(RECEIPT_CTRL_OR_FORMAT_RE, "")
+		.replaceAll(LOCAL_ABS_PATH_RE, "[path]");
+	return redactSecrets(text, undefined, "[redacted]", { highEntropy: false }).trim().slice(0, 200);
+}
+
+export function sanitizeMcpReloadReceipt(receipt: McpReloadReceipt): McpReloadReceipt {
+	return {
+		...receipt,
+		failed: receipt.failed.map((f) => ({
+			sessionId: sanitizeReceiptErrorText(f.sessionId),
+			error: sanitizeReceiptErrorText(f.error),
+		})),
+	};
+}
+
 function sanitizeReloadError(err: unknown): string {
-	return redactSecrets(err instanceof Error ? err.message : String(err), undefined, "[redacted]", {
-		highEntropy: false,
-	}).slice(0, 200);
+	return sanitizeReceiptErrorText(err);
 }
 
 function targetFingerprintMatches(
@@ -179,14 +202,15 @@ async function runSameTurnHotReload(
 		try {
 			const receipt = await deps.reloadMcpSessions(reloadCwd);
 			if (isMcpReloadReceipt(receipt)) {
-				mcpReloadReceipt = receipt;
+				const cleanReceipt = sanitizeMcpReloadReceipt(receipt);
+				mcpReloadReceipt = cleanReceipt;
 				matchedSessions =
-					receipt.matchedSessions ?? receipt.reloaded + receipt.deferred + receipt.failed.length;
-				if (receipt.deferred > 0) pendingReload = true;
-				for (const f of receipt.failed) {
-					const msg = sanitizeReloadError(f.error);
-					errors.push(`mcpSession(${f.sessionId}): ${msg}`);
-					failedReloadItems.push({ name: f.sessionId, error: msg });
+					cleanReceipt.matchedSessions ??
+					cleanReceipt.reloaded + cleanReceipt.deferred + cleanReceipt.failed.length;
+				if (cleanReceipt.deferred > 0) pendingReload = true;
+				for (const f of cleanReceipt.failed) {
+					errors.push(`mcpSession(${f.sessionId}): ${f.error}`);
+					failedReloadItems.push({ name: f.sessionId, error: f.error });
 				}
 			}
 		} catch (err) {

@@ -314,6 +314,6 @@ export function resolveTrustedProposalTarget(
 	}
 	if (rawTargetId.startsWith("update:"))
 		return resolveUpdateTarget(agentDir, cwd, proposalType, rawTargetId, trusted);
-	if (rawTargetId.startsWith("dedup:")) return resolveDedupTarget(agentDir, proposalType, rawTargetId);
+	if (rawTargetId.startsWith("dedup:")) return resolveDedupTarget(agentDir, proposalType, rawTargetId, cwd);
 	return reject(`Unsupported proposal targetId prefix: ${rawTargetId}`);
 }

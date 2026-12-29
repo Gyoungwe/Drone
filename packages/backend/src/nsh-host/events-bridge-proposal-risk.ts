@@ -21,6 +21,9 @@ const PROPOSAL_UNSAFE_BADGE_RE =
 	/\b(?:blocked|failed|untrusted|rejected|denied|unsafe|malicious|high[- ]?risk|unverified)\b|拦截|未通过|不安全|高危|拒绝|未验证/iu;
 const PROPOSAL_ESCALATED_OPT_ID_RE = /(?:allow_?always|allow_?session|allow_?project|remember|persist)/iu;
 const BIDI_OR_FORMAT_RE = /\p{Cf}/u;
+const BIDI_OR_FORMAT_GLOBAL_RE = /\p{Cf}/gu;
+const PROTO_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const MAX_DEEP_DEPTH = 8;
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
 	return Boolean(value && typeof value === "object" && !Array.isArray(value));
@@ -32,17 +35,72 @@ function hasOwnProtoKey(obj: Record<string, unknown>): boolean {
 	);
 }
 
-function hasUnsafeControlOrFormat(value: unknown): boolean {
+function hasUnsafeControlOrFormat(value: unknown, allowTabNewline = false): boolean {
 	return (
 		typeof value === "string" &&
-		(hasControlChar(value, { includeLineSeparators: true }) || BIDI_OR_FORMAT_RE.test(value))
+		(hasControlChar(value, allowTabNewline ? { allowTabNewline: true } : { includeLineSeparators: true }) ||
+			BIDI_OR_FORMAT_RE.test(value))
 	);
+}
+
+function hasUnsafeDeepValue(value: unknown, depth = 0, seen = new Set<object>()): boolean {
+	if (typeof value === "string") return hasUnsafeControlOrFormat(value);
+	if (value === null || typeof value !== "object") return false;
+	if (depth > MAX_DEEP_DEPTH || seen.has(value)) return true;
+	seen.add(value);
+	try {
+		if (Array.isArray(value)) {
+			return value.some((item) => hasUnsafeDeepValue(item, depth + 1, seen));
+		}
+		const rec = value as Record<string, unknown>;
+		if (hasOwnProtoKey(rec)) return true;
+		for (const key of Object.keys(rec)) {
+			if (PROTO_KEYS.has(key.toLowerCase()) || hasUnsafeControlOrFormat(key)) return true;
+			if (hasUnsafeDeepValue(rec[key], depth + 1, seen)) return true;
+		}
+		return false;
+	} finally {
+		seen.delete(value);
+	}
+}
+
+/** Strips Unicode BiDi / format control characters from permission bridge strings. */
+export function sanitizePermissionString(value: string): string {
+	return value.replaceAll(BIDI_OR_FORMAT_GLOBAL_RE, "");
+}
+
+/** Deep-clones structured permission payloads, dropping prototype-pollution keys and stripping BiDi format chars. */
+export function sanitizePermissionValue<T>(value: T, depth = 0, seen = new Set<object>()): T {
+	if (typeof value === "string") return sanitizePermissionString(value) as T;
+	if (value === null || typeof value !== "object") return value;
+	if (depth > MAX_DEEP_DEPTH || seen.has(value)) return (Array.isArray(value) ? [] : {}) as T;
+	seen.add(value);
+	try {
+		if (Array.isArray(value)) {
+			return value.map((item) => sanitizePermissionValue(item, depth + 1, seen)) as T;
+		}
+		const rec = value as Record<string, unknown>;
+		const clean: Record<string, unknown> = {};
+		for (const key of Object.keys(rec)) {
+			if (PROTO_KEYS.has(key.toLowerCase())) continue;
+			const cleanKey = sanitizePermissionString(key);
+			if (!cleanKey || PROTO_KEYS.has(cleanKey.toLowerCase())) continue;
+			Object.defineProperty(clean, cleanKey, {
+				value: sanitizePermissionValue(rec[key], depth + 1, seen),
+				enumerable: true,
+				configurable: true,
+				writable: true,
+			});
+		}
+		return clean as T;
+	} finally {
+		seen.delete(value);
+	}
 }
 
 function hasUnsafeOption(opt: unknown, allowedEffects: ReadonlySet<string>): boolean {
 	if (!isPlainRecord(opt) || hasOwnProtoKey(opt) || typeof opt.effect !== "string") return true;
-	if (hasUnsafeControlOrFormat(opt.id) || hasUnsafeControlOrFormat(opt.label)) return true;
-	if (hasUnsafeControlOrFormat(opt.description) || hasUnsafeControlOrFormat(opt.effect)) return true;
+	if (hasUnsafeDeepValue(opt)) return true;
 	if (typeof opt.id === "string" && PROPOSAL_ESCALATED_OPT_ID_RE.test(opt.id)) return true;
 	if (opt.effect === "deny" || opt.effect === "resource_dismiss_session") return false;
 	return !allowedEffects.has(opt.effect);
@@ -53,18 +111,17 @@ export function resolveResourceProposalRisk(req: SharedPermissionRequest): Permi
 	const ctx = req.resourceProposalContext;
 	if (req.kind !== "other" || !isPlainRecord(req) || !isPlainRecord(ctx)) return "high";
 	if (hasOwnProtoKey(req as unknown as Record<string, unknown>) || hasOwnProtoKey(ctx)) return "high";
-	if (ctx.metadata !== undefined && (!isPlainRecord(ctx.metadata) || hasOwnProtoKey(ctx.metadata))) {
-		return "high";
-	}
 	if (
-		hasUnsafeControlOrFormat(ctx.proposalType) ||
-		hasUnsafeControlOrFormat(ctx.targetId) ||
-		hasUnsafeControlOrFormat(ctx.title) ||
-		hasUnsafeControlOrFormat(ctx.sourceRepo) ||
-		hasUnsafeControlOrFormat(ctx.securityBadge)
+		hasUnsafeControlOrFormat(req.title) ||
+		hasUnsafeControlOrFormat(req.message, true) ||
+		hasUnsafeControlOrFormat(req.intentSummary)
 	) {
 		return "high";
 	}
+	if (ctx.metadata !== undefined && (!isPlainRecord(ctx.metadata) || hasOwnProtoKey(ctx.metadata))) {
+		return "high";
+	}
+	if (hasUnsafeDeepValue(ctx)) return "high";
 	const pType = typeof ctx.proposalType === "string" ? ctx.proposalType : "";
 	const targetId = typeof ctx.targetId === "string" ? ctx.targetId.trim() : "";
 	const prefixRe = Object.hasOwn(PROPOSAL_PREFIX_BY_TYPE, pType) ? PROPOSAL_PREFIX_BY_TYPE[pType] : undefined;

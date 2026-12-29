@@ -1,17 +1,23 @@
+import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import vm from "node:vm";
 import { makeCapabilityAcquireTool } from "@gyoungwe/drone-harness";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { attachCapabilityAcquireBridge } from "../extensions/capability-acquire-bridge";
 import type { EventBus } from "../extensions/host-events";
 import { mapPermissionRequest } from "../nsh-host/events-bridge-dispatch";
+import { sanitizePermissionValue } from "../nsh-host/events-bridge-proposal-risk";
+import { skillSettings } from "../nsh-host/handlers/skills";
 import type { NshHostContext } from "../nsh-host/types";
 import { createEventBus } from "../session-engine/sdk";
 import { DATASET_UI_HELPERS_JS } from "../sidecars/viewers/viewer-dataset-ui";
+import { buildBuiltinPackManifest } from "./command-index";
+import { computePreviewDigest, PluginInstallTransactionManager } from "./install-transaction";
+import { archiveRedundant } from "./redundancy-archive";
 import { PluginRegistryStore } from "./registry";
-import { applyApprovedResourceProposal } from "./resource-proposal-apply";
+import { applyApprovedResourceProposal, sanitizeReceiptErrorText } from "./resource-proposal-apply";
 import { buildPackContext } from "./resource-proposal-contexts";
 import { resolveTrustedProposalTarget } from "./resource-proposal-engine";
 import { BUNDLED_SCIENCE_ARCHIVE_SHA256 } from "./science-bundled-source";
@@ -253,4 +259,117 @@ it("P2-4: aborting capability_acquire propose returns structured CANCELLED inste
 	const cancelOut = await pending;
 	expect(cancelOut.details).toMatchObject({ applied: false, cancelled: true, errorCode: "CANCELLED" });
 	expect(new PluginRegistryStore(agentDir).read().plugins).toHaveLength(0);
+});
+
+it("Security review P2-1 + R2-P0-B: strips __pro\\u200Bto__ keys and redacts ANSI/NUL/Win-slash in reloadReceipt.failed", async ({
+	onTestFinished,
+}) => {
+	const { agentDir, cwd } = await makeSandbox(onTestFinished, "drone-r3-secfix1-");
+	const sneaky = JSON.parse(
+		'{"nested":{"__pro\\u200Bto__":{"polluted":true},"con\\u200Bstructor":"bad","ok\\u202E":"val"}}',
+	);
+	const cleaned = sanitizePermissionValue(sneaky) as { nested: Record<string, unknown> };
+	expect(Object.getPrototypeOf(cleaned.nested)).toBe(Object.prototype);
+	expect(Object.hasOwn(cleaned.nested, "__proto__")).toBe(false);
+	expect(Object.hasOwn(cleaned.nested, "constructor")).toBe(false);
+	expect((cleaned.nested as { polluted?: boolean }).polluted).toBeUndefined();
+	expect(cleaned.nested.ok).toBe("val");
+
+	const dirtyErr =
+		"\x1b[31mFAIL\x1b[0m\x00\u202E /Users/alice/a C:\\Users\\alice\\b C:/Users/alice/c Bearer sk-ant-secret12345678901234";
+	const cleanErr = sanitizeReceiptErrorText(dirtyErr);
+	for (const forbidden of ["\x1b", "\x00", "\u202E", "Users/alice", "Users\\alice", "sk-ant-secret"]) {
+		expect(cleanErr.includes(forbidden)).toBe(false);
+	}
+	expect(cleanErr).toContain("[path]");
+	expect(cleanErr).toContain("[redacted]");
+
+	const emptyAg = join(agentDir, "empty-ag");
+	await mkdir(emptyAg, { recursive: true });
+	const packTarget = resolveTrustedProposalTarget(agentDir, cwd, "install_missing", "pack:builtin:compute", {
+		projectTrusted: true,
+	});
+	expect(packTarget.ok).toBe(true);
+	if (!packTarget.ok) return;
+	const applied = await applyApprovedResourceProposal(packTarget.target, "resource_install_global", {
+		agentDir,
+		cwd,
+		projectTrusted: true,
+		nshCtx: makeNshCtx(agentDir, cwd),
+		reloadMcpSessions: vi.fn(async () => ({
+			reloaded: 0,
+			deferred: 0,
+			matchedSessions: 1,
+			failed: [{ sessionId: "s1\x00", error: dirtyErr }],
+		})),
+		localPluginRoots: [emptyAg],
+	});
+	expect(applied.applied).toBe(true);
+	if (applied.applied) {
+		const fErr = applied.mcpReloadReceipt?.failed[0]?.error ?? "";
+		expect(fErr.includes("\x1b") || fErr.includes("\x00") || fErr.includes("sk-ant-secret")).toBe(false);
+		expect(fErr.includes("Users/alice") || fErr.includes("Users\\alice")).toBe(false);
+		expect((applied.reloadError ?? "").includes("sk-ant-secret")).toBe(false);
+	}
+});
+
+it("Security review R2-P0-C: cwd-scoped archiveRedundant blocks archiving when global pack is disabled in cwd and sanitizes reloadReceipt", async ({
+	onTestFinished,
+}) => {
+	const { agentDir, cwd } = await makeSandbox(onTestFinished, "drone-r3-secfix2-");
+	const genPack = getSciencePack("genomics");
+	if (!genPack) throw new Error("missing genomics pack");
+	const tx = new PluginInstallTransactionManager(agentDir);
+	const manifest = buildBuiltinPackManifest(genPack);
+	const inst = await tx.install({
+		manifest,
+		files: [],
+		scope: "global",
+		expectedPreviewDigest: computePreviewDigest({ manifest, files: [], scope: "global" }),
+	});
+	const leafDir = join(agentDir, "skills", "research-packs/bioskills/clinvar-lookup");
+	await mkdir(leafDir, { recursive: true });
+	const md = "# Managed\n";
+	await writeFile(join(leafDir, "SKILL.md"), md);
+	await writeFile(
+		join(leafDir, ".drone-source.json"),
+		JSON.stringify({
+			version: 1,
+			sourceUrl: "https://example.org",
+			files: [{ path: "SKILL.md", sha256: createHash("sha256").update(md).digest("hex") }],
+		}),
+	);
+	await tx.toggle({ installId: inst.record.installId, enabled: false, cwd });
+	await expect(
+		archiveRedundant(agentDir, ["skill:research-packs/bioskills/clinvar-lookup"], { cwd }),
+	).rejects.toMatchObject({ code: "PROTECTED_ITEM" });
+	const dirtyErr = "\x1b[31mERR\x1b[0m\x00 C:/Users/bob/k.txt Bearer sk-ant-secret12345678901234";
+	const handlers = skillSettings({
+		...makeNshCtx(agentDir, cwd),
+		backend: {
+			...makeNshCtx(agentDir, cwd).backend,
+			sessions: {
+				reloadMcpSessions: async () => ({
+					reloaded: 0,
+					deferred: 0,
+					failed: [{ sessionId: "s2", error: dirtyErr }],
+				}),
+			} as unknown as NonNullable<NshHostContext["backend"]["sessions"]>,
+		},
+	});
+	await expect(
+		handlers["skills.archiveRedundant"]?.({
+			itemIds: ["skill:research-packs/bioskills/clinvar-lookup"],
+			cwd,
+		}),
+	).rejects.toMatchObject({ code: "PROTECTED_ITEM" });
+
+	await tx.toggle({ installId: inst.record.installId, enabled: true, cwd });
+	const okArch = (await handlers["skills.archiveRedundant"]?.({
+		itemIds: ["skill:research-packs/bioskills/clinvar-lookup"],
+		cwd,
+	})) as { reloadReceipt?: { failed: Array<{ error: string }> }; reloadError?: string };
+	const fErr = okArch.reloadReceipt?.failed[0]?.error ?? "";
+	expect(fErr.includes("\x1b") || fErr.includes("\x00") || fErr.includes("Users/bob")).toBe(false);
+	expect(fErr.includes("sk-ant-secret") || (okArch.reloadError ?? "").includes("sk-ant-secret")).toBe(false);
 });

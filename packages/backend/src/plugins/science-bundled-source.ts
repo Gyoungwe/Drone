@@ -244,20 +244,38 @@ export async function collectBaselineSkillsFromLocalOrBundled(
 	return summarizeSourceOrigin(origins);
 }
 
-/** Distinguishes a cached skill copied from Drone's built-in bundle vs an upstream/custom cached copy. */
+/** Distinguishes a cached skill copied from Drone's built-in bundle, local AG, or an upstream/custom cached copy. */
 export function classifyCachedSkillOrigin(
 	cacheDir: string,
 	skillId: string,
 	commitSha: string = SCIENCE_SKILLS_BASELINE_COMMIT,
+	localPluginRoots?: readonly string[],
 ): SciencePackSourceOrigin {
 	if (commitSha !== SCIENCE_SKILLS_BASELINE_COMMIT) return "cached_upstream";
 	const mdPath = join(cacheDir, "skills", skillId, "SKILL.md");
 	if (!isRegularNonSymlinkFile(mdPath)) return "cached_upstream";
+	let cachedBytes: Buffer;
+	try {
+		cachedBytes = readFileSync(mdPath);
+	} catch {
+		return "cached_upstream";
+	}
+	if (localPluginRoots?.length) {
+		for (const root of localPluginRoots) {
+			const localMd = join(root, "skills", skillId, "SKILL.md");
+			if (!isRegularNonSymlinkFile(localMd)) continue;
+			try {
+				if (cachedBytes.equals(readFileSync(localMd))) return "local_ag";
+			} catch {
+				// Ignore unreadable local root and continue checking bundled/upstream.
+			}
+		}
+	}
 	try {
 		const bundledMd = loadBundledScienceSkills()
 			.get(skillId)
 			?.find((f) => f.relativePath === "SKILL.md");
-		if (bundledMd && readFileSync(mdPath).equals(bundledMd.content)) return "drone_bundled";
+		if (bundledMd && cachedBytes.equals(bundledMd.content)) return "drone_bundled";
 	} catch {
 		// Fall through to cached_upstream when bundled archive is unavailable.
 	}
@@ -284,7 +302,7 @@ export function describePackEffectiveSource(
 	const origins = new Set<SciencePackSourceOrigin>();
 	for (const id of pack.skills) {
 		if (cacheFresh && cacheDir && isRegularNonSymlinkFile(join(cacheDir, "skills", id, "SKILL.md"))) {
-			origins.add(classifyCachedSkillOrigin(cacheDir, id, commitSha));
+			origins.add(classifyCachedSkillOrigin(cacheDir, id, commitSha, localPluginRoots));
 			continue;
 		}
 		const hasLocal = localPluginRoots.some((root) =>

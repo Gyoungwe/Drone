@@ -15,7 +15,11 @@ import type { SafeFetchOptions } from "../nsh-host/handlers/skills-fetch";
 import type { NshHostContext } from "../nsh-host/types";
 import { sanitizeApprovalFeedback } from "../permissions/contextual-decision";
 import type { GrantService } from "./grant-service";
-import { type AppliedProposalResult, applyApprovedResourceProposal } from "./resource-proposal-apply";
+import {
+	type AppliedProposalResult,
+	applyApprovedResourceProposal,
+	sanitizeReceiptErrorText,
+} from "./resource-proposal-apply";
 import {
 	type CatalogInspectKind,
 	type InspectCatalogInput,
@@ -238,6 +242,10 @@ function buildApplyReceipt(
 	deps: ResourceProposalEngineDeps,
 	requestId?: string,
 ): ResourceProposalApplyReceipt {
+	const safeFailed = applied.failedItems?.map((item) => ({
+		name: sanitizeReceiptErrorText(item.name) || "item",
+		error: sanitizeReceiptErrorText(item.error) || "failed",
+	}));
 	const base = {
 		...(requestId ? { requestId } : {}),
 		...(deps.sessionId ? { sessionId: deps.sessionId } : {}),
@@ -247,14 +255,15 @@ function buildApplyReceipt(
 		applied: applied.applied,
 		reloaded: applied.reloaded,
 		pendingReload: applied.pendingReload,
-		...(applied.failedItems?.length ? { failedItems: applied.failedItems } : {}),
+		...(safeFailed?.length ? { failedItems: safeFailed } : {}),
 	};
 	if (applied.applied) {
+		const reloadError = applied.reloadError ? sanitizeReceiptErrorText(applied.reloadError) : undefined;
 		return {
 			...base,
 			effectiveScope: applied.scope,
 			...(applied.matchedSessions !== undefined ? { matchedSessions: applied.matchedSessions } : {}),
-			...(applied.reloadError ? { reloadError: applied.reloadError } : {}),
+			...(reloadError ? { reloadError } : {}),
 			...(applied.sourceOrigin ? { sourceOrigin: applied.sourceOrigin } : {}),
 			...(applied.bundleSha256 ? { bundleSha256: applied.bundleSha256 } : {}),
 		};
@@ -262,7 +271,7 @@ function buildApplyReceipt(
 	return {
 		...base,
 		errorCode: applied.errorCode,
-		message: applied.message,
+		message: sanitizeReceiptErrorText(applied.message) || applied.errorCode,
 		...(applied.cancelled ? { cancelled: true } : {}),
 		...(applied.requiresRePreview ? { requiresRePreview: true } : {}),
 	};
@@ -297,6 +306,7 @@ async function requestAndApplyProposal(
 			deps.signal,
 		);
 	} catch {
+		if (deps.signal?.aborted) return cancelledProposal(targetId, proposalType);
 		return cancelledProposal(targetId, proposalType, "APPROVAL_ERROR");
 	}
 	if (

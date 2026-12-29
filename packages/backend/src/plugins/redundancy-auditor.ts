@@ -8,6 +8,7 @@ import * as conflict from "./install-conflict-check";
 import {
 	collectKnownManagedSkillHashes,
 	isVerifiedManagedPackLeaf,
+	type SkillFileHashMap,
 	verifySourceLockIntegrity,
 } from "./redundancy-provenance";
 import { type InstalledPluginRecord, PluginRegistryStore } from "./registry";
@@ -112,12 +113,14 @@ function buildActiveReachableSkills(
 	skillsRoot: string,
 	plugins: readonly InstalledPluginRecord[],
 	owners: ComponentOwnersTable,
+	cwd?: string,
 ): Set<string> {
 	const active = new Set<string>();
 	const disabledManaged = new Set<string>();
 	for (const p of plugins) {
+		const pluginActive = p.scope === "global" && p.enabled && (!cwd || !p.disabledProjects.includes(cwd));
 		for (const s of p.manifest.skills) {
-			if (p.enabled && !p.disabledSkillIds.includes(s.id)) active.add(s.id);
+			if (pluginActive && !p.disabledSkillIds.includes(s.id)) active.add(s.id);
 			else disabledManaged.add(s.id);
 		}
 	}
@@ -183,7 +186,7 @@ function scanPacks(
 	packsRoot: string,
 	owners: ComponentOwnersTable,
 	activeSkills: ReadonlySet<string>,
-	knownHashes: ReadonlyMap<string, ReadonlySet<string>>,
+	knownHashes: ReadonlyMap<string, readonly SkillFileHashMap[]>,
 	threshold: number,
 	out: RedundancyAuditItem[],
 ) {
@@ -259,7 +262,7 @@ function scanSkills(
 	skillsRoot: string,
 	owners: ComponentOwnersTable,
 	activeSkills: ReadonlySet<string>,
-	knownHashes: ReadonlyMap<string, ReadonlySet<string>>,
+	knownHashes: ReadonlyMap<string, readonly SkillFileHashMap[]>,
 	threshold: number,
 	out: RedundancyAuditItem[],
 ) {
@@ -313,7 +316,10 @@ function scanMcp(agentDir: string, out: RedundancyAuditItem[]) {
 	}
 }
 
-export function auditRedundancy(agentDir: string, opts: { readonly largeDirThresholdBytes?: number } = {}) {
+export function auditRedundancy(
+	agentDir: string,
+	opts: { readonly largeDirThresholdBytes?: number; readonly cwd?: string } = {},
+) {
 	const skillsRoot = resolve(agentDir, "skills");
 	let owners: ComponentOwnersTable = {};
 	let plugins: readonly InstalledPluginRecord[] = [];
@@ -325,7 +331,7 @@ export function auditRedundancy(agentDir: string, opts: { readonly largeDirThres
 		owners = {};
 		plugins = [];
 	}
-	const activeSkills = buildActiveReachableSkills(skillsRoot, plugins, owners);
+	const activeSkills = buildActiveReachableSkills(skillsRoot, plugins, owners, opts.cwd);
 	const knownHashes = collectKnownManagedSkillHashes(agentDir, plugins);
 	const items: RedundancyAuditItem[] = [];
 	scanSkills(

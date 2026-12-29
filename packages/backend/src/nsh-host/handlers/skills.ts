@@ -4,20 +4,14 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { type LoadedSkill, npmPackageName } from "@drone/shared";
 import { BUNDLED_EXTENSIONS } from "../../extensions/bundled";
-import { archiveRedundant, listArchives, restoreArchive } from "../../plugins/redundancy-archive";
-import { auditRedundancy } from "../../plugins/redundancy-auditor";
 import { privateState } from "../state";
 import { type NshHostContext, NshHostError, type RpcHandler, type SkillCatalogEntry } from "../types";
 import { type ProjectScope, resolveProjectScope } from "./project-scope";
-import {
-	assertNoSymlinkAncestors,
-	isProtectedPath,
-	isPrototypeKey,
-	isWithinDirectory,
-} from "./settings-guards";
+import { assertNoSymlinkAncestors, isProtectedPath, isWithinDirectory } from "./settings-guards";
 import { hydrateSkillsWithUsage } from "./settings-usage";
 import { createSkillCatalogBrowser } from "./skills-catalog";
 import { createSkillInstaller } from "./skills-install";
+import { createRedundancyHandlers } from "./skills-redundancy-handlers";
 import { createSkillRepoUpdater, parseOwnerRepo, readLockFileSync } from "./skills-repo-update";
 import { DRONE_SOURCE_LOCK_FILENAME } from "./skills-security";
 import {
@@ -286,59 +280,6 @@ async function listSkillsEntries(
 		await translateSkillBatch(ctx, pending, cache, saved);
 	}
 	return buildSkillEntries(ctx, rows, saved, scope);
-}
-
-function assertPlainRecord(raw: unknown, allowedKeys: readonly string[]): Record<string, unknown> {
-	const proto = raw && typeof raw === "object" && !Array.isArray(raw) ? Object.getPrototypeOf(raw) : false;
-	if (proto !== Object.prototype && proto !== null)
-		throw new NshHostError("INVALID_ARGS", "Expected plain object");
-	const allowed = new Set(allowedKeys);
-	for (const k of Object.keys(raw as Record<string, unknown>))
-		if (isPrototypeKey(k) || !allowed.has(k)) throw new NshHostError("INVALID_ARGS", `Unexpected key: ${k}`);
-	return raw as Record<string, unknown>;
-}
-function parseIdList(raw: unknown, req: boolean): readonly string[] | undefined {
-	if (raw === undefined && !req) return undefined;
-	if (!Array.isArray(raw) || !raw.length || raw.some((v) => typeof v !== "string" || !v.trim()))
-		throw new NshHostError("INVALID_ARGS", "itemIds must be a non-empty string array");
-	return raw.map((v: string) => v.trim());
-}
-function createRedundancyHandlers(ctx: NshHostContext): Record<string, RpcHandler> {
-	const reload = async () => {
-		const fn = ctx.backend.sessions?.reloadMcpSessions;
-		if (!fn) return {};
-		try {
-			const reloadReceipt = await fn();
-			const reloadError = reloadReceipt?.failed.length
-				? reloadReceipt.failed.map((f) => `${f.sessionId}: ${f.error}`).join("; ")
-				: undefined;
-			return { ...(reloadReceipt ? { reloadReceipt } : {}), ...(reloadError ? { reloadError } : {}) };
-		} catch (err) {
-			return { reloadError: err instanceof Error ? err.message : String(err) };
-		}
-	};
-	return {
-		"skills.auditRedundancy": async (p?: unknown) => {
-			if (p !== undefined) assertPlainRecord(p, []);
-			return { ...auditRedundancy(ctx.agentDir), archives: await listArchives(ctx.agentDir) };
-		},
-		"skills.archiveRedundant": async (p?: unknown) => ({
-			...(await archiveRedundant(
-				ctx.agentDir,
-				parseIdList(assertPlainRecord(p, ["itemIds"]).itemIds, true) ?? [],
-			)),
-			...(await reload()),
-		}),
-		"skills.restoreArchive": async (p?: unknown) => {
-			const rec = assertPlainRecord(p, ["archiveId", "itemIds"]);
-			if (typeof rec.archiveId !== "string" || !rec.archiveId.trim())
-				throw new NshHostError("INVALID_ARGS", "archiveId required");
-			return {
-				...(await restoreArchive(ctx.agentDir, rec.archiveId.trim(), parseIdList(rec.itemIds, false))),
-				...(await reload()),
-			};
-		},
-	};
 }
 
 export function skillSettings(ctx: NshHostContext): Record<string, RpcHandler> {

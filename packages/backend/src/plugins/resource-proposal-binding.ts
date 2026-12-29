@@ -270,20 +270,28 @@ function readLocalAgComponentsSync(realDir: string): {
 	skillDigests: Record<string, string | null>;
 	mcpCount: number;
 	mcpConfigSha256: string | null;
-} {
+} | null {
 	const skillsDir = join(realDir, "skills");
 	const skSt = lstatSync(skillsDir, { throwIfNoEntry: false });
-	const skillNames =
-		skSt && !skSt.isSymbolicLink() && skSt.isDirectory()
-			? readdirSync(skillsDir)
-					.filter((n) => !n.startsWith(".") && n.toLowerCase() !== "credentials")
-					.sort()
-			: [];
+	if (skSt?.isSymbolicLink()) return null;
+	const skillNames = skSt?.isDirectory()
+		? readdirSync(skillsDir)
+				.filter((n) => !n.startsWith(".") && n.toLowerCase() !== "credentials")
+				.sort()
+		: [];
 	const skillDigests: Record<string, string | null> = {};
 	for (const name of skillNames) {
-		const mdPath = join(skillsDir, name, "SKILL.md");
+		const skillDirPath = join(skillsDir, name);
+		const skillDirSt = lstatSync(skillDirPath, { throwIfNoEntry: false });
+		if (skillDirSt?.isSymbolicLink()) return null;
+		if (!skillDirSt?.isDirectory()) {
+			skillDigests[name] = null;
+			continue;
+		}
+		const mdPath = join(skillDirPath, "SKILL.md");
 		const mdSt = lstatSync(mdPath, { throwIfNoEntry: false });
-		if (mdSt && !mdSt.isSymbolicLink() && mdSt.isFile() && mdSt.size <= 512 * 1024) {
+		if (mdSt?.isSymbolicLink()) return null;
+		if (mdSt?.isFile() && mdSt.size <= 512 * 1024) {
 			try {
 				skillDigests[name] = createHash("sha256").update(readFileSync(mdPath)).digest("hex").slice(0, 32);
 			} catch {
@@ -357,7 +365,9 @@ export function resolveLocalAgProposalTargetSync(
 		typeof doc.displayName === "string" && doc.displayName.trim() ? doc.displayName.trim() : name;
 	const version = typeof doc.version === "string" && doc.version.trim() ? doc.version.trim() : "0.1.0";
 	const license = readLocalAgLicenseSync(realDir, doc.license);
-	const { skillNames, skillDigests, mcpCount, mcpConfigSha256 } = readLocalAgComponentsSync(realDir);
+	const comps = readLocalAgComponentsSync(realDir);
+	if (!comps) return null;
+	const { skillNames, skillDigests, mcpCount, mcpConfigSha256 } = comps;
 	return {
 		pluginId: id,
 		displayName,

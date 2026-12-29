@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { lstatSync, readFileSync, realpathSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { isPrototypeKey } from "../nsh-host/handlers/settings-guards";
 import { safeJsonParse } from "../nsh-host/handlers/skills-fetch";
@@ -11,11 +11,15 @@ import { isStrictlyInsideDir } from "./science-local-source";
 
 const MAX_LOCK_BYTES = 256 * 1024;
 const MAX_SKILL_MD_BYTES = 1024 * 1024;
+const MAX_LEAF_DEPTH = 8;
+const MAX_LEAF_FILES = 512;
 const HEX_SHA256_RE = /^[0-9a-f]{64}$/iu;
 const SAFE_REL_FILE_RE = /^[A-Za-z0-9._/-]+$/u;
 const realpathNative = (p: string): string => (realpathSync.native ?? realpathSync)(p);
 
 const sha256Buffer = (buf: Buffer | Uint8Array): string => createHash("sha256").update(buf).digest("hex");
+
+export type SkillFileHashMap = ReadonlyMap<string, string>;
 
 export function sha256RegularFileSync(filePath: string, maxBytes = MAX_SKILL_MD_BYTES): string | null {
 	const st = lstatSync(filePath, { throwIfNoEntry: false });
@@ -27,27 +31,70 @@ export function sha256RegularFileSync(filePath: string, maxBytes = MAX_SKILL_MD_
 	}
 }
 
-function addHash(map: Map<string, Set<string>>, key: string, hash: string): void {
-	const k = key.toLowerCase();
-	let set = map.get(k);
-	if (!set) {
-		set = new Set<string>();
-		map.set(k, set);
+/** Walks `dir` without following symlinks and returns a POSIX-relative-path -> sha256 map, or null if unsafe. */
+export function collectRegularSkillFilesSync(dir: string): Map<string, string> | null {
+	const resolvedDir = resolve(dir);
+	const rootSt = lstatSync(resolvedDir, { throwIfNoEntry: false });
+	if (!rootSt || rootSt.isSymbolicLink() || !rootSt.isDirectory()) return null;
+	let realDir: string;
+	try {
+		realDir = realpathNative(resolvedDir);
+	} catch {
+		return null;
 	}
-	set.add(hash);
+	const out = new Map<string, string>();
+	const walk = (curDir: string, prefix: string, depth: number): boolean => {
+		if (depth > MAX_LEAF_DEPTH) return false;
+		let names: string[];
+		try {
+			names = readdirSync(curDir).sort();
+		} catch {
+			return false;
+		}
+		for (const name of names) {
+			const full = join(curDir, name);
+			const rel = prefix ? `${prefix}/${name}` : name;
+			const st = lstatSync(full, { throwIfNoEntry: false });
+			if (!st || st.isSymbolicLink()) return false;
+			if (st.isDirectory()) {
+				if (!walk(full, rel, depth + 1)) return false;
+				continue;
+			}
+			if (!st.isFile() || out.size >= MAX_LEAF_FILES) return false;
+			try {
+				if (!isStrictlyInsideDir(realpathNative(full), realDir)) return false;
+			} catch {
+				return false;
+			}
+			const digest = sha256RegularFileSync(full);
+			if (!digest) return false;
+			out.set(rel.replaceAll("\\", "/"), digest);
+		}
+		return true;
+	};
+	return walk(resolvedDir, "", 0) ? out : null;
 }
 
-/** Collects known Drone-bundled and installed managed plugin `SKILL.md` SHA-256 digests keyed by lowercase skill slug. */
+function addSnapshot(map: Map<string, SkillFileHashMap[]>, key: string, snap: SkillFileHashMap): void {
+	if (snap.size === 0) return;
+	const k = key.toLowerCase();
+	const list = map.get(k);
+	if (list) list.push(snap);
+	else map.set(k, [snap]);
+}
+
+/** Collects known Drone-bundled and installed managed plugin per-file SHA-256 maps keyed by lowercase skill slug. */
 export function collectKnownManagedSkillHashes(
 	agentDir: string,
 	plugins: readonly InstalledPluginRecord[],
-): ReadonlyMap<string, ReadonlySet<string>> {
-	const out = new Map<string, Set<string>>();
+): ReadonlyMap<string, readonly SkillFileHashMap[]> {
+	const out = new Map<string, SkillFileHashMap[]>();
 	try {
 		const bundled = loadBundledScienceSkills();
 		for (const [skillId, files] of bundled) {
-			const md = files.find((f) => f.relativePath === "SKILL.md");
-			if (md) addHash(out, skillId, sha256Buffer(md.content));
+			const snap = new Map<string, string>();
+			for (const f of files) snap.set(f.relativePath.replaceAll("\\", "/"), sha256Buffer(f.content));
+			addSnapshot(out, skillId, snap);
 		}
 	} catch {
 		// Bundled archive may be unavailable in minimal unit sandboxes.
@@ -55,17 +102,16 @@ export function collectKnownManagedSkillHashes(
 	const pluginsRoot = join(agentDir, "drone", "plugins");
 	for (const plugin of plugins) {
 		for (const skill of plugin.manifest.skills) {
-			const mdPath = join(
+			const skillDir = join(
 				pluginsRoot,
 				plugin.installId,
 				"revisions",
 				plugin.activeRevision,
 				"skills",
 				skill.id,
-				"SKILL.md",
 			);
-			const digest = sha256RegularFileSync(mdPath);
-			if (digest) addHash(out, skill.id, digest);
+			const snap = collectRegularSkillFilesSync(skillDir);
+			if (snap) addSnapshot(out, skill.id, snap);
 		}
 	}
 	return out;
@@ -110,38 +156,40 @@ export function verifySourceLockIntegrity(dir: string, opts: { readonly requireF
 	if (files === undefined) return !opts.requireFiles;
 	if (!Array.isArray(files) || files.length === 0) return false;
 
-	const resolvedDir = resolve(dir);
-	let realDir: string;
-	try {
-		realDir = realpathNative(resolvedDir);
-	} catch {
-		return false;
-	}
-	let sawSkillMd = false;
+	const diskFiles = collectRegularSkillFilesSync(dir);
+	if (!diskFiles) return false;
+	diskFiles.delete(DRONE_SOURCE_LOCK_FILENAME);
+
+	const seen = new Set<string>();
 	for (const entry of files as readonly LockFileEntry[]) {
 		if (!entry || typeof entry !== "object") return false;
 		if (typeof entry.path !== "string" || typeof entry.sha256 !== "string") return false;
 		if (!isSafeLockRelPath(entry.path) || !HEX_SHA256_RE.test(entry.sha256)) return false;
-		const full = resolve(resolvedDir, entry.path);
-		if (!isStrictlyInsideDir(full, resolvedDir)) return false;
-		const fst = lstatSync(full, { throwIfNoEntry: false });
-		if (!fst || fst.isSymbolicLink() || !fst.isFile()) return false;
-		try {
-			if (!isStrictlyInsideDir(realpathNative(full), realDir)) return false;
-		} catch {
-			return false;
-		}
-		const actual = sha256RegularFileSync(full);
+		if (seen.has(entry.path)) return false;
+		const actual = diskFiles.get(entry.path);
 		if (!actual || actual.toLowerCase() !== entry.sha256.toLowerCase()) return false;
-		if (entry.path === "SKILL.md") sawSkillMd = true;
+		seen.add(entry.path);
 	}
-	return sawSkillMd;
+	return seen.has("SKILL.md") && seen.size === diskFiles.size;
+}
+
+function matchesKnownSnapshot(
+	diskFiles: ReadonlyMap<string, string>,
+	snapshots: readonly SkillFileHashMap[] | undefined,
+): boolean {
+	if (!snapshots?.length) return false;
+	return snapshots.some((snap) => {
+		for (const [rel, digest] of diskFiles) {
+			if (snap.get(rel) !== digest) return false;
+		}
+		return true;
+	});
 }
 
 /**
  * Strict provenance & edit-protection check for any leaf skill under `research-packs/*`:
- * never trusts directory/legacy names alone; requires intact `.drone-source.json` file hashes OR
- * exact `SKILL.md` SHA-256 match against a known Drone-managed/bundled skill.
+ * never trusts directory/legacy names alone; rejects symlinks/extra unmanaged files; requires intact
+ * `.drone-source.json` 1:1 file hashes OR every file matching a known Drone-managed/bundled snapshot.
  */
 export function isVerifiedManagedPackLeaf(
 	skillDir: string,
@@ -149,7 +197,7 @@ export function isVerifiedManagedPackLeaf(
 	relativePath: string,
 	candidateRepl: string | undefined,
 	owners: ComponentOwnersTable,
-	knownHashes: ReadonlyMap<string, ReadonlySet<string>>,
+	knownHashes: ReadonlyMap<string, readonly SkillFileHashMap[]>,
 ): boolean {
 	const leafOwner = Object.hasOwn(owners, `skill:${leaf}`) ? owners[`skill:${leaf}`] : undefined;
 	const relOwner = Object.hasOwn(owners, `skill:${relativePath}`)
@@ -157,9 +205,11 @@ export function isVerifiedManagedPackLeaf(
 		: undefined;
 	if (leafOwner?.managedByDrone === false || relOwner?.managedByDrone === false) return false;
 	if (verifySourceLockIntegrity(skillDir, { requireFiles: true })) return true;
-	const mdHash = sha256RegularFileSync(join(skillDir, "SKILL.md"));
-	if (!mdHash) return false;
-	if (knownHashes.get(leaf.toLowerCase())?.has(mdHash)) return true;
-	if (candidateRepl && knownHashes.get(candidateRepl.toLowerCase())?.has(mdHash)) return true;
+	const diskFiles = collectRegularSkillFilesSync(skillDir);
+	if (!diskFiles?.has("SKILL.md")) return false;
+	if (matchesKnownSnapshot(diskFiles, knownHashes.get(leaf.toLowerCase()))) return true;
+	if (candidateRepl && matchesKnownSnapshot(diskFiles, knownHashes.get(candidateRepl.toLowerCase()))) {
+		return true;
+	}
 	return false;
 }

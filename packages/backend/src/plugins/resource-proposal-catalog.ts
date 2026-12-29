@@ -241,9 +241,14 @@ function collectUpdates(
 	return out;
 }
 
-function collectRedundancy(agentDir: string, q: string, kws: readonly string[]): CatalogCandidate[] {
+function collectRedundancy(
+	agentDir: string,
+	cwd: string,
+	q: string,
+	kws: readonly string[],
+): CatalogCandidate[] {
 	const out: CatalogCandidate[] = [];
-	for (const item of auditRedundancy(agentDir).archivableItems) {
+	for (const item of auditRedundancy(agentDir, { cwd }).archivableItems) {
 		const hay = [
 			item.id,
 			item.name,
@@ -280,7 +285,7 @@ export function inspectResourceCatalog(agentDir: string, cwd: string, input: Ins
 		...(kinds.has("skill") ? collectSkills(agentDir, cwd, rt, q, kws, input.projectTrusted === true) : []),
 		...(kinds.has("mcp") ? collectMcps(agentDir, rt, q, kws) : []),
 		...(kinds.has("update") ? collectUpdates(agentDir, registry.plugins, q, kws) : []),
-		...(kinds.has("redundancy") ? collectRedundancy(agentDir, q, kws) : []),
+		...(kinds.has("redundancy") ? collectRedundancy(agentDir, cwd, q, kws) : []),
 	];
 	return {
 		action: "inspect_catalog" as const,

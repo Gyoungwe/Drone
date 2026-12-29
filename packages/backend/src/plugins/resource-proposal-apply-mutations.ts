@@ -15,7 +15,11 @@ import {
 	trustedProjectMcpTarget,
 	updateMcpJson,
 } from "../session-engine/mcp-json-store";
-import { computePreviewDigest, PluginInstallTransactionManager } from "./install-transaction";
+import {
+	computePreviewDigest,
+	type ExpectedExistingPlugin,
+	PluginInstallTransactionManager,
+} from "./install-transaction";
 import { archiveRedundant } from "./redundancy-archive";
 import type { ApplyProposalDeps, FailedProposalItem } from "./resource-proposal-apply";
 import { assertMcpEntryMatchesBinding, assertPackBindingCurrent } from "./resource-proposal-binding";
@@ -52,6 +56,7 @@ async function installResolvedSource(
 	scope: PluginScope,
 	projectCwd: string | undefined,
 	installId?: string,
+	expectedExisting?: ExpectedExistingPlugin,
 ) {
 	const digest = computePreviewDigest({
 		manifest: resolved.manifest,
@@ -66,6 +71,7 @@ async function installResolvedSource(
 		projectCwd,
 		expectedPreviewDigest: digest,
 		...(installId ? { installId } : {}),
+		...(expectedExisting ? { expectedExisting } : {}),
 		...(resolved.upstream ? { upstream: resolved.upstream } : {}),
 	});
 }
@@ -88,12 +94,13 @@ async function applyPack(
 		const res = await tx.toggle({
 			installId: target.installedRecord.installId,
 			enabled: true,
-			...(scope === "project" ? { cwd: deps.cwd } : {}),
+			...(scope === "project" ? { cwd: deps.cwd } : { clearProjectDisableCwd: deps.cwd }),
 			expectedRevision: target.approvalBinding.revision,
 			expectedVersion: target.approvalBinding.version,
 			expectedScope: target.approvalBinding.scope,
 			expectedProjectCwd: target.approvalBinding.projectCwd ?? "",
 			expectedEnabled: target.installedRecord.enabled,
+			expectedDisabledProjects: target.installedRecord.disabledProjects,
 		});
 		const effectiveScope: PluginScope = scope === "project" ? "project" : res.scope;
 		const effectiveProjectCwd = effectiveScope === "project" ? (res.projectCwd ?? deps.cwd) : undefined;
@@ -275,6 +282,12 @@ async function applyUpdatePlugin(
 		target.record.scope,
 		target.record.projectCwd,
 		target.record.installId,
+		{
+			activeRevision: target.record.activeRevision,
+			version: target.record.manifest.version,
+			scope: target.record.scope,
+			projectCwd: target.record.projectCwd,
+		},
 	);
 	const grantService = deps.grantService ?? getHostPluginSecurityContext(deps.agentDir)?.grantService;
 	const driftedGrantsFrozen = await freezeDriftedGrantsOnUpdate(
@@ -367,7 +380,7 @@ export async function executeVerifiedMutation(
 	if (verified.kind === "local_ag") return applyLocalAg(verified, scope, deps);
 	if (verified.kind === "update_plugin") return applyUpdatePlugin(verified, deps);
 	if (verified.kind === "update_skill") return applyUpdateSkill(verified, deps);
-	const archived = await archiveRedundant(deps.agentDir, [verified.item.id]);
+	const archived = await archiveRedundant(deps.agentDir, [verified.item.id], { cwd: deps.cwd });
 	return {
 		applied: true,
 		receipt: {
