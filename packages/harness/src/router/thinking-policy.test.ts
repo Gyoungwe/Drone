@@ -261,3 +261,117 @@ describe("P1-1: Pi before_provider_request hook wiring", () => {
 		expect(decisions.at(-1)?.reason).toBe("user_pinned");
 	});
 });
+
+describe("P1-1: model-switch order and defensive fallbacks", () => {
+	it("handles Pi's real setModel event order (thinking_level_select before model_select) without false pin or swallowing user pin", () => {
+		const { handlers, decisions, ctx } = createHookHarness();
+		const payload = { model: "gemini-4-neon", generation_config: { thinking_level: "high" } };
+		const otherCtx = {
+			model: {
+				provider: "anthropic",
+				id: "claude-opus-4",
+				api: "anthropic-messages",
+				thinkingLevelMap: { low: "low", medium: "medium", high: "high" },
+			},
+		} as unknown as ExtensionContext;
+
+		// Real Pi AgentSession.setModel: updates ctx.model, emits thinking_level_select, then model_select.
+		handlers.get("thinking_level_select")?.(
+			{ type: "thinking_level_select", level: "high", previousLevel: "medium" },
+			otherCtx,
+		);
+		handlers.get("model_select")?.({ type: "model_select", model: otherCtx.model }, otherCtx);
+		handlers.get("before_agent_start")?.(
+			{ type: "before_agent_start", messageType: "user", prompt: "inspect dir" },
+			otherCtx,
+		);
+		handlers.get("turn_end")?.(
+			{ toolResults: [{ toolName: "ls", isError: false }], outcome: "completed" },
+			otherCtx,
+		);
+		const stepped = handlers.get("before_provider_request")?.(
+			{ type: "before_provider_request", payload: { output_config: { effort: "high" } } },
+			otherCtx,
+		) as { output_config?: { effort?: string } } | undefined;
+		expect(stepped?.output_config?.effort).toBe("medium");
+
+		// Switch back where default level doesn't change -> model_select fires alone, then user explicitly pins
+		handlers.get("model_select")?.({ type: "model_select", model: ctx.model }, ctx);
+		handlers.get("thinking_level_select")?.(
+			{ type: "thinking_level_select", level: "high", previousLevel: "medium" },
+			ctx,
+		);
+		handlers.get("before_agent_start")?.(
+			{ type: "before_agent_start", messageType: "user", prompt: "inspect dir" },
+			ctx,
+		);
+		handlers.get("turn_end")?.(
+			{ toolResults: [{ toolName: "ls", isError: false }], outcome: "completed" },
+			ctx,
+		);
+		expect(
+			handlers.get("before_provider_request")?.({ type: "before_provider_request", payload }, ctx),
+		).toBeUndefined();
+		expect(decisions.at(-1)?.reason).toBe("user_pinned");
+	});
+});
+
+describe("P1-1: wire level mapping and malformed payload resilience", () => {
+	it("applies custom thinkingLevelMap wire values, rejects unnamed toolResults, and never throws on malformed payloads", () => {
+		const { handlers, decisions } = createHookHarness();
+		const mappedCtx = {
+			model: {
+				provider: "google-ai-ultra",
+				id: "gemini-4-neon",
+				api: "google-interactions",
+				thinkingLevelMap: { low: "minimal", medium: "low", high: "high" },
+			},
+		} as unknown as ExtensionContext;
+
+		handlers.get("turn_end")?.(
+			{ toolResults: [{ toolName: "ls", isError: false }], outcome: "completed" },
+			mappedCtx,
+		);
+		const patched = handlers.get("before_provider_request")?.(
+			{ type: "before_provider_request", payload: { generation_config: { thinking_level: "high" } } },
+			mappedCtx,
+		) as { generation_config?: { thinking_level?: string } } | undefined;
+		expect(patched?.generation_config?.thinking_level).toBe("low");
+
+		// Mixed unnamed tool result stays conservative (high)
+		handlers.get("turn_end")?.(
+			{
+				toolResults: [
+					{ toolName: "read", isError: false },
+					{ toolName: "", isError: false },
+				],
+				outcome: "completed",
+			},
+			mappedCtx,
+		);
+		expect(
+			handlers.get("before_provider_request")?.(
+				{ type: "before_provider_request", payload: { generation_config: { thinking_level: "high" } } },
+				mappedCtx,
+			),
+		).toBeUndefined();
+		expect(decisions.at(-1)?.reason).toBe("complex_or_write_tool");
+
+		// Malformed payload/event degrades safely without throwing
+		const hostilePayload = Object.defineProperty({}, "generation_config", {
+			get() {
+				throw new Error("boom");
+			},
+		});
+		handlers.get("turn_end")?.(
+			{ toolResults: [{ toolName: "ls", isError: false }], outcome: "completed" },
+			mappedCtx,
+		);
+		expect(() =>
+			handlers.get("before_provider_request")?.(
+				{ type: "before_provider_request", payload: hostilePayload },
+				mappedCtx,
+			),
+		).not.toThrow();
+	});
+});

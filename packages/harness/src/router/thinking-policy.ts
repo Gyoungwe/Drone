@@ -139,18 +139,23 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
  * Patches ONLY the outgoing provider request's thinking/reasoning level field without
  * touching `system_instruction`, `tools[]`, or message history (zero prompt-prefix drift).
  */
-export function applyThinkingLevelToPayload(payload: unknown, level: ThinkingPolicyLevel): unknown {
+export function applyThinkingLevelToPayload(
+	payload: unknown,
+	level: ThinkingPolicyLevel,
+	wireLevel?: string,
+): unknown {
 	if (!isPlainRecord(payload)) return payload;
+	const target = wireLevel && wireLevel.trim().length > 0 ? wireLevel.trim() : level;
 
 	// Google Interactions API (google-ai-ultra / gemini-4-neon)
 	if (
 		isPlainRecord(payload.generation_config) &&
 		typeof payload.generation_config.thinking_level === "string"
 	) {
-		if (payload.generation_config.thinking_level === level) return payload;
+		if (payload.generation_config.thinking_level === target) return payload;
 		return {
 			...payload,
-			generation_config: { ...payload.generation_config, thinking_level: level },
+			generation_config: { ...payload.generation_config, thinking_level: target },
 		};
 	}
 
@@ -160,7 +165,7 @@ export function applyThinkingLevelToPayload(payload: unknown, level: ThinkingPol
 		isPlainRecord(payload.config.thinkingConfig) &&
 		typeof payload.config.thinkingConfig.thinkingLevel === "string"
 	) {
-		const upper = level.toUpperCase();
+		const upper = target.toUpperCase();
 		if (payload.config.thinkingConfig.thinkingLevel === upper) return payload;
 		return {
 			...payload,
@@ -173,20 +178,20 @@ export function applyThinkingLevelToPayload(payload: unknown, level: ThinkingPol
 
 	// OpenAI Responses / Codex Responses API
 	if (isPlainRecord(payload.reasoning) && typeof payload.reasoning.effort === "string") {
-		if (payload.reasoning.effort === level) return payload;
-		return { ...payload, reasoning: { ...payload.reasoning, effort: level } };
+		if (payload.reasoning.effort === target) return payload;
+		return { ...payload, reasoning: { ...payload.reasoning, effort: target } };
 	}
 
 	// OpenAI Chat Completions API
 	if (typeof payload.reasoning_effort === "string") {
-		if (payload.reasoning_effort === level) return payload;
-		return { ...payload, reasoning_effort: level };
+		if (payload.reasoning_effort === target) return payload;
+		return { ...payload, reasoning_effort: target };
 	}
 
 	// Anthropic Messages API (output_config.effort)
 	if (isPlainRecord(payload.output_config) && typeof payload.output_config.effort === "string") {
-		if (payload.output_config.effort === level) return payload;
-		return { ...payload, output_config: { ...payload.output_config, effort: level } };
+		if (payload.output_config.effort === target) return payload;
+		return { ...payload, output_config: { ...payload.output_config, effort: target } };
 	}
 
 	return payload;

@@ -130,6 +130,46 @@ describe("P0-2: soft-cap overrides & sampler accuracy", () => {
 			computePercentageCompactionBudget(1_048_576, { maxTriggerTokens: 2_000_000, env: {} }).triggerTokens,
 		).toBeLessThanOrEqual(1_048_576 - 8_192);
 	});
+});
+
+describe("P0-2: adversarial soft-cap inputs & invariant", () => {
+	it("ignores fractional/non-finite overrides and enforces warn < trigger < emergency", () => {
+		for (const badCap of [
+			0,
+			-1,
+			0.5,
+			240_000.5,
+			Number.NaN,
+			Number.POSITIVE_INFINITY,
+			Number.NEGATIVE_INFINITY,
+		]) {
+			const res = computePercentageCompactionBudget(1_048_576, { maxTriggerTokens: badCap, env: {} });
+			expect(res.triggerTokens).toBe(240_000);
+			expect(res.warnTokens).toBeLessThan(res.triggerTokens);
+			expect(res.triggerTokens).toBeLessThan(res.emergencyTokens);
+		}
+		for (const badEnv of ["0", "-100", "0.5", "240000.5", "Infinity", "-Infinity", "NaN", "1e6", ""]) {
+			const res = computePercentageCompactionBudget(1_048_576, {
+				env: { [COMPACTION_MAX_TRIGGER_ENV]: badEnv },
+			});
+			expect(res.triggerTokens).toBe(240_000);
+		}
+		for (const b of [
+			computePercentageCompactionBudget(1_048_576, { minReserveTokens: 1_048_575, env: {} }),
+			computePercentageCompactionBudget(100, { triggerRatio: 0.999, env: {} }),
+			computePercentageCompactionBudget(100, { minReserveTokens: 99, env: {} }),
+			computePercentageCompactionBudget(4, { env: {} }),
+		]) {
+			expect(b.valid).toBe(true);
+			expect(b.warnTokens).toBeGreaterThanOrEqual(1);
+			expect(b.warnTokens).toBeLessThan(b.triggerTokens);
+			expect(b.triggerTokens).toBeLessThan(b.emergencyTokens);
+			expect(b.emergencyTokens).toBeLessThan(b.contextWindow);
+		}
+		for (const tooTiny of [1, 2, 3]) {
+			expect(computePercentageCompactionBudget(tooTiny, { env: {} }).valid).toBe(false);
+		}
+	});
 
 	it("reports 100% compact warningLevel at 240K on 1M model instead of misleading 24% normal", () => {
 		const healthy = sampleContextBudget(makeGeminiCtx(120_000), { mode: "off" });
@@ -177,6 +217,39 @@ describe("P0-2: boundary-only stale toolResult evaporation (context hook)", () =
 		expect(JSON.stringify(wire)).toBe(wireBefore);
 		expect(appended.some((e) => e.type === EVAP_BATCH_ENTRY)).toBe(true);
 		expect(evictedEvents).toEqual([{ v: 1, sessionId: "sess-gemini-1m", toolCallIds: ["tc-old-huge"] }]);
+	});
+
+	it("disarms boundaryArmed on compaction failure/cancel and never bloats short toolResults", async () => {
+		const { pi, emit } = makeMultiPi();
+		registerEvapExtension(pi, { isEnabled: () => false });
+		const wire = [
+			{ role: "user", content: "status" },
+			makeToolResult("tc-old-1", 28_000),
+			makeToolResult("tc-rec-1", 1_000),
+			makeToolResult("tc-rec-2", 1_000),
+		];
+		const healthyCtx = makeGeminiCtx(120_000);
+		await emit("session_start", {}, healthyCtx);
+		// Compaction starts then fails (or is cancelled) -> next normal run must remain untouched
+		await emit("session_before_compact", {}, healthyCtx);
+		await emit("session_compact_failed", {}, healthyCtx);
+		expect((await emit("context", { messages: wire }, healthyCtx)).every((r) => r === undefined)).toBe(true);
+
+		// Compaction cancelled silently without session_compact -> new agent_start also disarms
+		await emit("session_before_compact", {}, healthyCtx);
+		await emit("agent_start", {}, healthyCtx);
+		expect((await emit("context", { messages: wire }, healthyCtx)).every((r) => r === undefined)).toBe(true);
+
+		// Boundary evap must never expand content when headChars + tailChars >= text.length
+		const medium = makeToolResult("tc-med", 1_500);
+		const evap = evaporateBoundaryToolResults([medium, makeToolResult("tc-tail", 100)], {
+			minToolResultChars: 512,
+			keepRecentToolResults: 1,
+			headChars: 2_400,
+			tailChars: 1_200,
+		});
+		const outText = (evap.messages[0] as { content: Array<{ text: string }> }).content[0]?.text ?? "";
+		expect(outText.length).toBeLessThanOrEqual(medium.content[0]?.text.length ?? 0);
 	});
 });
 

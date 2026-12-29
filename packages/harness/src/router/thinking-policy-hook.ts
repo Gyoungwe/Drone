@@ -28,7 +28,7 @@ export interface ThinkingAndGuidanceHookOptions {
 
 interface HookState {
 	userPinned: boolean;
-	modelSelectInFlight: boolean;
+	activeModelKey: string;
 	isInitialUserTurn: boolean;
 	lastUserPrompt: string | undefined;
 	previousTurnTools: string[];
@@ -37,6 +37,21 @@ interface HookState {
 	turnStartMs: number | null;
 	messageStartMs: number | null;
 	firstUpdateMs: number | null;
+}
+
+function modelKeyOf(model: unknown): string {
+	if (!model || typeof model !== "object") return "";
+	const rec = model as { provider?: unknown; id?: unknown };
+	const provider = typeof rec.provider === "string" ? rec.provider.trim() : "";
+	const id = typeof rec.id === "string" ? rec.id.trim() : "";
+	return provider || id ? `${provider}/${id}` : "";
+}
+
+function resolveWireThinkingLevel(model: unknown, level: ThinkingPolicyLevel): string {
+	if (!model || typeof model !== "object") return level;
+	const levelMap = (model as { thinkingLevelMap?: Record<string, unknown> }).thinkingLevelMap;
+	const mapped = levelMap && typeof levelMap === "object" ? levelMap[level] : undefined;
+	return typeof mapped === "string" && mapped.trim().length > 0 ? mapped.trim() : level;
 }
 
 function resetRun(st: HookState): void {
@@ -79,18 +94,22 @@ function handleTurnEnd(
 	now: () => number,
 	onFastModelGuidance?: (payload: FastModelGuidancePayload) => void,
 ): void {
-	const toolResults = Array.isArray(event.toolResults) ? event.toolResults : [];
+	const toolResults = Array.isArray(event?.toolResults) ? event.toolResults : [];
 	const toolNames = toolResults
-		.map((r) => (typeof r.toolName === "string" ? r.toolName : ""))
+		.map((r) => (r && typeof r === "object" && typeof r.toolName === "string" ? r.toolName.trim() : ""))
 		.filter(Boolean);
-	const isToolTurn = toolNames.length > 0;
+	const hasUnnamedTool = toolNames.length !== toolResults.length;
+	const isToolTurn = toolResults.length > 0;
 	if (isToolTurn) {
 		st.isInitialUserTurn = false;
-		st.previousTurnTools = toolNames;
+		st.previousTurnTools = hasUnnamedTool ? ["__unknown_tool__"] : toolNames;
 		st.hasErrorRecovery =
-			event.outcome === "error" || toolResults.some((r) => Boolean((r as { isError?: boolean }).isError));
+			event.outcome === "error" ||
+			toolResults.some((r) => Boolean(r && typeof r === "object" && (r as { isError?: boolean }).isError));
 		st.consecutiveReadOnlyToolTurns =
-			!st.hasErrorRecovery && isPureLookupToolSet(toolNames) ? st.consecutiveReadOnlyToolTurns + 1 : 0;
+			!st.hasErrorRecovery && !hasUnnamedTool && isPureLookupToolSet(toolNames)
+				? st.consecutiveReadOnlyToolTurns + 1
+				: 0;
 	} else {
 		resetRun(st);
 	}
@@ -98,10 +117,10 @@ function handleTurnEnd(
 	const prePlusTtftMs =
 		st.turnStartMs !== null && firstTokenMs !== null ? Math.max(0, firstTokenMs - st.turnStartMs) : undefined;
 	const guidance = tracker.observe({
-		provider: ctx.model?.provider,
-		modelId: ctx.model?.id,
+		provider: ctx?.model?.provider,
+		modelId: ctx?.model?.id,
 		isToolTurn,
-		...readUsageFromMessage(event.message),
+		...readUsageFromMessage(event?.message),
 		prePlusTtftMs,
 		timestamp: now(),
 	});
@@ -118,28 +137,34 @@ function handleBeforeProviderRequest(
 	ctx: ExtensionContext,
 	options: ThinkingAndGuidanceHookOptions,
 ): unknown {
-	const configured = (pi.getThinkingLevel?.() ?? "off") as ThinkingPolicyLevel;
-	const modelRecord = ctx.model as { provider?: string; id?: string; api?: string } | undefined;
-	const decision = recommendTurnThinkingLevel({
-		configuredLevel: configured,
-		model: modelRecord
-			? {
-					provider: modelRecord.provider,
-					modelId: modelRecord.id,
-					api: modelRecord.api,
-					supportedLevels: resolveSupportedLevels(ctx.model),
-				}
-			: undefined,
-		userPinned: st.userPinned,
-		mode: options.mode ?? resolveThinkingPolicyMode(options.env),
-		isInitialUserTurn: st.isInitialUserTurn,
-		userPrompt: st.lastUserPrompt,
-		previousTurnTools: st.previousTurnTools,
-		hasErrorRecovery: st.hasErrorRecovery,
-		consecutiveReadOnlyToolTurns: st.consecutiveReadOnlyToolTurns,
-	});
-	options.onThinkingDecision?.(decision);
-	return decision.steppedDown ? applyThinkingLevelToPayload(payload, decision.effectiveLevel) : undefined;
+	try {
+		const configured = (pi.getThinkingLevel?.() ?? "off") as ThinkingPolicyLevel;
+		const modelRecord = ctx?.model as { provider?: string; id?: string; api?: string } | undefined;
+		const decision = recommendTurnThinkingLevel({
+			configuredLevel: configured,
+			model: modelRecord
+				? {
+						provider: modelRecord.provider,
+						modelId: modelRecord.id,
+						api: modelRecord.api,
+						supportedLevels: resolveSupportedLevels(ctx?.model),
+					}
+				: undefined,
+			userPinned: st.userPinned,
+			mode: options.mode ?? resolveThinkingPolicyMode(options.env),
+			isInitialUserTurn: st.isInitialUserTurn,
+			userPrompt: st.lastUserPrompt,
+			previousTurnTools: st.previousTurnTools,
+			hasErrorRecovery: st.hasErrorRecovery,
+			consecutiveReadOnlyToolTurns: st.consecutiveReadOnlyToolTurns,
+		});
+		options.onThinkingDecision?.(decision);
+		if (!decision.steppedDown) return undefined;
+		const wireLevel = resolveWireThinkingLevel(ctx?.model, decision.effectiveLevel);
+		return applyThinkingLevelToPayload(payload, decision.effectiveLevel, wireLevel);
+	} catch {
+		return undefined;
+	}
 }
 
 /**
@@ -154,7 +179,7 @@ export function registerThinkingAndModelGuidance(
 	const tracker = createFastModelGuidanceTracker(options.guidance);
 	const st: HookState = {
 		userPinned: options.userPinned === true,
-		modelSelectInFlight: false,
+		activeModelKey: "",
 		isInitialUserTurn: true,
 		lastUserPrompt: undefined,
 		previousTurnTools: [],
@@ -165,41 +190,49 @@ export function registerThinkingAndModelGuidance(
 		firstUpdateMs: null,
 	};
 
-	pi.on("session_start", () => {
+	pi.on("session_start", (_event, ctx) => {
 		st.userPinned = options.userPinned === true;
-		st.modelSelectInFlight = false;
+		st.activeModelKey = modelKeyOf(ctx?.model);
 		st.lastUserPrompt = undefined;
 		resetRun(st);
 		tracker.reset();
 	});
 	pi.on("session_shutdown", () => {
+		st.activeModelKey = "";
 		st.lastUserPrompt = undefined;
 		resetRun(st);
 		tracker.reset();
 	});
-	pi.on("model_select", () => {
-		st.modelSelectInFlight = true;
+	pi.on("model_select", (_event, ctx) => {
+		const nextKey = modelKeyOf(ctx?.model);
+		if (nextKey) st.activeModelKey = nextKey;
 		tracker.reset();
 	});
-	pi.on("thinking_level_select", () => {
-		if (st.modelSelectInFlight) st.modelSelectInFlight = false;
-		else st.userPinned = true;
+	pi.on("thinking_level_select", (_event, ctx) => {
+		const currentKey = modelKeyOf(ctx?.model);
+		if (st.activeModelKey && currentKey && currentKey !== st.activeModelKey) {
+			st.activeModelKey = currentKey;
+			return;
+		}
+		if (currentKey) st.activeModelKey = currentKey;
+		st.userPinned = true;
 	});
-	pi.on("before_agent_start", (event) => {
-		st.modelSelectInFlight = false;
+	pi.on("before_agent_start", (event, ctx) => {
+		const currentKey = modelKeyOf(ctx?.model);
+		if (currentKey) st.activeModelKey = currentKey;
 		resetRun(st);
-		st.lastUserPrompt = event.messageType === "user" ? event.prompt : undefined;
+		st.lastUserPrompt = event?.messageType === "user" ? event.prompt : undefined;
 		return undefined;
 	});
 	pi.on("turn_start", (event) => {
 		st.turnStartMs =
-			typeof event.timestamp === "number" && Number.isFinite(event.timestamp) ? event.timestamp : now();
+			typeof event?.timestamp === "number" && Number.isFinite(event.timestamp) ? event.timestamp : now();
 		st.messageStartMs = null;
 		st.firstUpdateMs = null;
 	});
 	pi.on("message_start", (event) => {
 		if (st.messageStartMs !== null || st.turnStartMs === null) return;
-		if ((event.message as { role?: string } | undefined)?.role === "assistant") st.messageStartMs = now();
+		if ((event?.message as { role?: string } | undefined)?.role === "assistant") st.messageStartMs = now();
 	});
 	pi.on("message_update", () => {
 		if (st.firstUpdateMs === null && st.turnStartMs !== null) st.firstUpdateMs = now();
@@ -208,6 +241,6 @@ export function registerThinkingAndModelGuidance(
 		handleTurnEnd(pi, st, tracker, event, ctx, now, options.onFastModelGuidance),
 	);
 	pi.on("before_provider_request", (event, ctx) =>
-		handleBeforeProviderRequest(pi, st, event.payload, ctx, options),
+		handleBeforeProviderRequest(pi, st, event?.payload, ctx, options),
 	);
 }

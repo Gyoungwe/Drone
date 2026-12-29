@@ -31,6 +31,7 @@ const COLLAPSE_SYSTEM_MESSAGE_PROVIDERS: ReadonlySet<string> = new Set([
 	"google-vertex",
 	"google-gemini-cli",
 	"google-antigravity",
+	"amazon-bedrock",
 ]);
 
 export const isPositiveInt = (value: unknown): value is number =>

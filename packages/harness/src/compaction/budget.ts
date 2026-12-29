@@ -94,7 +94,7 @@ export function computePercentageCompactionBudget(
 		hasExplicitTrigger ? 1 - triggerRatio : DEFAULT_RESERVE_RATIO,
 	);
 
-	if (!Number.isFinite(contextWindow) || contextWindow <= 0) {
+	if (!Number.isFinite(contextWindow) || Math.floor(contextWindow) < 4) {
 		return {
 			valid: false,
 			contextWindow: 0,
@@ -118,12 +118,12 @@ export function computePercentageCompactionBudget(
 	const rawReserve = Math.round(normalizedWindow * reserveRatio);
 	const clampedReserve =
 		normalizedWindow <= minReserve
-			? Math.min(rawReserve, Math.max(1, Math.floor(normalizedWindow * 0.5)))
+			? Math.min(rawReserve, Math.max(2, Math.floor(normalizedWindow * 0.5)))
 			: Math.min(maxReserve, Math.max(minReserve, rawReserve));
-	const baseReserve = Math.min(clampedReserve, Math.max(1, normalizedWindow - 1));
-	const rawTrigger = Math.max(1, normalizedWindow - baseReserve);
+	const baseReserve = Math.min(Math.max(2, clampedReserve), normalizedWindow - 2);
+	const rawTrigger = Math.min(normalizedWindow - 2, Math.max(2, normalizedWindow - baseReserve));
 	const softCap = resolveCompactionSoftCap(normalizedWindow, rawTrigger, minReserve, options);
-	const triggerTokens = softCap.triggerTokens;
+	const triggerTokens = Math.min(normalizedWindow - 2, Math.max(2, softCap.triggerTokens));
 	const reserveTokens = Math.max(1, normalizedWindow - triggerTokens);
 	const effectiveBudgetTokens = softCap.applied ? triggerTokens : normalizedWindow;
 	const warnTokens = Math.max(1, Math.min(triggerTokens - 1, Math.round(triggerTokens * DEFAULT_WARN_RATIO)));
@@ -131,7 +131,7 @@ export function computePercentageCompactionBudget(
 	const emergencyRaw = softCap.applied
 		? Math.round(triggerTokens * DEFAULT_EMERGENCY_RATIO)
 		: Math.round(triggerTokens + baseReserve * 0.5);
-	const emergencyTokens = Math.min(Math.max(1, normalizedWindow - 1), Math.max(emergencyFloor, emergencyRaw));
+	const emergencyTokens = Math.min(normalizedWindow - 1, Math.max(emergencyFloor, emergencyRaw));
 
 	return {
 		valid: true,

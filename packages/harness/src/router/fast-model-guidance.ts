@@ -189,6 +189,11 @@ function observeSample(
 	if (avgPrePlusTtftMs !== null && avgPrePlusTtftMs > cfg.highLatency) triggers.push("high_latency");
 	if (triggers.length === 0) return undefined;
 
+	const recommendedModels = cfg.catalog.filter(
+		(item) => item.modelId.toLowerCase() !== modelId.toLowerCase(),
+	);
+	if (recommendedModels.length === 0) return undefined;
+
 	st.turnsSinceEmission = 0;
 	return buildPayload(
 		provider,
@@ -197,9 +202,23 @@ function observeSample(
 		cacheHitRatio,
 		avgPrePlusTtftMs,
 		triggers,
-		cfg.catalog,
+		recommendedModels,
 		sample.timestamp ?? Date.now(),
 	);
+}
+
+function validPositiveInt(value: number | undefined, fallback: number, min: number): number {
+	return typeof value === "number" && Number.isFinite(value) && value > 0
+		? Math.max(min, Math.floor(value))
+		: fallback;
+}
+
+function validRatio(value: number | undefined, fallback: number): number {
+	return typeof value === "number" && Number.isFinite(value) && value > 0 && value <= 1 ? value : fallback;
+}
+
+function validPositiveMs(value: number | undefined, fallback: number): number {
+	return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : fallback;
 }
 
 /**
@@ -210,10 +229,10 @@ export function createFastModelGuidanceTracker(
 	options: FastModelGuidanceOptions = {},
 ): FastModelGuidanceTracker {
 	const cfg = {
-		minTurns: Math.max(2, Math.floor(options.minConsecutiveToolTurns ?? DEFAULT_MIN_CONSECUTIVE_TOOL_TURNS)),
-		lowCache: options.lowCacheHitRatio ?? DEFAULT_LOW_CACHE_HIT_RATIO,
-		highLatency: options.highLatencyMs ?? DEFAULT_HIGH_LATENCY_MS,
-		cooldownTurns: Math.max(1, Math.floor(options.cooldownTurns ?? DEFAULT_GUIDANCE_COOLDOWN_TURNS)),
+		minTurns: validPositiveInt(options.minConsecutiveToolTurns, DEFAULT_MIN_CONSECUTIVE_TOOL_TURNS, 2),
+		lowCache: validRatio(options.lowCacheHitRatio, DEFAULT_LOW_CACHE_HIT_RATIO),
+		highLatency: validPositiveMs(options.highLatencyMs, DEFAULT_HIGH_LATENCY_MS),
+		cooldownTurns: validPositiveInt(options.cooldownTurns, DEFAULT_GUIDANCE_COOLDOWN_TURNS, 1),
 		catalog: options.recommendedModels ?? DEFAULT_FAST_HIGH_CACHE_MODELS,
 	};
 	const st: TrackerState = {

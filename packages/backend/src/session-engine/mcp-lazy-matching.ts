@@ -351,10 +351,11 @@ export async function mergeLazyBeforeAgentStart(
 		...extractConnectingNamespaces(sections[MCP_SERVERS_SECTION_KEY]),
 	]);
 	if (frozen?.captured) {
+		const unlisted = new Set((sections[MCP_SERVERS_SECTION_KEY] ?? "").match(/mcp__[^\s:(]+/giu) ?? []);
 		for (const ns of [...frozen.connectingNamespaces]) {
 			if (!liveConnecting.has(ns)) {
 				frozen.connectingNamespaces.delete(ns);
-				if (!frozen.announcedServers.has(ns)) frozen.pendingTailNotices.add(ns);
+				if (!unlisted.has(ns) && !frozen.announcedServers.has(ns)) frozen.pendingTailNotices.add(ns);
 			}
 		}
 		const mcpValue = policy

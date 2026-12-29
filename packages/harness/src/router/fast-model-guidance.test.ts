@@ -151,3 +151,26 @@ describe("P1-2: streak reset & Pi hook metadata emission", () => {
 		expect(handlers.has("context")).toBe(false);
 	});
 });
+
+describe("P1-2: invalid option sanitization & empty catalog", () => {
+	it("sanitizes NaN/non-positive options and stays silent when no alternative candidate exists", () => {
+		const tracker = createFastModelGuidanceTracker({
+			minConsecutiveToolTurns: Number.NaN,
+			lowCacheHitRatio: Number.NaN,
+			highLatencyMs: -1,
+			cooldownTurns: Number.POSITIVE_INFINITY,
+		});
+		// Must still honor default minTurns=4 instead of firing on turn 1
+		for (let i = 0; i < 3; i += 1) {
+			expect(tracker.observe({ ...SLOW_NEON_SAMPLE, timestamp: 100 + i })).toBeUndefined();
+		}
+		expect(tracker.observe({ ...SLOW_NEON_SAMPLE, timestamp: 200 })).toBeDefined();
+		// Cooldown must still suppress immediate next turn
+		expect(tracker.observe({ ...SLOW_NEON_SAMPLE, timestamp: 300 })).toBeUndefined();
+
+		const emptyCatalogTracker = createFastModelGuidanceTracker({ recommendedModels: [] });
+		for (let i = 0; i < 5; i += 1) {
+			expect(emptyCatalogTracker.observe({ ...SLOW_NEON_SAMPLE, timestamp: 400 + i })).toBeUndefined();
+		}
+	});
+});

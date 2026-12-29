@@ -123,8 +123,10 @@ function handleEvapContextEvent(
 ): Promise<{ messages: EvapWireMessage[] } | undefined> | { messages: EvapWireMessage[] } | undefined {
 	if (!rt.active || !enabled()) {
 		if (rt.currentSessionId) getBudgetCoordinator(pi).clear(rt.currentSessionId);
+		const armed = rt.boundaryArmed;
+		rt.boundaryArmed = false;
 		if (options.boundaryEvaporation === false) return undefined;
-		const trimmed = runBoundaryOnlyEvaporation(pi, ctx, wire, rt.boundaryArmed, options.boundaryEvapOptions);
+		const trimmed = runBoundaryOnlyEvaporation(pi, ctx, wire, armed, options.boundaryEvapOptions);
 		return trimmed ? { messages: trimmed } : undefined;
 	}
 	const sessionId = rt.currentSessionId;
@@ -185,9 +187,18 @@ export function registerEvapExtension(pi: ExtensionAPI, options: EvapExtensionOp
 		rt.currentSessionId = "";
 		rt.state = createEvapState();
 	});
+	pi.on("agent_start", () => {
+		rt.boundaryArmed = false;
+	});
+	pi.on("model_select", () => {
+		rt.boundaryArmed = false;
+	});
 	pi.on("session_before_compact", () => {
 		if (!rt.active && boundaryEnabled) rt.boundaryArmed = true;
 		return undefined;
+	});
+	pi.on("session_compact_failed", () => {
+		rt.boundaryArmed = false;
 	});
 	pi.on("session_compact", async () => {
 		rt.boundaryArmed = false;

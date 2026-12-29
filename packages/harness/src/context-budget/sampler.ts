@@ -200,8 +200,8 @@ export function resolveCoordinatedThresholds(
 		floorPct > base.triggerRatio * 100;
 	const compactionTriggerTokens = shouldYield
 		? Math.min(
-				base.contextWindow - 1,
-				Math.max(1, Math.round((base.contextWindow * Math.min(99, floorPct)) / 100)),
+				base.contextWindow - 2,
+				Math.max(2, Math.round((base.contextWindow * Math.min(99, floorPct)) / 100)),
 			)
 		: base.triggerTokens;
 	const reserveTokens = shouldYield
@@ -212,7 +212,7 @@ export function resolveCoordinatedThresholds(
 		: base.warnTokens;
 	const emergencyTokens = shouldYield
 		? Math.min(
-				Math.max(1, base.contextWindow - 1),
+				base.contextWindow - 1,
 				Math.max(compactionTriggerTokens + 1, Math.round(compactionTriggerTokens + reserveTokens * 0.5)),
 			)
 		: base.emergencyTokens;

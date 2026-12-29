@@ -46,19 +46,33 @@ function positiveIntOr(value: number | undefined, fallback: number): number {
 	return typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.floor(value) : fallback;
 }
 
+const BOUNDARY_EVAP_MARKER = "compaction-boundary evaporated ";
+
 function buildBoundaryStubText(
 	text: string,
 	toolName: string,
 	toolCallId: string | undefined,
 	headChars: number,
 	tailChars: number,
-): string {
-	const head = text.slice(0, headChars).trimEnd();
-	const tail = tailChars > 0 ? text.slice(-tailChars).trimStart() : "";
-	const omitted = Math.max(0, text.length - head.length - tail.length);
+): string | undefined {
+	if (text.includes(BOUNDARY_EVAP_MARKER)) return undefined;
 	const ref = toolCallId ? `read_tool_output(toolCallId="${toolCallId}")` : "read_tool_output";
-	const notice = `\n\n… [compaction-boundary evaporated ${omitted} chars from ${toolName} output; inspect full output via ${ref}] …\n\n`;
-	return tail ? `${head}${notice}${tail}` : `${head}${notice}`;
+	const maxNoticeLen =
+		`\n\n… [${BOUNDARY_EVAP_MARKER}${text.length} chars from ${toolName} output; inspect full output via ${ref}] …\n\n`
+			.length;
+	const available = text.length - maxNoticeLen - 1;
+	if (available <= 0) return undefined;
+	const totalKeep = headChars + tailChars;
+	const effHead =
+		totalKeep > available ? Math.max(1, Math.floor((available * headChars) / totalKeep)) : headChars;
+	const effTail = totalKeep > available ? Math.max(0, available - effHead) : tailChars;
+	const head = text.slice(0, effHead).trimEnd();
+	const tail = effTail > 0 ? text.slice(-effTail).trimStart() : "";
+	const omitted = Math.max(0, text.length - head.length - tail.length);
+	if (omitted <= 0) return undefined;
+	const notice = `\n\n… [${BOUNDARY_EVAP_MARKER}${omitted} chars from ${toolName} output; inspect full output via ${ref}] …\n\n`;
+	const stub = tail ? `${head}${notice}${tail}` : `${head}${notice}`;
+	return stub.length < text.length ? stub : undefined;
 }
 
 function trimToolResultMessage<TMessage extends Record<string, unknown>>(
@@ -76,6 +90,9 @@ function trimToolResultMessage<TMessage extends Record<string, unknown>>(
 			return { message, changed: false, originalChars: content.length, boundedChars: content.length };
 		}
 		const stub = buildBoundaryStubText(content, toolName, toolCallId, headChars, tailChars);
+		if (!stub) {
+			return { message, changed: false, originalChars: content.length, boundedChars: content.length };
+		}
 		return {
 			message: { ...message, content: stub },
 			changed: true,
@@ -99,6 +116,10 @@ function trimToolResultMessage<TMessage extends Record<string, unknown>>(
 			return block;
 		}
 		const stub = buildBoundaryStubText(block.text, toolName, toolCallId, headChars, tailChars);
+		if (!stub) {
+			boundedChars += block.text.length;
+			return block;
+		}
 		boundedChars += stub.length;
 		changed = true;
 		return { ...block, text: stub };

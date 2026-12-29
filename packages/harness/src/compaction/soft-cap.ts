@@ -33,7 +33,7 @@ export interface ResolvedCompactionSoftCap {
 
 function parsePositiveInt(value: unknown): number | undefined {
 	if (typeof value === "number") {
-		return Number.isFinite(value) && value > 0 ? Math.floor(value) : undefined;
+		return Number.isSafeInteger(value) && value > 0 ? value : undefined;
 	}
 	if (typeof value === "string") {
 		const trimmed = value.trim();
@@ -69,7 +69,8 @@ function lookupProviderSoftCap(
 }
 
 function clampSoftCap(rawCap: number, contextWindow: number, minReserve: number): number {
-	const upperBound = Math.max(1, contextWindow - minReserve);
+	const maxSafeTrigger = Math.max(2, contextWindow - 2);
+	const upperBound = Math.min(maxSafeTrigger, Math.max(2, contextWindow - minReserve));
 	const lowerBound = Math.min(MIN_SOFT_CAP_TRIGGER_TOKENS, upperBound);
 	return Math.min(upperBound, Math.max(lowerBound, Math.floor(rawCap)));
 }
