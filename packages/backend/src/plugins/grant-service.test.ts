@@ -76,6 +76,8 @@ it("freezes grant into paused_domain_drift with exact diff and restores only on 
 }) => {
 	const dir = await mkdtemp(join(tmpdir(), "drone-grant-service-"));
 	onTestFinished(() => rm(dir, { recursive: true, force: true }));
+	const projA = join(dir, "proj-a");
+	const projB = join(dir, "proj-b");
 	const svc = new GrantService(dir);
 	const events: string[] = [];
 	svc.onFreezeOrRotate((ev) => events.push(`${ev.reason}:${ev.generation}`));
@@ -85,7 +87,7 @@ it("freezes grant into paused_domain_drift with exact diff and restores only on 
 		consumerKind: "plugin",
 		consumerId: "builtin:literature",
 		scope: "project",
-		projectCwd: "/proj/a",
+		projectCwd: projA,
 		domains: ["eutils.ncbi.nlm.nih.gov"],
 		delivery: "env",
 		envKeys: ["NCBI_API_KEY"],
@@ -95,7 +97,7 @@ it("freezes grant into paused_domain_drift with exact diff and restores only on 
 			consumerKind: "plugin",
 			consumerId: "builtin:literature",
 			provider: "ncbi",
-			projectCwd: "/proj/b",
+			projectCwd: projB,
 		}),
 	).toBeNull();
 	const nextDecl = {
@@ -115,7 +117,7 @@ it("freezes grant into paused_domain_drift with exact diff and restores only on 
 			consumerKind: "plugin",
 			consumerId: "builtin:literature",
 			provider: "ncbi",
-			projectCwd: "/proj/a",
+			projectCwd: projA,
 		}),
 	).toBeNull();
 	await expect(svc.resignGrant(created.grantId, "deadbeef")).rejects.toThrow(/mismatch/i);
@@ -125,7 +127,7 @@ it("freezes grant into paused_domain_drift with exact diff and restores only on 
 		accountId: "acct_2",
 		consumerKind: "plugin",
 		consumerId: "builtin:literature",
-		projectCwd: "/proj/a",
+		projectCwd: projA,
 		scope: "project",
 	});
 	expect(switched.grant.accountId).toBe("acct_2");
@@ -206,6 +208,7 @@ it("does not fall back to global grant when project grant is paused_domain_drift
 }) => {
 	const dir = await mkdtemp(join(tmpdir(), "drone-grant-proj-freeze-"));
 	onTestFinished(() => rm(dir, { recursive: true, force: true }));
+	const projFrozen = join(dir, "proj-frozen");
 	const svc = new GrantService(dir);
 	await svc.createGrant({
 		accountId: "acct_global",
@@ -223,7 +226,7 @@ it("does not fall back to global grant when project grant is paused_domain_drift
 		consumerKind: "plugin",
 		consumerId: "builtin:literature",
 		scope: "project",
-		projectCwd: "/proj/frozen",
+		projectCwd: projFrozen,
 		domains: ["eutils.ncbi.nlm.nih.gov"],
 		delivery: "env",
 		envKeys: ["NCBI_API_KEY"],
@@ -241,7 +244,7 @@ it("does not fall back to global grant when project grant is paused_domain_drift
 			consumerKind: "plugin",
 			consumerId: "builtin:literature",
 			provider: "ncbi",
-			projectCwd: "/proj/frozen",
+			projectCwd: projFrozen,
 		}),
 	).toBeNull();
 });

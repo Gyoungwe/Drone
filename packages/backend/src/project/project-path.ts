@@ -1,6 +1,6 @@
 import { existsSync, realpathSync } from "node:fs";
 import { realpath as fsRealpathNative } from "node:fs/promises";
-import { posix as posixPath, win32 as win32Path } from "node:path";
+import { dirname, join, posix as posixPath, win32 as win32Path } from "node:path";
 import { pathFoldsCase } from "@gyoungwe/drone-contracts/permissions";
 import { canonical, canonicalAsync, DEFAULT_CANONICAL_TIMEOUT_MS } from "./project-roster";
 
@@ -83,6 +83,61 @@ export function foldProjectPath(raw: string, options?: NodeJS.Platform | Project
 	return shouldFoldCase(nfc, platform, foldsCase) ? nfc.toLowerCase() : nfc;
 }
 
+const hasDotDotSegment = (raw: string): boolean => raw.split(/[\\/]/).includes("..");
+
+function splitTrailingSegment(raw: string): { readonly parent: string; readonly seg: string } | null {
+	const cleaned = raw.replace(/[\\/]+$/, "");
+	if (!cleaned) return null;
+	const parent = dirname(cleaned);
+	if (parent === cleaned) return null;
+	const idx = Math.max(cleaned.lastIndexOf("/"), cleaned.lastIndexOf("\\"));
+	const seg = idx >= 0 ? cleaned.slice(idx + 1) : "";
+	if (!seg || seg === "." || seg === "..") return null;
+	return { parent, seg };
+}
+
+function canonicalPreservingDotDotSync(raw: string): string {
+	if (process.platform === "win32" || !hasDotDotSegment(raw)) return canonical(raw);
+	try {
+		return realpathSync.native(raw);
+	} catch {
+		const tail: string[] = [];
+		let cursor = raw;
+		for (;;) {
+			const split = splitTrailingSegment(cursor);
+			if (!split) return canonical(raw);
+			tail.unshift(split.seg);
+			cursor = split.parent;
+			try {
+				return join(realpathSync.native(cursor), ...tail);
+			} catch {
+				// walk up to nearest existing symlink-resolved ancestor
+			}
+		}
+	}
+}
+
+async function canonicalPreservingDotDotAsync(raw: string, timeoutMs: number): Promise<string> {
+	if (process.platform === "win32" || !hasDotDotSegment(raw)) return canonicalAsync(raw, timeoutMs);
+	try {
+		return await fsRealpathNative(raw);
+	} catch {
+		const tail: string[] = [];
+		let cursor = raw;
+		for (;;) {
+			const split = splitTrailingSegment(cursor);
+			if (!split) return canonicalAsync(raw, timeoutMs);
+			tail.unshift(split.seg);
+			cursor = split.parent;
+			try {
+				return join(await fsRealpathNative(cursor), ...tail);
+			} catch {
+				// walk up to nearest existing symlink-resolved ancestor
+			}
+		}
+	}
+}
+
 /**
  * Returns a canonical absolute local project directory suitable for storage/display
  * (preserves original casing, resolves symlinks via `canonical`), or `undefined` if invalid.
@@ -91,7 +146,7 @@ export function normalizeLocalProjectDir(raw: unknown): string | undefined {
 	if (typeof raw !== "string") return undefined;
 	const trimmed = raw.trim();
 	if (!isAbsoluteProjectPath(trimmed, process.platform)) return undefined;
-	const resolved = canonical(trimmed);
+	const resolved = canonicalPreservingDotDotSync(trimmed);
 	return resolved || undefined;
 }
 
@@ -104,7 +159,7 @@ export function normalizeProjectPathSync(
 	const { platform, foldsCase } = resolveCompareOptions(options);
 	if (!isAbsoluteProjectPath(trimmed, platform)) return "";
 	const isForeignPlatform = (platform === "win32") !== (process.platform === "win32");
-	const base = isForeignPlatform ? trimmed : canonical(trimmed);
+	const base = isForeignPlatform ? trimmed : canonicalPreservingDotDotSync(trimmed);
 	return foldProjectPath(base, { platform, foldsCase });
 }
 
@@ -120,7 +175,7 @@ export async function normalizeProjectPathAsync(
 	const { platform, foldsCase, timeoutMs } = resolveCompareOptions(options);
 	if (!isAbsoluteProjectPath(trimmed, platform)) return "";
 	const isForeignPlatform = (platform === "win32") !== (process.platform === "win32");
-	const resolved = isForeignPlatform ? trimmed : await canonicalAsync(trimmed, timeoutMs);
+	const resolved = isForeignPlatform ? trimmed : await canonicalPreservingDotDotAsync(trimmed, timeoutMs);
 	return foldProjectPath(resolved, { platform, foldsCase });
 }
 
@@ -151,7 +206,7 @@ export function areSameProjectPathsSync(
 	const keyA = foldProjectPath(a, opts);
 	const keyB = foldProjectPath(b, opts);
 	if (!keyA || !keyB) return false;
-	if (keyA === keyB) return true;
+	if (!hasDotDotSegment(a) && !hasDotDotSegment(b) && keyA === keyB) return true;
 	const canonA = normalizeProjectPathSync(a, opts);
 	const canonB = normalizeProjectPathSync(b, opts);
 	if (canonA && canonB && canonA === canonB) return true;
@@ -183,7 +238,7 @@ export async function areSameProjectPaths(
 	const lexA = foldProjectPath(a, opts);
 	const lexB = foldProjectPath(b, opts);
 	if (!lexA || !lexB) return false;
-	if (lexA === lexB) return true;
+	if (!hasDotDotSegment(a) && !hasDotDotSegment(b) && lexA === lexB) return true;
 	const [realA, realB] = await Promise.all([
 		normalizeProjectPathAsync(a, opts),
 		normalizeProjectPathAsync(b, opts),

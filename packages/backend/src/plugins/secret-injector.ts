@@ -32,12 +32,22 @@ const HIJACK_ENV_KEYS = new Set([
 	"DYLD_LIBRARY_PATH",
 	"DYLD_FRAMEWORK_PATH",
 	"BASH_ENV",
+	"BASHOPTS",
 	"ENV",
+	"PROMPT_COMMAND",
+	"GCONV_PATH",
+	"GLIBC_TUNABLES",
 	"PYTHONSTARTUP",
 	"PYTHONPATH",
 	"PYTHONHOME",
 	"RUBYOPT",
+	"RUBYPATH",
 	"PERL5OPT",
+	"PERL5DB",
+	"R_PROFILE",
+	"R_PROFILE_USER",
+	"R_ENVIRON",
+	"R_ENVIRON_USER",
 	"CLASSPATH",
 	"ZDOTDIR",
 	"IFS",
@@ -48,7 +58,13 @@ export function isHijackEnvKey(key: string): boolean {
 	const upper = key.toUpperCase();
 	if (SAFE_BASE_ENV_KEYS.has(upper)) return false;
 	return (
-		HIJACK_ENV_KEYS.has(upper) || upper.startsWith("DYLD_") || upper.startsWith("LD_") || isBlockedEnvKey(key)
+		HIJACK_ENV_KEYS.has(upper) ||
+		upper.startsWith("DYLD_") ||
+		upper.startsWith("LD_") ||
+		upper.startsWith("BASH_FUNC_") ||
+		upper.startsWith("R_PROFILE") ||
+		upper.startsWith("R_ENVIRON") ||
+		isBlockedEnvKey(key)
 	);
 }
 

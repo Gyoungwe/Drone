@@ -14,6 +14,8 @@ import type {
 } from "@gyoungwe/drone-contracts/nsh-protocol";
 import { expect, it, vi } from "vitest";
 import { computeDomainsHash } from "../../plugins/grant-service";
+import { makeTestInstalledPlugin } from "../../plugins/plugins-cross-project-test-helpers";
+import { PluginRegistryStore } from "../../plugins/registry";
 import type { NshHostContext } from "../types";
 import { installCatalogConnector } from "./connectors-catalog-install";
 import { createPluginHandlers } from "./plugins";
@@ -30,6 +32,10 @@ async function createCtx() {
 	const cwd = join(root, "project-a");
 	await mkdir(agentDir, { recursive: true });
 	await mkdir(cwd, { recursive: true });
+	new PluginRegistryStore(agentDir).writeLocked({
+		plugins: [makeTestInstalledPlugin({ pluginKey: "builtin:literature", scope: "global" })],
+		componentOwners: {},
+	});
 	const events: unknown[] = [];
 	const ctx: NshHostContext = {
 		backend: {

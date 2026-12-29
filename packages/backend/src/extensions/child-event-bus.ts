@@ -21,6 +21,8 @@ const CHILD_ORIGIN_CHANNELS = new Set([
 	"pi-lab-tools:ssh-download/v1",
 	"pi-lab-tools:task.updated/v1",
 	"drone:slides/command/v1",
+	"pi-research:credential",
+	"pi-knowledge:credential",
 ]);
 const childCallers = new WeakMap<object, string>();
 

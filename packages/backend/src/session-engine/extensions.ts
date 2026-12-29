@@ -31,8 +31,6 @@ import { createLogger } from "../log";
 import type { PermissionGate } from "../permissions/gate";
 import { makePermissionGateExtensions } from "../permissions/host-gate";
 import { expandPluginSlashCommand } from "../plugins/plugin-slash-commands";
-import { getHostPluginSecurityContext, resolveSessionSkillEnvSync } from "../plugins/session-skill-env";
-import { redactToolResultEvent } from "../plugins/tool-result-redactor";
 import type { ChildBatchMemberRegistration, ChildBatchWakeupMeta } from "../services/child-batch-barrier";
 import type { AskGate } from "../session/ask-gate";
 import type { SessionRegistry } from "../session/registry";
@@ -43,7 +41,11 @@ import {
 	childPermissionMode,
 } from "../tools/subagent/child-permission-context";
 import {
-	createBashToolDefinition,
+	createPluginSecurityExtensions,
+	createPluginSkillBashTool,
+	type PluginBashOptions,
+} from "./plugin-bash-runtime";
+import {
 	createEventBus,
 	type EventBus,
 	getAgentDir,
@@ -145,15 +147,7 @@ export function buildSessionCustomTools(
 	scope?: {
 		readonly cwd?: string;
 		readonly getSessionId?: () => string | undefined;
-		readonly bashOptions?: {
-			readonly commandPrefix?: string;
-			readonly shellPath?: string;
-			readonly operations?: Parameters<typeof createBashToolDefinition>[1] extends infer O
-				? O extends { operations?: infer Ops }
-					? Ops
-					: never
-				: never;
-		};
+		readonly bashOptions?: PluginBashOptions;
 	},
 ): ToolDefinition[] {
 	const tools = [...(deps.customTools ?? [])];
@@ -168,21 +162,9 @@ export function buildSessionCustomTools(
 			}),
 		);
 	}
-	if (scope?.cwd && getHostPluginSecurityContext(agentDir) && !tools.some((t) => t.name === "bash")) {
-		const sessionCwd = scope.cwd;
-		const bashOpts = scope.bashOptions;
-		tools.push(
-			createBashToolDefinition(sessionCwd, {
-				...(bashOpts?.commandPrefix ? { commandPrefix: bashOpts.commandPrefix } : {}),
-				...(bashOpts?.shellPath ? { shellPath: bashOpts.shellPath } : {}),
-				...(bashOpts?.operations ? { operations: bashOpts.operations } : {}),
-				spawnHook: (ctx) => {
-					const resolved = resolveSessionSkillEnvSync(agentDir, sessionCwd);
-					if (resolved.injectedCount === 0) return ctx;
-					return { ...ctx, env: { ...ctx.env, ...resolved.env } };
-				},
-			}) as unknown as ToolDefinition,
-		);
+	if (scope?.cwd && !tools.some((t) => t.name === "bash")) {
+		const pluginBashTool = createPluginSkillBashTool(agentDir, scope.cwd, scope.bashOptions);
+		if (pluginBashTool) tools.push(pluginBashTool);
 	}
 	return tools;
 }
@@ -345,20 +327,7 @@ export function buildSessionExtensionFactories(
 			});
 		},
 	});
-	const securityCtx = getHostPluginSecurityContext(agentDir);
-	if (securityCtx) {
-		const redactor = securityCtx.redactor;
-		factories.push({
-			name: "plugin-tool-result-redactor",
-			factory: (pi) => {
-				pi.on("tool_result", (event) => {
-					return redactToolResultEvent(event, redactor) as
-						| { content?: typeof event.content; details?: unknown }
-						| undefined;
-				});
-			},
-		});
-	}
+	factories.push(...createPluginSecurityExtensions(agentDir, cwd));
 	if (permission) factories.push(permission.finalCheck);
 	return factories;
 }

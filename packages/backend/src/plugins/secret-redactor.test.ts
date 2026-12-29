@@ -8,6 +8,7 @@ import { HostCredentialVault } from "../extensions/credential-vault";
 import { HostMcpTransportPool } from "../session-engine/mcp-transport-pool";
 import { localFileKeyProtector } from "../storage/host-signing-key";
 import { GrantService } from "./grant-service";
+import { makeTestInstalledPlugin } from "./plugins-cross-project-test-helpers";
 import { PluginRegistryStore } from "./registry";
 import { buildSanitizedChildEnv, SecretInjector } from "./secret-injector";
 import { buildSessionSkillChildEnv } from "./session-skill-env";
@@ -186,6 +187,10 @@ it("builds sanitized skill child env and achieves 0-leak streaming redaction on 
 	const redactor = new SecretRedactor();
 	const injector = new SecretInjector(store, grants, redactor);
 	const registry = new PluginRegistryStore(dir);
+	registry.writeLocked({
+		plugins: [makeTestInstalledPlugin({ pluginKey: "pack-1", scope: "global" })],
+		componentOwners: {},
+	});
 	const saved = await store.saveAccount({
 		provider: "ncbi",
 		label: "NCBI",
