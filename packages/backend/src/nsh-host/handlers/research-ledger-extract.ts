@@ -1,5 +1,6 @@
-import { constants } from "node:fs";
+import { constants, type Stats } from "node:fs";
 import { lstat, open, realpath } from "node:fs/promises";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { hasControlChar } from "@gyoungwe/drone-contracts";
 import type {
 	ResearchLedgerExtractFromSessionResult,
@@ -11,10 +12,12 @@ import { foldProjectPath } from "../../project/project-path";
 import { type NshHostContext, NshHostError, type RpcHandler } from "../types";
 import {
 	asRecord,
+	assertPlainRecord,
 	assertProjectTrusted,
 	emitLedgerUpdated,
 	enrichLedgerSnapshot,
 	mapLedgerActionError,
+	ownProp,
 	type PiInquiryLib,
 	type ResearchLedgerActionDeps,
 	requirePiInquiryLib,
@@ -24,7 +27,50 @@ import { isInsideDir } from "./research-plans";
 
 const MAX_READ_BYTES = 8 * 1024 * 1024;
 
-async function readTailJsonl(realFile: string): Promise<{
+function rebaseRelWithinDir(baseDir: string, target: string): string | null {
+	const rel = relative(resolve(baseDir), resolve(target));
+	if (!rel || rel === "." || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return null;
+	return rel;
+}
+
+async function resolveSafeSessionFile(
+	rawAgentDir: string,
+	sessionFile: string,
+): Promise<{ readonly realFile: string; readonly leafStat: Stats }> {
+	if (!sessionFile || hasControlChar(sessionFile)) {
+		throw new NshHostError("INVALID_PATH", "Invalid session file path");
+	}
+	const realAgentDir = await realpath(rawAgentDir);
+	const rel = rebaseRelWithinDir(realAgentDir, sessionFile) ?? rebaseRelWithinDir(rawAgentDir, sessionFile);
+	if (!rel) throw new NshHostError("PATH_OUTSIDE_WORKSPACE", "Session file escapes agent directory");
+	const segments = rel.split(sep).filter(Boolean);
+	let cursor = realAgentDir;
+	let leafStat: Stats | null = null;
+	for (let i = 0; i < segments.length; i += 1) {
+		cursor = join(cursor, segments[i] as string);
+		const info = await lstat(cursor).catch(() => null);
+		if (!info || info.isSymbolicLink()) {
+			throw new NshHostError("INVALID_PATH", "Session file is missing or traverses a symbolic link");
+		}
+		if (i < segments.length - 1 && !info.isDirectory()) {
+			throw new NshHostError("INVALID_PATH", "Invalid session file parent directory");
+		}
+		leafStat = info;
+	}
+	if (!leafStat?.isFile()) {
+		throw new NshHostError("INVALID_PATH", "Session file is not a regular file");
+	}
+	const realFile = await realpath(cursor);
+	if (!isInsideDir(realAgentDir, realFile)) {
+		throw new NshHostError("PATH_OUTSIDE_WORKSPACE", "Session file escapes agent directory");
+	}
+	return { realFile, leafStat };
+}
+
+async function readTailJsonl(
+	realFile: string,
+	expectedStat: Stats,
+): Promise<{
 	readonly messages: Record<string, unknown>[];
 	readonly scannedEntries: number;
 	readonly truncated: boolean;
@@ -33,12 +79,20 @@ async function readTailJsonl(realFile: string): Promise<{
 	const handle = await open(realFile, flags);
 	try {
 		const st = await handle.stat();
-		if (!st.isFile()) throw new NshHostError("INVALID_PATH", "Session file is not a regular file");
+		if (!st.isFile() || st.dev !== expectedStat.dev || st.ino !== expectedStat.ino) {
+			throw new NshHostError("INVALID_PATH", "Session file is not a verified regular file");
+		}
 		const truncated = st.size > MAX_READ_BYTES;
 		const len = truncated ? MAX_READ_BYTES : st.size;
-		const buf = Buffer.allocUnsafe(len);
-		await handle.read(buf, 0, len, truncated ? st.size - len : 0);
-		let raw = buf.toString("utf8");
+		const startOffset = truncated ? st.size - len : 0;
+		const buf = Buffer.alloc(len);
+		let totalRead = 0;
+		while (totalRead < len) {
+			const { bytesRead } = await handle.read(buf, totalRead, len - totalRead, startOffset + totalRead);
+			if (bytesRead <= 0) break;
+			totalRead += bytesRead;
+		}
+		let raw = buf.subarray(0, totalRead).toString("utf8");
 		if (truncated) raw = raw.includes("\n") ? raw.slice(raw.indexOf("\n") + 1) : "";
 		const messages: Record<string, unknown>[] = [];
 		let scannedEntries = 0;
@@ -59,6 +113,25 @@ async function readTailJsonl(realFile: string): Promise<{
 	}
 }
 
+function boundInMemoryMessages(live: readonly unknown[]) {
+	const all = live.map(asRecord).filter((m): m is Record<string, unknown> => m !== null);
+	const kept: Record<string, unknown>[] = [];
+	let bytes = 0;
+	let truncated = false;
+	for (let i = all.length - 1; i >= 0; i -= 1) {
+		const msg = all[i] as Record<string, unknown>;
+		const size = Buffer.byteLength(JSON.stringify(msg), "utf8") + 1;
+		if (bytes + size > MAX_READ_BYTES) {
+			truncated = true;
+			break;
+		}
+		bytes += size;
+		kept.push(msg);
+	}
+	kept.reverse();
+	return { messages: kept, scannedEntries: kept.length, truncated };
+}
+
 async function readBoundedMessages(ctx: NshHostContext, realProjectDir: string, sessionId: string) {
 	const sessions = ctx.backend.sessions;
 	if (!sessions) throw new NshHostError("SERVICE_UNAVAILABLE", "Session service is not initialized");
@@ -77,19 +150,10 @@ async function readBoundedMessages(ctx: NshHostContext, realProjectDir: string, 
 		const live =
 			(await sessions.peekSessionMessages?.(sessionId, meta)) ??
 			(await sessions.getSessionMessages(sessionId));
-		const messages = live.map(asRecord).filter((m): m is Record<string, unknown> => m !== null);
-		return { messages, scannedEntries: messages.length, truncated: false };
+		return boundInMemoryMessages(live);
 	}
-	const realAgentDir = await realpath(ctx.agentDir);
-	const stLink = await lstat(meta.sessionFile).catch(() => null);
-	if (!stLink || stLink.isSymbolicLink()) {
-		throw new NshHostError("INVALID_PATH", "Session file is missing or is a symbolic link");
-	}
-	const realFile = await realpath(meta.sessionFile);
-	if (!isInsideDir(realAgentDir, realFile)) {
-		throw new NshHostError("PATH_OUTSIDE_WORKSPACE", "Session file escapes agent directory");
-	}
-	return readTailJsonl(realFile);
+	const { realFile, leafStat } = await resolveSafeSessionFile(ctx.agentDir, meta.sessionFile);
+	return readTailJsonl(realFile, leafStat);
 }
 
 async function persistDrafts(
@@ -113,8 +177,10 @@ async function persistDrafts(
 		const stamp = lib.createFindingScopeStamp(cur.activeScope, now);
 		for (const d of drafts) {
 			if (keys.has(d.key)) continue;
+			let draftNullCheck: ResearchLedgerNullCheck | undefined;
 			if (d.nullCheck) {
-				nullChecks.push({ ...d.nullCheck, id: lib.nextLedgerId("N", nullChecks), recordedAt: now });
+				draftNullCheck = { ...d.nullCheck, id: lib.nextLedgerId("N", nullChecks), recordedAt: now };
+				nullChecks.push(draftNullCheck);
 			}
 			const { trackedFiles, fileFreshness } = await lib.collectTrackedDigests(dir, d.paths, now);
 			const facts = lib.resolveEvidenceFourFacts({
@@ -122,7 +188,7 @@ async function persistDrafts(
 				fileFreshness: fileFreshness === "stale_file" ? "fresh" : fileFreshness,
 				hasTrackedFiles: trackedFiles.length > 0,
 				scientificVerdict: d.verdict,
-				nullChecks,
+				nullChecks: draftNullCheck ? [draftNullCheck] : [],
 				explanation: d.explanation,
 			});
 			const scripts = d.paths.filter((p) => p.role === "script").map((p) => p.path);
@@ -170,11 +236,11 @@ export function createResearchLedgerExtractHandlers(
 		"researchLedger.extractFromSession": async (
 			raw?: unknown,
 		): Promise<ResearchLedgerExtractFromSessionResult> => {
-			const rec = asRecord(raw);
-			if (!rec) throw new NshHostError("INVALID_ARGUMENT", "extractFromSession params must be an object");
-			const realProjectDir = await deps.resolveSafeProjectDir(ctx, rec.projectDir);
+			const rec = assertPlainRecord(raw, "extractFromSession params");
+			const realProjectDir = await deps.resolveSafeProjectDir(ctx, ownProp(rec, "projectDir"));
 			assertProjectTrusted(ctx, realProjectDir);
-			const sessionId = typeof rec.sessionId === "string" ? rec.sessionId.trim() : "";
+			const rawSessionId = ownProp(rec, "sessionId");
+			const sessionId = typeof rawSessionId === "string" ? rawSessionId.trim() : "";
 			if (!sessionId || sessionId.length > 128 || hasControlChar(sessionId)) {
 				throw new NshHostError("INVALID_ARGUMENT", "sessionId must be a non-empty string");
 			}

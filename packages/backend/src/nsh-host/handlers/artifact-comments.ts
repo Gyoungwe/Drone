@@ -25,6 +25,7 @@ import {
 	computeArtifactDigest,
 	MAX_TEXT_REANCHOR_BYTES,
 	readArtifactForReanchor,
+	toArtifactCommentDigest,
 } from "./artifact-comment-digest";
 import {
 	normalizeArtifactRelativePath,
@@ -113,12 +114,21 @@ async function resolveTarget(ctx: NshHostContext, rawInput: unknown) {
 	if (!rawInput || typeof rawInput !== "object" || Array.isArray(rawInput))
 		throw new NshHostError("INVALID_ARGS", "Comment payload must be an object");
 	const input = rawInput as Record<string, unknown>;
+	assertNoForbiddenKeys(input, "comment");
 	if (typeof input.projectCwd !== "string" || !input.projectCwd.trim())
 		throw new NshHostError("INVALID_ARGS", "Missing projectCwd");
 	const canonCwd = await readOnlyWorkspacePath(ctx, input.projectCwd);
 	const relPath = normalizeArtifactRelativePath(input.relativePath);
-	const absPath = await publicPath(ctx, await assertPathWithinRoots(resolve(canonCwd, relPath), [canonCwd]));
-	return { input, canonCwd, relPath, absPath, storePath: artifactCommentFilePath(ctx, canonCwd, relPath) };
+	const rawAbsPath = resolve(canonCwd, relPath);
+	const absPath = await publicPath(ctx, await assertPathWithinRoots(rawAbsPath, [canonCwd]));
+	return {
+		input,
+		canonCwd,
+		relPath,
+		rawAbsPath,
+		absPath,
+		storePath: artifactCommentFilePath(ctx, canonCwd, relPath),
+	};
 }
 
 export function parseArtifactCommentAnchor(raw: unknown): ArtifactCommentAnchor {
@@ -256,9 +266,9 @@ async function listComments(ctx: NshHostContext, rawInput: unknown): Promise<Art
 		const canonCwd = await readOnlyWorkspacePath(ctx, input.projectCwd);
 		return filterComments(await listAllForProject(ctx, canonCwd), sessionId, status);
 	}
-	const { absPath, storePath } = await resolveTarget(ctx, input);
+	const { canonCwd, rawAbsPath, storePath } = await resolveTarget(ctx, input);
 	if (input.reanchor !== false) {
-		const file = await readArtifactForReanchor(absPath, false);
+		const file = await readArtifactForReanchor(rawAbsPath, false, undefined, canonCwd);
 		if (file) {
 			const list = await withLockedStore(ctx, storePath, false, async (safe, stored) => {
 				if (stored.length === 0) return stored;
@@ -276,14 +286,17 @@ async function listComments(ctx: NshHostContext, rawInput: unknown): Promise<Art
 	);
 }
 
+const normalizeAnchorForEq = (a: ArtifactCommentAnchor) =>
+	a.artifactDigest ? { ...a, artifactDigest: { ...a.artifactDigest, capturedAt: 0 } } : a;
+
 async function saveComment(ctx: NshHostContext, rawInput: unknown): Promise<ArtifactComment> {
-	const { input, canonCwd, relPath, absPath, storePath } = await resolveTarget(ctx, rawInput);
+	const { input, canonCwd, relPath, rawAbsPath, storePath } = await resolveTarget(ctx, rawInput);
 	const parsed = parseArtifactCommentAnchor(input.anchor);
 	const body = parseBody(input.body);
 	const existingId = parseOptId(input.id, "id");
 	const sessionId = parseOptId(input.sessionId, "sessionId");
 	const reqStatus = input.status !== undefined ? parseStatus(input.status) : undefined;
-	const digest = await computeArtifactDigest(absPath);
+	const digest = await computeArtifactDigest(rawAbsPath, undefined, canonCwd);
 	const anchor: ArtifactCommentAnchor = digest ? applyDigestToAnchor(parsed, digest) : parsed;
 	return withLockedStore(ctx, storePath, true, async (safe, list) => {
 		const now = Date.now();
@@ -295,7 +308,7 @@ async function saveComment(ctx: NshHostContext, rawInput: unknown): Promise<Arti
 			cur !== undefined &&
 			(cur.status === "outdated" ||
 				cur.archivedHistory === true ||
-				JSON.stringify(cur.anchor) !== JSON.stringify(anchor));
+				JSON.stringify(normalizeAnchorForEq(cur.anchor)) !== JSON.stringify(normalizeAnchorForEq(anchor)));
 		const base = cur
 			? reanchoring
 				? (({ outdatedReason: _r, outdatedDetectedSha256: _d, archivedHistory: _a, ...rest }) => rest)(cur)
@@ -359,14 +372,21 @@ export function createArtifactCommentHandlers(ctx: NshHostContext): Record<strin
 			});
 		},
 		"comments.reanchor": async (rawInput): Promise<ArtifactCommentReanchorResult> => {
-			const { absPath, storePath } = await resolveTarget(ctx, rawInput);
-			const file = await readArtifactForReanchor(absPath, true);
+			const { canonCwd, rawAbsPath, storePath } = await resolveTarget(ctx, rawInput);
+			const file = await readArtifactForReanchor(rawAbsPath, true, undefined, canonCwd);
+			const artifactDigest = file ? toArtifactCommentDigest(file, file.capturedAt) : undefined;
 			return withLockedStore(ctx, storePath, false, async (safe, list) => {
 				if (!file || list.length === 0)
-					return { comments: list, fileSha256: file?.sha256, reanchoredCount: 0, outdatedCount: 0 };
+					return {
+						comments: list,
+						fileSha256: file?.sha256,
+						...(artifactDigest ? { artifactDigest } : {}),
+						reanchoredCount: 0,
+						outdatedCount: 0,
+					};
 				const res = reanchorComments(file.text, file.sha256, list, Date.now(), file);
 				if (res.changed) await writeStore(safe, res.comments);
-				return { ...res, fileSha256: file.sha256 };
+				return { ...res, fileSha256: file.sha256, ...(artifactDigest ? { artifactDigest } : {}) };
 			});
 		},
 	};

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { constants as fsConstants } from "node:fs";
 import { open } from "node:fs/promises";
+import { isAbsolute, join, relative, sep } from "node:path";
 import { lstatOrNull } from "../../fs-helpers";
 import { type ArtifactComment, type ArtifactCommentAnchor, NshHostError } from "../types";
 import { detectSupportedRasterMagic, readSupportedRasterDimensions } from "./artifact-comment-image-meta";
@@ -23,7 +24,7 @@ export interface ComputedArtifactDigest extends ReanchorDigestInfo {
 	readonly capturedAt: number;
 	readonly text?: string;
 }
-const toMeta = (d: ReanchorDigestInfo, now = Date.now()) =>
+export const toArtifactCommentDigest = (d: ReanchorDigestInfo, now = Date.now()) =>
 	d.bytes === undefined
 		? undefined
 		: {
@@ -44,7 +45,7 @@ export function applyDigestToAnchor(
 		fileSha256: d.sha256,
 		...(w ? { imageWidth: w } : {}),
 		...(h ? { imageHeight: h } : {}),
-		artifactDigest: toMeta(d, d.capturedAt),
+		artifactDigest: toArtifactCommentDigest(d, d.capturedAt),
 	};
 }
 export function reanchorDigestComment(c: ArtifactComment, sha: string, now: number, d?: ReanchorDigestInfo) {
@@ -54,11 +55,11 @@ export function reanchorDigestComment(c: ArtifactComment, sha: string, now: numb
 		reanchored: false,
 		outdated,
 	});
-	const curSha = d?.sha256 ?? sha;
+	const curSha = (d?.sha256 ?? sha).toLowerCase();
 	const ad = c.anchor.artifactDigest;
-	const recSha = c.anchor.fileSha256 ?? ad?.sha256;
+	const recSha = (c.anchor.fileSha256 ?? ad?.sha256)?.toLowerCase();
 	if (!recSha) {
-		const meta = d ? toMeta(d, now) : undefined;
+		const meta = d ? toArtifactCommentDigest(d, now) : undefined;
 		const anchor = { ...c.anchor, fileSha256: curSha, ...(meta ? { artifactDigest: meta } : {}) };
 		return out({ ...c, anchor, updatedAt: now }, true, c.status === "outdated");
 	}
@@ -92,20 +93,51 @@ function failFile(strict: boolean, missing: boolean): null {
 		missing ? "Target artifact file not found" : "Target artifact must be a regular file <= 50 MiB",
 	);
 }
-async function readDigestStream(absPath: string, wantText: boolean, strict: boolean, now: number) {
+async function checkNoSymlinkSegments(
+	rootDir: string,
+	absPath: string,
+): Promise<"ok" | "missing" | "invalid"> {
+	const rel = relative(rootDir, absPath);
+	if (!rel || rel === "." || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return "invalid";
+	const segments = rel.split(sep).filter(Boolean);
+	let cursor = rootDir;
+	for (let i = 0; i < segments.length; i += 1) {
+		cursor = join(cursor, segments[i] as string);
+		const segInfo = await lstatOrNull(cursor);
+		if (!segInfo) return "missing";
+		if (segInfo.isSymbolicLink()) return "invalid";
+		if (i < segments.length - 1 && !segInfo.isDirectory()) return "invalid";
+	}
+	return "ok";
+}
+
+async function readDigestStream(
+	absPath: string,
+	wantText: boolean,
+	strict: boolean,
+	now: number,
+	rootDir?: string,
+) {
+	if (rootDir) {
+		const segCheck = await checkNoSymlinkSegments(rootDir, absPath);
+		if (segCheck !== "ok") return failFile(strict, segCheck === "missing");
+	}
 	const info = await lstatOrNull(absPath);
 	if (!info || info.isSymbolicLink() || !info.isFile() || info.size > MAX_BINARY_DIGEST_BYTES)
 		return failFile(strict, !info);
-	const fh = await open(absPath, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0)).catch(
-		(e: NodeJS.ErrnoException) => failFile(strict, e.code === "ENOENT"),
+	const flags = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0);
+	const fh = await open(absPath, flags).catch((e: NodeJS.ErrnoException) =>
+		failFile(strict, e.code === "ENOENT"),
 	);
 	if (!fh) return null;
 	try {
 		const st = await fh.stat();
-		if (!st.isFile() || st.size > MAX_BINARY_DIGEST_BYTES) return failFile(strict, false);
-		const collectText = wantText && !BINARY_EXT_RE.test(absPath) && st.size <= MAX_TEXT_REANCHOR_BYTES;
+		if (!st.isFile() || st.dev !== info.dev || st.ino !== info.ino || st.size > MAX_BINARY_DIGEST_BYTES) {
+			return failFile(strict, false);
+		}
+		let collectText = wantText && !BINARY_EXT_RE.test(absPath) && st.size <= MAX_TEXT_REANCHOR_BYTES;
 		const hash = createHash("sha256");
-		const headBuf = Buffer.allocUnsafe(Math.min(st.size, HEADER_SNIFF_BYTES));
+		const headBuf = Buffer.allocUnsafe(HEADER_SNIFF_BYTES);
 		const textChunks: Buffer[] = [];
 		let headBytes = 0;
 		let bytes = 0;
@@ -116,7 +148,14 @@ async function readDigestStream(absPath: string, wantText: boolean, strict: bool
 			hash.update(chunk);
 			if (headBytes < headBuf.length)
 				headBytes += chunk.copy(headBuf, headBytes, 0, headBuf.length - headBytes);
-			if (collectText) textChunks.push(chunk);
+			if (collectText) {
+				if (bytes > MAX_TEXT_REANCHOR_BYTES) {
+					collectText = false;
+					textChunks.length = 0;
+				} else {
+					textChunks.push(chunk);
+				}
+			}
 		}
 		const head = headBuf.subarray(0, headBytes);
 		const mime = detectSupportedRasterMagic(head);
@@ -133,7 +172,11 @@ async function readDigestStream(absPath: string, wantText: boolean, strict: bool
 		await fh.close().catch(() => undefined);
 	}
 }
-export const computeArtifactDigest = (absPath: string, now = Date.now()) =>
-	readDigestStream(absPath, false, false, now);
-export const readArtifactForReanchor = (absPath: string, strict: boolean, now = Date.now()) =>
-	readDigestStream(absPath, true, strict, now);
+export const computeArtifactDigest = (absPath: string, now = Date.now(), rootDir?: string) =>
+	readDigestStream(absPath, false, false, now, rootDir);
+export const readArtifactForReanchor = (
+	absPath: string,
+	strict: boolean,
+	now = Date.now(),
+	rootDir?: string,
+) => readDigestStream(absPath, true, strict, now, rootDir);

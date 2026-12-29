@@ -3,9 +3,7 @@ import { lstat, mkdir, open, realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { hasControlChar } from "@gyoungwe/drone-contracts";
 import type {
-	ResearchLedgerExportBundleParams,
 	ResearchLedgerExportBundleResult,
-	ResearchLedgerGetParams,
 	ResearchLedgerSnapshot,
 } from "@gyoungwe/drone-contracts/nsh-protocol";
 import { atomicWriteFile } from "../../atomic-write";
@@ -15,9 +13,11 @@ import { type NshHostContext, NshHostError, type RpcHandler } from "../types";
 import { assertAllowedAttachmentLocation } from "./conversation-file-guards";
 import {
 	asRecord,
+	assertPlainRecord,
 	createResearchLedgerActionHandlers,
 	emitLedgerUpdated,
 	enrichLedgerSnapshot,
+	ownProp,
 } from "./research-ledger-actions";
 import { buildDiscoveryBundleZip } from "./research-ledger-bundle";
 import { createResearchLedgerExtractHandlers } from "./research-ledger-extract";
@@ -67,6 +67,23 @@ async function resolveSafeProjectDir(ctx: NshHostContext, rawProjectDir: unknown
 	return realDir;
 }
 
+async function readHandleBoundedUtf8(
+	handle: Awaited<ReturnType<typeof open>>,
+	maxBytes: number,
+): Promise<string | null> {
+	const chunks: Buffer[] = [];
+	let total = 0;
+	for (;;) {
+		const chunk = Buffer.alloc(Math.min(64 * 1024, maxBytes - total + 1));
+		const { bytesRead } = await handle.read(chunk, 0, chunk.length, null);
+		if (bytesRead <= 0) break;
+		total += bytesRead;
+		if (total > maxBytes) return null;
+		chunks.push(chunk.subarray(0, bytesRead));
+	}
+	return Buffer.concat(chunks, total).toString("utf8");
+}
+
 /**
  * Safely read `<projectDir>/.pi/drone/inquiry/research-ledger.json` without following symlinks.
  * Returns `null` when absent or malformed.
@@ -89,7 +106,9 @@ export async function readProjectResearchLedger(
 		handle = await open(realFile, flags);
 		const st = await handle.stat();
 		if (!st.isFile() || st.size > MAX_LEDGER_BYTES) return null;
-		const parsed = JSON.parse(await handle.readFile("utf8")) as unknown;
+		const text = await readHandleBoundedUtf8(handle, MAX_LEDGER_BYTES);
+		if (text === null) return null;
+		const parsed = JSON.parse(text) as unknown;
 		const validated = validateSnapshot(parsed);
 		if (!validated) return null;
 		return await enrichLedgerSnapshot(realProjectDir, validated, extensionRoots);
@@ -303,26 +322,31 @@ export function createResearchLedgerHandlers(ctx: NshHostContext): Record<string
 
 	return {
 		"researchLedger.get": async (raw?: unknown): Promise<ResearchLedgerSnapshot | null> => {
-			const rec = asRecord(raw) as ResearchLedgerGetParams | null;
-			const projectDir = typeof raw === "string" ? raw : rec?.projectDir;
+			const projectDir =
+				typeof raw === "string"
+					? raw
+					: ownProp(assertPlainRecord(raw, "researchLedger.get params"), "projectDir");
 			const realProjectDir = await resolveSafeProjectDir(ctx, projectDir);
 			ensureWatch(realProjectDir);
 			return readProjectResearchLedger(realProjectDir, ctx.extensionRoots);
 		},
 		"researchLedger.exportBundle": async (raw?: unknown): Promise<ResearchLedgerExportBundleResult> => {
-			const rec = asRecord(raw) as ResearchLedgerExportBundleParams | null;
-			if (!rec) throw new NshHostError("INVALID_ARGUMENT", "exportBundle params must be an object");
-			const realProjectDir = await resolveSafeProjectDir(ctx, rec.projectDir);
+			const rec = assertPlainRecord(raw, "exportBundle params");
+			const realProjectDir = await resolveSafeProjectDir(ctx, ownProp(rec, "projectDir"));
 			const snapshot = await readProjectResearchLedger(realProjectDir, ctx.extensionRoots);
 			if (!snapshot) {
 				throw new NshHostError("NOT_FOUND", "No research-ledger.json found in projectDir");
 			}
-			const { zipPath, beforeCommit } = await resolveSafeExportZipPath(ctx, realProjectDir, rec.outputPath);
+			const { zipPath, beforeCommit } = await resolveSafeExportZipPath(
+				ctx,
+				realProjectDir,
+				ownProp(rec, "outputPath"),
+			);
 			const built = await buildDiscoveryBundleZip({
 				realProjectDir,
 				snapshot,
-				includeScripts: rec.includeScripts !== false,
-				includeFigures: rec.includeFigures !== false,
+				includeScripts: ownProp(rec, "includeScripts") !== false,
+				includeFigures: ownProp(rec, "includeFigures") !== false,
 				droneVersion: resolveShellVersion({}, process.env),
 			});
 			await atomicWriteFile(zipPath, built.zipBuffer, { mode: 0o600, beforeCommit });
