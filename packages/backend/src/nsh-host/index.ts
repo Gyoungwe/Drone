@@ -1,5 +1,13 @@
 export { classifyToolActivity, SessionActivityTracker } from "./activity-classifier";
-export { parseCliArgs, runNshHostCli, runSelfCheck, type SelfCheckResult } from "./cli";
+export {
+	type CliMode,
+	type CliOptions,
+	parseCliArgs,
+	parseCliOptions,
+	runNshHostCli,
+	runSelfCheck,
+	type SelfCheckResult,
+} from "./cli";
 export {
 	createHostPdfRenderer,
 	type NshHostDaemon,

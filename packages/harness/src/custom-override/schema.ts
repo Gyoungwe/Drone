@@ -1,14 +1,17 @@
-import { createHash } from "node:crypto";
 import {
+	assertNoForbiddenKeys,
+	canonicalDigest,
 	DEFAULT_EVAP_CONFIG,
 	DOMAIN_IDS,
 	type HarnessConfigSnapshot,
 	type HarnessEffective,
 	type HarnessOverridePayload,
+	scanHarnessText,
 } from "@gyoungwe/drone-contracts";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
-import { scanMcpToolDefinitions } from "../guards/skill-mcp-scanner.ts";
+
+export { canonicalDigest, scanHarnessText };
 
 export const MAX_PROMPT_FRAGMENTS = 20;
 export const MAX_FRAGMENT_TITLE = 80;
@@ -48,11 +51,6 @@ export const EVAPORATION_BOUNDS: HarnessConfigSnapshot["evaporationBounds"] = {
 };
 
 const STRICT_OBJECT = { additionalProperties: false } as const;
-const INVISIBLE_CHAR_RE = /[\p{Cf}\p{Default_Ignorable_Code_Point}]/u;
-// biome-ignore lint/suspicious/noControlCharactersInRegex: explicit security check blocking C0/C1 control chars
-const CONTROL_CHAR_RE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/u;
-const FORBIDDEN_OBJECT_KEYS = new Set(["__proto__", "constructor", "prototype"]);
-const BLOCKED_WARNING_RULES = new Set(["pipe-to-shell", "suspicious-webhook-url"]);
 
 const PromptFragmentSchema = Type.Object(
 	{
@@ -103,52 +101,6 @@ export const HarnessOverrideSchema = Type.Object(
 	STRICT_OBJECT,
 );
 
-function assertNoForbiddenKeys(value: unknown, path = "override"): void {
-	if (Array.isArray(value)) {
-		for (let i = 0; i < value.length; i++) assertNoForbiddenKeys(value[i], `${path}[${i}]`);
-		return;
-	}
-	if (!value || typeof value !== "object") return;
-	const proto = Object.getPrototypeOf(value);
-	if (proto !== Object.prototype && proto !== null) {
-		throw new Error(`Invalid non-plain object in harness ${path}`);
-	}
-	for (const key of Reflect.ownKeys(value)) {
-		if (typeof key !== "string" || FORBIDDEN_OBJECT_KEYS.has(key)) {
-			throw new Error(`Forbidden key "${String(key)}" in harness ${path}`);
-		}
-		assertNoForbiddenKeys((value as Record<string, unknown>)[key], `${path}.${key}`);
-	}
-}
-
-export function scanHarnessText(value: unknown, path = "override"): void {
-	if (typeof value === "string") {
-		if (CONTROL_CHAR_RE.test(value) || INVISIBLE_CHAR_RE.test(value)) {
-			throw new Error(`Unsafe invisible, control, or BiDi character in harness ${path}`);
-		}
-		const scan = scanMcpToolDefinitions("harness-override", [{ name: path, description: value }]);
-		const blocking = scan.findings.filter(
-			(item) => item.severity === "critical" || BLOCKED_WARNING_RULES.has(item.ruleId),
-		);
-		if (scan.blocked || blocking.length > 0) {
-			const detail = blocking.map((item) => item.ruleId).join(", ");
-			throw new Error(`Unsafe harness text blocked (${detail || "security-scan"}) at ${path}`);
-		}
-		return;
-	}
-	if (Array.isArray(value)) {
-		for (let i = 0; i < value.length; i++) {
-			scanHarnessText(value[i], `${path}[${i}]`);
-		}
-		return;
-	}
-	if (value && typeof value === "object") {
-		for (const [key, child] of Object.entries(value)) {
-			scanHarnessText(child, `${path}.${key}`);
-		}
-	}
-}
-
 export function validateOverridePayload(value: unknown): HarnessOverridePayload {
 	assertNoForbiddenKeys(value);
 	if (!Value.Check(HarnessOverrideSchema, value)) {
@@ -172,17 +124,4 @@ export function validateOverridePayload(value: unknown): HarnessOverridePayload 
 		scanHarnessText(combinedParts.join("\n\n"), "override.combinedPrompt");
 	}
 	return payload;
-}
-
-export function canonicalDigest(value: unknown): string {
-	const json = JSON.stringify(value, (_key, item: unknown) =>
-		item && typeof item === "object" && !Array.isArray(item)
-			? Object.fromEntries(
-					Object.entries(item).sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0)),
-				)
-			: item,
-	);
-	return createHash("sha256")
-		.update(json ?? "undefined")
-		.digest("hex");
 }

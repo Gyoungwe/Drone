@@ -32,7 +32,7 @@ import {
 import type { NshRouter } from "./router";
 import { StartupCoordinator } from "./startup-coordinator";
 import { NshPipeServer } from "./transport";
-import type { DroneEvent, HostCallInvoker, NshHostContext } from "./types";
+import type { DroneEvent, HostCallInvoker, NshHostContext, UiSafeModeReason } from "./types";
 
 export interface NshHostDaemonOptions {
 	readonly backend: Partial<BackendServices> | ((callHost: HostCallInvoker) => Promise<BackendServices>);
@@ -52,6 +52,8 @@ export interface NshHostDaemonOptions {
 	readonly watchResearchPlans?: boolean;
 	readonly autoUpdateCheck?: boolean;
 	readonly autoUpdateInitialDelayMs?: number;
+	readonly safeMode?: boolean;
+	readonly safeModeReason?: UiSafeModeReason;
 }
 
 export interface NshHostDaemon {
@@ -278,18 +280,18 @@ async function initializeDaemon(
 		workspaceRoots,
 		emitEvent: hooks.emitEvent,
 		subscribeEvents: hooks.subscribeEvents,
-		invokeRpc: (m, a) => {
-			const routes = routesRef;
-			return routes
-				? hooks.coordinator.runInvoke(m, a, () => routes.invoke(m, a))
-				: Promise.reject(new Error("NSH router not initialized"));
-		},
+		invokeRpc: (m, a) =>
+			routesRef
+				? hooks.coordinator.runInvoke(m, a, () => (routesRef as NshRouter).invoke(m, a))
+				: Promise.reject(new Error("NSH router not initialized")),
 		callHost: hooks.callHost,
 		messageIds,
 		activityTracker,
 		telemetry,
 		memorySyncBus,
 		hostEntrySha256: options.verifiedIntegrity?.entrySha256 ?? null,
+		safeMode: options.safeMode,
+		safeModeReason: options.safeModeReason,
 	};
 	const routes = createNshRouter(ctx);
 	routesRef = routes;
@@ -298,11 +300,8 @@ async function initializeDaemon(
 			.restoreVault(ctx)
 			.catch((e: unknown) => logBootWarn("restoreVault", e));
 	await syncMobileGatewayOnBoot(ctx).catch((e: unknown) => logBootWarn("syncMobileGatewayOnBoot", e));
-	const detachTelemetry = telemetry.attach(backend);
-	hooks.cleanup.add(() => {
-		detachTelemetry();
-		telemetry.dispose();
-	});
+	hooks.cleanup.add(telemetry.attach(backend));
+	hooks.cleanup.add(() => telemetry.dispose());
 	const detach = bridgeBackendEvents(backend, hooks.emitEvent, messageIds, activityTracker, agentDir);
 	scheduleDaemonBackground(options, ctx, hooks);
 	return { routes, backend, detach, agentDir };

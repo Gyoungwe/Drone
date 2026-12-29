@@ -5,14 +5,16 @@ import { canonicalizeTargetSync, isInsideRoot, toolTargetPath } from "./paths.ts
 
 const MAX_SYMLINK_HOPS = 40;
 
+const GLOBAL_PROTECTED_SUBDIRS = ["harness", "ui-overrides"] as const;
+
 const BASH_PROTECTED_PATTERNS = [
-	/drone\/harness(?:\/|$|[\s"'`;|&>)])/iu,
-	/drone-harness\.json/iu,
+	/drone\/(?:harness|ui-overrides)(?:\/|$|[\s"'`;|&>)])/iu,
+	/drone-(?:harness|ui)\.json/iu,
 	/drone-prompts(?:\/|$|[\s"'`;|&>)])/iu,
-	/(?:^|[\s/;|&><(=:`"'])\.seal\.json(?:$|[\s"'`;|&>)])/iu,
-	/\.pi\/\.history(?:\/|$|[\s"'`;|&>)])/iu,
-	/\.pi\/(?:drone[-_*?[]|[^\s;|&><]*[*?[\]][^\s;|&><]*(?:harness|prompt|seal|hist)|\.sea[*?[]|\.hist[*?[])/iu,
-	/drone\/(?:h[*?[]|[*?[\]][^\s;|&><]*(?:arness|override|seal|hist))/iu,
+	/(?:^|[\s/;|&><(=:`"'])(?:\.seal\.json|\.drone-ui\.seal\.json)(?:$|[\s"'`;|&>)])/iu,
+	/\.pi\/(?:\.history|\.drone-ui\.history)(?:\/|$|[\s"'`;|&>)])/iu,
+	/\.pi\/(?:drone[-_*?[]|[^\s;|&><]*[*?[\]][^\s;|&><]*(?:harness|ui|prompt|seal|hist)|\.(?:sea|hist|drone-ui)[*?[])/iu,
+	/drone\/(?:[hu][*?[]|[*?[\]][^\s;|&><]*(?:arness|i-overrides|override|seal|hist))/iu,
 	/\.pi\/(?:\$|\$\{|`|\$\()/iu,
 	/drone\/(?:\$|\$\{|`|\$\()/iu,
 ];
@@ -45,7 +47,10 @@ function isProtectedProjectSegment(path: string): boolean {
 			next === "drone-harness.json" ||
 			next === "drone-prompts" ||
 			next === ".seal.json" ||
-			next === ".history"
+			next === ".history" ||
+			next === "drone-ui.json" ||
+			next === ".drone-ui.seal.json" ||
+			next === ".drone-ui.history"
 		) {
 			return true;
 		}
@@ -54,14 +59,17 @@ function isProtectedProjectSegment(path: string): boolean {
 }
 
 function isProtectedGlobalHarnessPath(agentDir: string, candidate: string): boolean {
-	const rawRoot = resolve(agentDir, "drone", "harness");
-	const realRoot = canonicalizeTargetSync(rawRoot) ?? rawRoot;
 	const targetNorm = normalizePosixLower(candidate);
-	const rootNorms = [normalizePosixLower(rawRoot), normalizePosixLower(realRoot)];
-	if (rootNorms.some((root) => targetNorm === root || targetNorm.startsWith(`${root}/`))) {
-		return true;
+	for (const subdir of GLOBAL_PROTECTED_SUBDIRS) {
+		const rawRoot = resolve(agentDir, "drone", subdir);
+		const realRoot = canonicalizeTargetSync(rawRoot) ?? rawRoot;
+		const rootNorms = [normalizePosixLower(rawRoot), normalizePosixLower(realRoot)];
+		if (rootNorms.some((root) => targetNorm === root || targetNorm.startsWith(`${root}/`))) {
+			return true;
+		}
+		if (isInsideRoot(rawRoot, candidate) || isInsideRoot(realRoot, candidate)) return true;
 	}
-	return isInsideRoot(rawRoot, candidate) || isInsideRoot(realRoot, candidate);
+	return false;
 }
 
 function isProtectedCandidate(candidate: string, agentDir: string): boolean {
@@ -121,14 +129,22 @@ function collectHardlinkProtectedFiles(agentDir: string, base: string | undefine
 			// directory absent
 		}
 	};
-	const globalDir = resolve(agentDir, "drone", "harness");
-	files.push(join(globalDir, "override.json"), join(globalDir, ".seal.json"));
-	pushDirFiles(join(globalDir, ".history"));
+	for (const subdir of GLOBAL_PROTECTED_SUBDIRS) {
+		const globalDir = resolve(agentDir, "drone", subdir);
+		files.push(join(globalDir, "override.json"), join(globalDir, ".seal.json"));
+		pushDirFiles(join(globalDir, ".history"));
+	}
 	if (base) {
 		const piDir = resolve(base, ".pi");
-		files.push(join(piDir, "drone-harness.json"), join(piDir, ".seal.json"));
+		files.push(
+			join(piDir, "drone-harness.json"),
+			join(piDir, ".seal.json"),
+			join(piDir, "drone-ui.json"),
+			join(piDir, ".drone-ui.seal.json"),
+		);
 		pushDirFiles(join(piDir, "drone-prompts"));
 		pushDirFiles(join(piDir, ".history"));
+		pushDirFiles(join(piDir, ".drone-ui.history"));
 	}
 	return files;
 }
@@ -231,13 +247,18 @@ export function isProtectedHarnessBashCommand(
 		return true;
 	}
 	if (
-		views.some((view) => /\boverride\.json\b/iu.test(view) && /(?:\bdrone\b|\bharness\b|\.pi\b)/iu.test(view))
+		views.some(
+			(view) =>
+				/\boverride\.json\b/iu.test(view) && /(?:\bdrone\b|\bharness\b|\bui-overrides\b|\.pi\b)/iu.test(view),
+		)
 	) {
 		return true;
 	}
-	const rawRoot = resolve(agentDir, "drone", "harness");
-	const realRoot = canonicalizeTargetSync(rawRoot) ?? rawRoot;
-	const globalDirs = [normalizePosixLower(rawRoot), normalizePosixLower(realRoot)];
+	const globalDirs = GLOBAL_PROTECTED_SUBDIRS.flatMap((subdir) => {
+		const rawRoot = resolve(agentDir, "drone", subdir);
+		const realRoot = canonicalizeTargetSync(rawRoot) ?? rawRoot;
+		return [normalizePosixLower(rawRoot), normalizePosixLower(realRoot)];
+	});
 	if (globalDirs.some((dir) => views.some((view) => view.includes(dir)))) return true;
 
 	let currentBase = base ?? process.cwd();

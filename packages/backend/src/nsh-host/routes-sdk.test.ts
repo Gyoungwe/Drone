@@ -51,6 +51,7 @@ const methods = {
 	extensions: "listBuiltin listLocal listDiscovered addLocal removeLocal",
 	statusBar: "listItems quota",
 	telemetry: "listSessions getSession annotateRoutingTurn exportSummary",
+	uiOverrides: "get reset rollback safeModeStatus save",
 	updates:
 		"status check applyHotUpdate upgradeHomebrew setChannel setPreferences skipVersion getInterruptedOnRestart clearInterruptedOnRestart rollback restartApp",
 };

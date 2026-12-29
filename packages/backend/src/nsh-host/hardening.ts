@@ -21,7 +21,7 @@ const skipHashes =
 	existsSync(new URL(".git", installation));
 
 // Single-source development integrity pins (env override captured before sanitizeEnv).
-export const DEV_ENTRY_SHA256 = "0769c80aa0308a10ac2174c1956f2c3297d8e6a46324508fffb07cc0d83e259d";
+export const DEV_ENTRY_SHA256 = "56748577bfb0e73dbfc8cbd674467454e64bd34072d5e7e8ea59872cdde990db";
 export const DEV_PRELOAD_SHA256 = "11e95e8927697942853bc80599c990c000be9a0000156043d5fe920e1f9dabfc";
 const envEntrySha = process.env.DRONE_NSH_DEV_ENTRY_SHA256?.trim();
 const envPreloadSha = process.env.DRONE_NSH_DEV_PRELOAD_SHA256?.trim();
@@ -311,6 +311,7 @@ function shouldKeepUpdateEnv(
 ): boolean {
 	const trimmed = value?.trim();
 	if (!trimmed) return false;
+	if (key === "DRONE_SAFE_MODE") return trimmed === "1";
 	if (key === "DRONE_SHELL_VERSION") return /^v?\d+\.\d+\.\d+/.test(trimmed);
 	if (key === "DRONE_INSTALL_METHOD") return INSTALL_METHODS.has(trimmed);
 	if (key === "DRONE_ACTIVE_HOT_SLOT") return SAFE_ENTRY_RE.test(trimmed) && !trimmed.includes("..");
