@@ -393,3 +393,5 @@ export async function removeProjectedSkills(
 	}
 	return removed.sort();
 }
+
+export * from "./science-skill-backfill";

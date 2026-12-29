@@ -226,6 +226,10 @@ export function makeSlideEditTool(pi: Pick<ExtensionAPI, "events">): ToolDefinit
 	};
 }
 
+export function registerSlidesEditTool(pi: ExtensionAPI): void {
+	pi.registerTool(makeSlideEditTool(pi));
+}
+
 export function registerSlidesTools(pi: ExtensionAPI): void {
 	pi.registerTool(makeSlideInspectTool(pi));
 	pi.registerTool(makeSlideEditTool(pi));

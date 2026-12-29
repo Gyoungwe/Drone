@@ -76,4 +76,31 @@ describe("trust loader bundled extensions", () => {
 	it("adds nothing when no package is bundled", () => {
 		expect((desktopLoaderOptions(integration, project(), []) as Loaded).additionalExtensionPaths).toEqual([]);
 	});
+
+	it("loads complementary drone-harness entries with zero conflicts when options.loadHarness is true", async () => {
+		const cwd = project();
+		const agentDir = join(cwd, ".agent-home");
+		mkdirSync(agentDir, { recursive: true });
+		const prevAgentDir = process.env.PI_CODING_AGENT_DIR;
+		process.env.PI_CODING_AGENT_DIR = agentDir;
+		try {
+			const { ProjectResourceLoader } = await import("./trust-loader");
+			const loader = new ProjectResourceLoader({
+				trustStore: Object.assign(Object.create(null), { get: () => true }),
+				ask: async () => undefined,
+				canAsk: () => false,
+				buildExtensions: () => [],
+				projectTrust: false,
+			});
+			const { resourceLoader } = await loader.load(cwd, { loadHarness: true, askTrust: false });
+			const extResult = resourceLoader.getExtensions();
+			expect(extResult.errors).toEqual([]);
+			const toolNames = extResult.extensions.flatMap((e) => [...e.tools.keys()]);
+			expect(toolNames.filter((n) => n === "slide_inspect")).toHaveLength(1);
+			expect(toolNames.filter((n) => n === "slide_edit")).toHaveLength(1);
+		} finally {
+			if (prevAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+			else process.env.PI_CODING_AGENT_DIR = prevAgentDir;
+		}
+	});
 });

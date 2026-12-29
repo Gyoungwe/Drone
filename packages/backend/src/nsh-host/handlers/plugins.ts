@@ -1,6 +1,7 @@
 import type {
 	AccountSummaryDto,
 	GrantSummaryDto,
+	McpReloadReceipt,
 	PluginAccountStatus,
 	PluginPermissionRuleDto,
 	PluginScope,
@@ -16,11 +17,13 @@ import type {
 	PluginsUpdateInput,
 	PluginUiViewDto,
 } from "@gyoungwe/drone-contracts/nsh-protocol";
+import { createLogger } from "../../log";
 import {
 	buildBuiltinPackManifest,
 	buildPluginDetailDto,
 	buildPluginPreviewResult,
 	computePreviewDigest,
+	ensureBuiltinScienceSkillNoticesBackfilled,
 	filterCatalogPacks,
 	getSciencePack,
 	PluginInstallTransactionManager,
@@ -68,6 +71,30 @@ export interface PluginHandlerDeps {
 }
 
 const asObj = <T>(raw: unknown): T => (raw && typeof raw === "object" ? raw : {}) as T;
+const log = createLogger("plugins");
+
+async function reloadPluginSessions(
+	ctx: NshHostContext,
+	scope: PluginScope,
+	projectCwd?: string,
+): Promise<McpReloadReceipt | undefined> {
+	const targetCwd = scope === "project" ? projectCwd : undefined;
+	try {
+		ctx.backend.sessions?.invalidateSlashCommandCache?.(targetCwd);
+	} catch (err) {
+		log.warn("failed to invalidate slash command cache after plugin mutation", targetCwd ?? "global", {
+			error: err instanceof Error ? err.message : String(err),
+		});
+	}
+	try {
+		return await ctx.backend.sessions?.reloadMcpSessions?.(targetCwd);
+	} catch (err) {
+		log.warn("failed to reload sessions after plugin mutation", targetCwd ?? "global", {
+			error: err instanceof Error ? err.message : String(err),
+		});
+		return undefined;
+	}
+}
 
 function emitChanged(
 	ctx: NshHostContext,
@@ -87,7 +114,13 @@ function emitChanged(
 	});
 }
 
-async function listPlugins(tx: PluginInstallTransactionManager, deps: PluginHandlerDeps, raw?: unknown) {
+async function listPlugins(
+	ctx: NshHostContext,
+	tx: PluginInstallTransactionManager,
+	deps: PluginHandlerDeps,
+	raw?: unknown,
+) {
+	await ensureBuiltinScienceSkillNoticesBackfilled(ctx.agentDir);
 	const input = raw && typeof raw === "object" ? (raw as PluginsListInput) : undefined;
 	const reg = tx.store.read();
 	const items = await Promise.all(
@@ -173,6 +206,7 @@ async function runInstall(
 		...(upstream ? { upstream } : {}),
 	});
 	emitChanged(ctx, scope, res.registryRevision, "installed", res.record.installId, res.record.pluginKey);
+	const reloadReceipt = await reloadPluginSessions(ctx, scope, input.projectCwd);
 	return {
 		ok: true as const,
 		installId: res.record.installId,
@@ -180,6 +214,7 @@ async function runInstall(
 		revision: res.record.revision,
 		registryRevision: res.registryRevision,
 		summary: toInstalledSummaryDto(res.record, { cwd: input.projectCwd }),
+		...(reloadReceipt ? { reloadReceipt } : {}),
 	};
 }
 
@@ -259,6 +294,7 @@ async function runUpdate(
 		res.record.installId,
 		res.record.pluginKey,
 	);
+	const reloadReceipt = await reloadPluginSessions(ctx, existing.scope, existing.projectCwd);
 	const newCommit = res.record.upstream?.commitSha;
 	return {
 		ok: true as const,
@@ -270,6 +306,7 @@ async function runUpdate(
 		...(previousCommit ? { previousCommit } : {}),
 		...(newCommit ? { newCommit } : {}),
 		driftedGrantsFrozen,
+		...(reloadReceipt ? { reloadReceipt } : {}),
 	};
 }
 
@@ -305,13 +342,14 @@ export function createPluginHandlers(
 	deps: PluginHandlerDeps = {},
 ): Record<string, RpcHandler> {
 	const tx = new PluginInstallTransactionManager(ctx.agentDir);
+	void ensureBuiltinScienceSkillNoticesBackfilled(ctx.agentDir);
 	return {
 		"plugins.catalog": async (raw?: unknown) => {
 			const input = raw && typeof raw === "object" ? (raw as PluginsCatalogInput) : undefined;
 			const installedByKey = new Map(tx.store.read().plugins.map((p) => [p.pluginKey, p.installId]));
 			return { catalogRevision: SCIENCE_CATALOG_REVISION, packs: filterCatalogPacks(installedByKey, input) };
 		},
-		"plugins.list": (raw?: unknown) => listPlugins(tx, deps, raw),
+		"plugins.list": (raw?: unknown) => listPlugins(ctx, tx, deps, raw),
 		"plugins.getDetail": (raw: unknown) => getPluginDetail(tx, deps, raw),
 		"plugins.preview": (raw: unknown) => runPreview(ctx, tx, deps, raw),
 		"plugins.install": (raw: unknown) => runInstall(ctx, tx, deps, raw),
@@ -327,15 +365,10 @@ export function createPluginHandlers(
 			const input = asObj<PluginsRemoveInput>(raw);
 			const existing = tx.store.read().plugins.find((p) => p.installId === input.installId);
 			const res = await tx.remove(String(input.installId ?? ""));
-			emitChanged(
-				ctx,
-				existing?.scope ?? "global",
-				res.registryRevision,
-				"removed",
-				res.installId,
-				existing?.pluginKey,
-			);
-			return { ok: true, ...res };
+			const scope = existing?.scope ?? "global";
+			emitChanged(ctx, scope, res.registryRevision, "removed", res.installId, existing?.pluginKey);
+			const reloadReceipt = await reloadPluginSessions(ctx, scope, existing?.projectCwd);
+			return { ok: true, ...res, ...(reloadReceipt ? { reloadReceipt } : {}) };
 		},
 		"plugins.toggle": async (raw: unknown) => {
 			const input = asObj<PluginsToggleInput>(raw);
@@ -346,15 +379,14 @@ export function createPluginHandlers(
 				cwd: input.cwd,
 				skillId: input.skillId,
 			});
-			emitChanged(
+			const scope = existing?.scope ?? "global";
+			emitChanged(ctx, scope, res.registryRevision, "toggled", input.installId, existing?.pluginKey);
+			const reloadReceipt = await reloadPluginSessions(
 				ctx,
-				existing?.scope ?? "global",
-				res.registryRevision,
-				"toggled",
-				input.installId,
-				existing?.pluginKey,
+				scope === "project" || (!input.skillId && Boolean(input.cwd)) ? "project" : "global",
+				scope === "project" ? existing?.projectCwd : input.cwd,
 			);
-			return { ok: true, installId: input.installId, ...res };
+			return { ok: true, installId: input.installId, ...res, ...(reloadReceipt ? { reloadReceipt } : {}) };
 		},
 		"plugins.readSkillDoc": async (raw: unknown) => {
 			const input = asObj<PluginsReadSkillDocInput>(raw);

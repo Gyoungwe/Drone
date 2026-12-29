@@ -1,18 +1,81 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { registerHarnessAgentsDir } from "./bots/agents-dir.ts";
+import { AGENTS_DIRS_EVENT, HARNESS_AGENTS_DIR, registerHarnessAgentsDir } from "./bots/agents-dir.ts";
 import { registerPermissions } from "./permissions/extension.ts";
 import { makeSlideInspectTool } from "./slides/index.ts";
 
+const ENTRY_GUARD_KEY = Symbol.for("@gyoungwe/drone-harness/entry-guards@1");
+const PERM_PROBE_CHANNEL = "@gyoungwe/drone-harness:perm-guard/v1";
+
+interface HarnessEntryGuards {
+	readonly agentsDirPis: WeakSet<object>;
+	readonly permissionsPis: WeakSet<object>;
+	readonly permissionsTokens: WeakSet<object>;
+}
+
+const slideInspectRegisteredPis = new WeakSet<object>();
+
+function getEntryGuards(): HarnessEntryGuards {
+	const g = globalThis as Record<PropertyKey, unknown>;
+	const existing = g[ENTRY_GUARD_KEY] as HarnessEntryGuards | undefined;
+	if (existing) return existing;
+	const created: HarnessEntryGuards = {
+		agentsDirPis: new WeakSet<object>(),
+		permissionsPis: new WeakSet<object>(),
+		permissionsTokens: new WeakSet<object>(),
+	};
+	Object.defineProperty(g, ENTRY_GUARD_KEY, { value: created, configurable: false, enumerable: false });
+	return created;
+}
+
+function ensureHarnessAgentsDir(pi: ExtensionAPI): void {
+	const guards = getEntryGuards();
+	if (guards.agentsDirPis.has(pi)) return;
+	let registered = false;
+	pi.events?.emit(AGENTS_DIRS_EVENT, {
+		v: 1,
+		reply: (res: unknown) => {
+			if (
+				res &&
+				typeof res === "object" &&
+				Array.isArray((res as { dirs?: unknown }).dirs) &&
+				(res as { dirs: unknown[] }).dirs.includes(HARNESS_AGENTS_DIR)
+			) {
+				registered = true;
+			}
+		},
+	});
+	guards.agentsDirPis.add(pi);
+	if (!registered) registerHarnessAgentsDir(pi);
+}
+
+function hasMainPermissions(pi: ExtensionAPI): boolean {
+	const guards = getEntryGuards();
+	if (guards.permissionsPis.has(pi)) return true;
+	let active = false;
+	pi.events?.emit(PERM_PROBE_CHANNEL, {
+		claim: (token: unknown) => {
+			if (typeof token === "object" && token !== null && guards.permissionsTokens.has(token)) {
+				active = true;
+			}
+		},
+	});
+	return active;
+}
+
 /**
- * Read-only entry for bot child sessions (`*.readonly.*`):
- * - Answers `pi-bots:agents.dirs/v1` so nested bot dispatches discover bundled research bots.
- * - Attaches permission guard (yields automatically when host inline permission-gate is active).
- * - Registers read-only `slide_inspect` (never `slide_edit`) so the `review` bot can inspect decks.
+ * Read-only entry for bot child sessions (`*.readonly.*`) and complementary read-only tools for main sessions:
+ * - Answers `pi-bots:agents.dirs/v1` (idempotent when main entry already attached on the same bus).
+ * - Attaches permission guard (idempotent when main entry already registered on the same bus).
+ * - Sole registrar of read-only `slide_inspect` (never `slide_edit`) so main and `review` sessions share zero conflicts.
  */
 export default function droneHarnessReadOnly(pi: ExtensionAPI): void {
-	registerHarnessAgentsDir(pi);
-	registerPermissions(pi, { registerCommand: false });
-	if (typeof pi.registerTool === "function") {
+	ensureHarnessAgentsDir(pi);
+	if (!hasMainPermissions(pi)) {
+		getEntryGuards().permissionsPis.add(pi);
+		registerPermissions(pi, { registerCommand: false });
+	}
+	if (typeof pi.registerTool === "function" && !slideInspectRegisteredPis.has(pi)) {
+		slideInspectRegisteredPis.add(pi);
 		pi.registerTool(makeSlideInspectTool(pi));
 	}
 }

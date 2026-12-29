@@ -7,7 +7,6 @@ import {
 	bundledExtensionPaths,
 	bundledSkillPaths,
 	harnessPackage,
-	isReadonlyEntry,
 } from "../extensions/bundled";
 import { createLogger } from "../log";
 import type { PermissionGate } from "../permissions/gate";
@@ -250,7 +249,7 @@ export class ProjectResourceLoader {
 		if (extra)
 			desktop.additionalExtensionPaths = [
 				...(desktop.additionalExtensionPaths ?? []),
-				...extra.entries.filter((entry) => !isReadonlyEntry(entry)),
+				...bundledExtensionPaths([extra], "main"),
 			];
 		const appSkillPaths = desktop.additionalSkillPaths ?? [];
 		const eventBus = this.deps.createEventBus?.(cwd, {
