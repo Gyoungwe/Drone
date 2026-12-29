@@ -213,6 +213,33 @@ async function runCheckSkillUpdates(
 	};
 }
 
+async function reloadAfterSkillsUpdate(
+	ctx: NshHostContext,
+): Promise<{ readonly reloadReceipt?: SkillsUpdateResult["reloadReceipt"]; readonly reloadError?: string }> {
+	const fn = ctx.backend.sessions?.reloadMcpSessions;
+	if (!fn) return {};
+	try {
+		const reloadReceipt = await fn();
+		const reloadError = reloadReceipt?.failed.length
+			? sanitizeSecretText(
+					reloadReceipt.failed.map((f) => `${f.sessionId}: ${f.error}`).join("; "),
+					"Session reload failed",
+				)
+			: undefined;
+		return {
+			...(reloadReceipt ? { reloadReceipt } : {}),
+			...(reloadError ? { reloadError } : {}),
+		};
+	} catch (error) {
+		return {
+			reloadError: sanitizeSecretText(
+				error instanceof Error ? error.message : String(error),
+				"Session reload failed",
+			),
+		};
+	}
+}
+
 async function runSkillsUpdate(
 	ctx: NshHostContext,
 	tracker: UpstreamCommitTracker,
@@ -286,10 +313,8 @@ async function runSkillsUpdate(
 			});
 		}
 	}
-	if (!previewOnly && updated.length > 0) {
-		await ctx.backend.sessions?.reloadMcpSessions?.().catch(() => undefined);
-	}
-	return { previewOnly, diffs, updated, skipped, failed };
+	const reloadExtra = !previewOnly && updated.length > 0 ? await reloadAfterSkillsUpdate(ctx) : {};
+	return { previewOnly, diffs, updated, skipped, failed, ...reloadExtra };
 }
 
 async function runUpdateSkillRepo(

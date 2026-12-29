@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -150,7 +151,19 @@ it("P0-7 (mixed/unknown packs & concurrency): protects user leaves and allocates
 		JSON.stringify({ version: 1, sourceUrl: "https://example.org" }),
 	);
 	await mkdir(join(skillsRoot, "research-packs", "bioskills", "clinvar-lookup"), { recursive: true });
-	await writeFile(join(skillsRoot, "research-packs", "bioskills", "clinvar-lookup", "SKILL.md"), "# Old\n");
+	const oldClinvarMd = "# Old\n";
+	await writeFile(
+		join(skillsRoot, "research-packs", "bioskills", "clinvar-lookup", "SKILL.md"),
+		oldClinvarMd,
+	);
+	await writeFile(
+		join(skillsRoot, "research-packs", "bioskills", "clinvar-lookup", ".drone-source.json"),
+		JSON.stringify({
+			version: 1,
+			sourceUrl: "https://example.org",
+			files: [{ path: "SKILL.md", sha256: createHash("sha256").update(oldClinvarMd).digest("hex") }],
+		}),
+	);
 	await mkdir(join(skillsRoot, "research-packs", "bioskills", "my-lab-secret-skill"), { recursive: true });
 	await writeFile(
 		join(skillsRoot, "research-packs", "bioskills", "my-lab-secret-skill", "SKILL.md"),

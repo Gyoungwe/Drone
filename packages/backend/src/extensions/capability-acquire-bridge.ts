@@ -70,6 +70,7 @@ export interface CapabilityAcquireBridgeDeps {
 }
 
 export interface CapabilityAcquireSessionInfo {
+	readonly id?: string;
 	readonly cwd: string;
 	readonly projectTrusted: boolean;
 }
@@ -288,6 +289,7 @@ async function executePropose(
 		{
 			agentDir: deps.agentDir,
 			cwd: nshCtx.defaultCwd,
+			...(session.id ? { sessionId: session.id } : {}),
 			projectTrusted: isTrusted,
 			nshCtx,
 			confirm: deps.confirm,

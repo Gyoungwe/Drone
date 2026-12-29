@@ -2,6 +2,7 @@ import { lstat, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { hasControlChar } from "@gyoungwe/drone-contracts";
+import type { ResourceSourceOrigin } from "@gyoungwe/drone-contracts/nsh-protocol";
 import {
 	assertValidScienceCommit,
 	buildBuiltinPackManifest,
@@ -33,6 +34,7 @@ export interface ResolvePluginSourceDeps {
 	readonly sciencePackFetcher?: ScienceSkillFetcher;
 	readonly scienceArchiveFetcher?: ScienceArchiveFetcher;
 	readonly upstreamFetchOpts?: SafeFetchOptions;
+	readonly localPluginRoots?: readonly string[];
 }
 
 export interface ResolvePluginSourceOptions {
@@ -157,6 +159,7 @@ async function resolveBuiltinPluginSource(
 		archiveFetcher: deps.scienceArchiveFetcher,
 		commitSha,
 		allowOfflineDegrade: options.allowOfflineDegrade ?? false,
+		...(deps.localPluginRoots !== undefined ? { localPluginRoots: deps.localPluginRoots } : {}),
 	});
 	const manifest = buildBuiltinPackManifest(builtinPack);
 	const risks = materialized.degradedReason
@@ -169,7 +172,13 @@ async function resolveBuiltinPluginSource(
 		builtinPack.skills.length > 0
 			? { repo: SCIENCE_SKILLS_REPO, ref: SCIENCE_SKILLS_DEFAULT_REF, commitSha }
 			: undefined;
-	return { manifest: { ...manifest, risks }, files: materialized.files, ...(upstream ? { upstream } : {}) };
+	return {
+		manifest: { ...manifest, risks },
+		files: materialized.files,
+		...(upstream ? { upstream } : {}),
+		...(materialized.sourceOrigin ? { sourceOrigin: materialized.sourceOrigin } : {}),
+		...(materialized.bundleSha256 ? { bundleSha256: materialized.bundleSha256 } : {}),
+	};
 }
 
 async function resolveRemotePluginSource(
@@ -214,6 +223,7 @@ async function resolveRemotePluginSource(
 		manifest: parsePluginManifestFromTree({ sourceKind: "github", sourceKey, files, subPackage }),
 		files,
 		...(upstream ? { upstream } : {}),
+		sourceOrigin: "cached_upstream" as const,
 	};
 }
 
@@ -227,6 +237,8 @@ export async function resolvePluginSource(
 	readonly manifest: DronePluginManifest;
 	readonly files: readonly SafeSourceFile[];
 	readonly upstream?: PluginUpstreamMeta;
+	readonly sourceOrigin?: ResourceSourceOrigin;
+	readonly bundleSha256?: string;
 }> {
 	const trimmed = source.trim();
 	if (!trimmed) throw new NshHostError("INVALID_ARGS", "Plugin source is required");
@@ -244,5 +256,6 @@ export async function resolvePluginSource(
 			subPackage,
 		}),
 		files,
+		sourceOrigin: "local_ag",
 	};
 }

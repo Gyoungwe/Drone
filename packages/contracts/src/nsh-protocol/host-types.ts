@@ -16,6 +16,7 @@ import type {
 	SessionActivityKind,
 	TodoItem,
 } from "./shared-types.ts";
+import type { ResourceProposalReceiptEvent } from "./types-approval.ts";
 import type { AuthLoginEvent, NshAuthRpcMethods } from "./types-auth.ts";
 import type { NshBotsRpcMethods } from "./types-bots.ts";
 import type { ScheduleEvent } from "./types-calendar.ts";
@@ -313,6 +314,7 @@ export type DroneEvent =
 	| { type: "ask_resolved"; sessionId: string; requestId: string }
 	| { type: "permission_request"; request: PermissionRequest }
 	| { type: "permission_resolved"; requestId: string; decision: PermissionDecision }
+	| ResourceProposalReceiptEvent
 	| { type: "job_updated"; job: ComputeJob }
 	| { type: "connection_state"; state: ConnectionState; detail?: string }
 	| { type: "access_mode"; mode: MobileAccessMode }

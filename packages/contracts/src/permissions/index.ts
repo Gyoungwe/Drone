@@ -8,7 +8,11 @@ import type {
 	PermissionCredentialConsumer,
 	PermissionCredentialContext,
 	PermissionResourceProposalContext,
+	ResourceProposalApplyReceipt,
+	ResourceProposalFailedItemDto,
+	ResourceProposalReceiptEvent,
 	ResourceProposalType,
+	ResourceSourceOrigin,
 } from "../nsh-protocol/types-approval.ts";
 import type { PermissionMode } from "./config.ts";
 import type { McpToolPolicyMeta } from "./mcp-policy.ts";
@@ -31,7 +35,11 @@ export type {
 	PermissionCredentialConsumer,
 	PermissionCredentialContext,
 	PermissionResourceProposalContext,
+	ResourceProposalApplyReceipt,
+	ResourceProposalFailedItemDto,
+	ResourceProposalReceiptEvent,
 	ResourceProposalType,
+	ResourceSourceOrigin,
 };
 export interface PermissionAuditEntry {
 	/** ISO 时间 */
@@ -57,6 +65,7 @@ export function permissionAuditPath(agentDir: string): string {
 export type PermissionRequestKind = "path" | "command" | "bot-definition" | "other";
 
 export interface PermissionContextualOutcome {
+	readonly requestId?: string;
 	readonly allowed: boolean;
 	readonly optionId?: string;
 	readonly effect?: ContextualDecisionEffect;

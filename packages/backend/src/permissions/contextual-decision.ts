@@ -85,41 +85,68 @@ function mkResourceOpt(
 	return { id, effect, label, shortcut, tone, ...(description ? { description } : {}), ...extra };
 }
 
-function buildInstallOrEnableOptions(
-	proposalType: "install_missing" | "enable_existing",
+function buildInstallOptions(
 	tid: string | undefined,
 	projectName?: string,
 ): readonly ContextualApprovalOption[] {
 	const sc = (sfx: string) => (tid ? { scopeSummary: `${tid}:${sfx}` } : {});
-	if (proposalType === "install_missing") {
-		const proj = projectName ? `仅当前项目启用（${projectName}）` : "仅当前项目启用";
+	const proj = projectName ? `仅当前项目启用（${projectName}）` : "仅当前项目启用";
+	return [
+		mkResourceOpt(
+			"install_global",
+			"resource_install_global",
+			"立即下载并启用（推荐）",
+			"1",
+			"primary",
+			"全局安装并热重载，当前及后续科研项目立即可用",
+			{ recommended: true, ...sc("global") },
+		),
+		mkResourceOpt(
+			"install_project",
+			"resource_install_project",
+			proj,
+			"2",
+			"default",
+			"仅安装到当前受信任项目，不影响全局环境",
+			sc("project"),
+		),
+		mkResourceOpt(
+			"dismiss",
+			"resource_dismiss_session",
+			"暂不需要",
+			"Esc",
+			"destructive",
+			"本会话内不再重复推荐此资源",
+		),
+	];
+}
+
+function buildEnableOptions(
+	tid: string | undefined,
+	projectName?: string,
+	currentlyDisabledGlobally?: boolean,
+): readonly ContextualApprovalOption[] {
+	const sc = (sfx: string) => (tid ? { scopeSummary: `${tid}:${sfx}` } : {});
+	const dismissOpt = mkResourceOpt(
+		"dismiss",
+		"resource_dismiss_session",
+		"暂不需要",
+		"Esc",
+		"destructive",
+		"本会话内不再重复提示此资源",
+	);
+	if (currentlyDisabledGlobally) {
 		return [
 			mkResourceOpt(
-				"install_global",
-				"resource_install_global",
-				"立即下载并启用（推荐）",
+				"enable_global",
+				"resource_enable_global",
+				"全局启用并立即生效（推荐）",
 				"1",
 				"primary",
-				"全局安装并热重载，当前及后续科研项目立即可用",
+				"该资源当前处于全局停用状态，全局启用后立即热重载并在当前项目生效",
 				{ recommended: true, ...sc("global") },
 			),
-			mkResourceOpt(
-				"install_project",
-				"resource_install_project",
-				proj,
-				"2",
-				"default",
-				"仅安装到当前受信任项目，不影响全局环境",
-				sc("project"),
-			),
-			mkResourceOpt(
-				"dismiss",
-				"resource_dismiss_session",
-				"暂不需要",
-				"Esc",
-				"destructive",
-				"本会话内不再重复推荐此资源",
-			),
+			dismissOpt,
 		];
 	}
 	const proj = projectName ? `立即在当前项目启用（${projectName}）` : "立即在当前项目启用（推荐）";
@@ -142,14 +169,7 @@ function buildInstallOrEnableOptions(
 			"在全部项目中保持启用",
 			sc("global"),
 		),
-		mkResourceOpt(
-			"dismiss",
-			"resource_dismiss_session",
-			"暂不需要",
-			"Esc",
-			"destructive",
-			"本会话内不再重复提示此资源",
-		),
+		dismissOpt,
 	];
 }
 
@@ -159,8 +179,11 @@ export function buildResourceProposalOptions(
 ): readonly ContextualApprovalOption[] {
 	const tid = ctx.targetId;
 	const sc = tid ? { scopeSummary: tid } : {};
-	if (ctx.proposalType === "install_missing" || ctx.proposalType === "enable_existing") {
-		return buildInstallOrEnableOptions(ctx.proposalType, tid, projectName);
+	if (ctx.proposalType === "install_missing") return buildInstallOptions(tid, projectName);
+	if (ctx.proposalType === "enable_existing") {
+		const disabledGlobally =
+			ctx.currentlyDisabledGlobally === true || ctx.metadata?.currentlyDisabledGlobally === "true";
+		return buildEnableOptions(tid, projectName, disabledGlobally);
 	}
 	if (ctx.proposalType === "update_upstream") {
 		const desc = ctx.diffSummary || "原子升级至最新上游提交并立即热重载（含域名漂移保护）";

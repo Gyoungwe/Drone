@@ -17,6 +17,7 @@ export interface McpReloadReceipt {
 	readonly reloaded: number;
 	readonly deferred: number;
 	readonly failed: readonly McpReloadFailure[];
+	readonly matchedSessions?: number;
 }
 
 export interface McpServerConfig {

@@ -3,6 +3,7 @@ import type {
 	ContextualDecisionEffect,
 	McpReloadReceipt,
 	PluginScope,
+	ResourceSourceOrigin,
 } from "@gyoungwe/drone-contracts/nsh-protocol";
 import type { SafeFetchOptions } from "../nsh-host/handlers/skills-fetch";
 import type { NshHostContext } from "../nsh-host/types";
@@ -28,6 +29,7 @@ export interface ApplyProposalDeps {
 	readonly sciencePackFetcher?: ScienceSkillFetcher;
 	readonly scienceArchiveFetcher?: ScienceArchiveFetcher;
 	readonly localAgPluginsDir?: string;
+	readonly localPluginRoots?: readonly string[];
 }
 
 export interface FailedProposalItem {
@@ -43,9 +45,12 @@ export type AppliedProposalResult =
 			readonly scope: PluginScope;
 			readonly reloaded: boolean;
 			readonly pendingReload: boolean;
+			readonly matchedSessions?: number;
 			readonly reloadError?: string;
 			readonly failedItems?: readonly FailedProposalItem[];
 			readonly mcpReloadReceipt?: McpReloadReceipt;
+			readonly sourceOrigin?: ResourceSourceOrigin;
+			readonly bundleSha256?: string;
 			readonly readyTools: readonly string[];
 			readonly readySkills: readonly string[];
 			readonly receipt: Record<string, unknown>;
@@ -57,6 +62,14 @@ export type AppliedProposalResult =
 				| "APPROVAL_BINDING_DRIFT"
 				| "APPLY_FAILED"
 				| "NO_MATCHING_ITEMS"
+				| "ALREADY_UP_TO_DATE"
+				| "CANCELLED";
+			readonly errorCode:
+				| "UNTRUSTED_PROPOSAL_TARGET"
+				| "APPROVAL_BINDING_DRIFT"
+				| "APPLY_FAILED"
+				| "NO_MATCHING_ITEMS"
+				| "ALREADY_UP_TO_DATE"
 				| "CANCELLED";
 			readonly message: string;
 			readonly targetId: string;
@@ -141,19 +154,21 @@ async function runSameTurnHotReload(
 ): Promise<{
 	readonly reloaded: boolean;
 	readonly pendingReload: boolean;
+	readonly matchedSessions?: number;
 	readonly reloadError?: string;
 	readonly mcpReloadReceipt?: McpReloadReceipt;
 	readonly failedReloadItems?: readonly FailedProposalItem[];
 }> {
 	const errors: string[] = [];
 	const failedReloadItems: FailedProposalItem[] = [];
-	let attempted = false;
+	let loaderReloaded = false;
 	let pendingReload = false;
 	let mcpReloadReceipt: McpReloadReceipt | undefined;
+	let matchedSessions: number | undefined;
 	if (deps.reloadResourceLoader) {
-		attempted = true;
 		try {
 			await deps.reloadResourceLoader();
+			loaderReloaded = true;
 		} catch (err) {
 			const msg = sanitizeReloadError(err);
 			errors.push(`resourceLoader: ${msg}`);
@@ -161,11 +176,12 @@ async function runSameTurnHotReload(
 		}
 	}
 	if (deps.reloadMcpSessions) {
-		attempted = true;
 		try {
 			const receipt = await deps.reloadMcpSessions(reloadCwd);
 			if (isMcpReloadReceipt(receipt)) {
 				mcpReloadReceipt = receipt;
+				matchedSessions =
+					receipt.matchedSessions ?? receipt.reloaded + receipt.deferred + receipt.failed.length;
 				if (receipt.deferred > 0) pendingReload = true;
 				for (const f of receipt.failed) {
 					const msg = sanitizeReloadError(f.error);
@@ -179,10 +195,19 @@ async function runSameTurnHotReload(
 			failedReloadItems.push({ name: "mcpSessions", error: msg });
 		}
 	}
-	if (!attempted) return { reloaded: false, pendingReload: false };
+	const mcpMatchedZero =
+		mcpReloadReceipt !== undefined &&
+		(matchedSessions === 0 ||
+			(mcpReloadReceipt.reloaded === 0 &&
+				mcpReloadReceipt.deferred === 0 &&
+				mcpReloadReceipt.failed.length === 0));
+	const mcpReloaded = Boolean(mcpReloadReceipt && mcpReloadReceipt.reloaded > 0);
+	const effectiveReloaded =
+		errors.length === 0 && !pendingReload && !mcpMatchedZero && (mcpReloaded || loaderReloaded);
 	return {
-		reloaded: errors.length === 0 && !pendingReload,
+		reloaded: effectiveReloaded,
 		pendingReload,
+		...(matchedSessions !== undefined ? { matchedSessions } : {}),
 		...(errors.length > 0 ? { reloadError: errors.join("; ") } : {}),
 		...(mcpReloadReceipt ? { mcpReloadReceipt } : {}),
 		...(failedReloadItems.length > 0 ? { failedReloadItems } : {}),
@@ -198,6 +223,7 @@ function makeFailure(
 	return {
 		applied: false,
 		error,
+		errorCode: error,
 		message,
 		targetId: target.targetId,
 		proposalType: target.proposalType,
@@ -221,33 +247,40 @@ async function finalizeAppliedMutation(
 			{ ...(mutation.failedItems ? { failedItems: mutation.failedItems } : {}), receipt: mutation.receipt },
 		);
 	}
+	const effectiveScope = mutation.effectiveScope ?? scope;
+	const reloadCwd = effectiveScope === "project" ? (mutation.effectiveProjectCwd ?? deps.cwd) : undefined;
 	if (deps.signal?.aborted) {
 		return {
 			applied: true,
 			targetId: verified.targetId,
 			proposalType: verified.proposalType,
-			scope,
+			scope: effectiveScope,
 			reloaded: false,
 			pendingReload: true,
 			reloadError: "Cancelled before hot reload completed",
+			...(mutation.sourceOrigin ? { sourceOrigin: mutation.sourceOrigin } : {}),
+			...(mutation.bundleSha256 ? { bundleSha256: mutation.bundleSha256 } : {}),
 			...(mutation.failedItems ? { failedItems: mutation.failedItems } : {}),
 			readyTools: [...(deps.getRegisteredTools?.() ?? [])],
 			readySkills: [...(deps.getLoadedSkills?.() ?? [])],
 			receipt: mutation.receipt,
 		};
 	}
-	const reload = await runSameTurnHotReload(deps, scope === "project" ? deps.cwd : undefined);
+	const reload = await runSameTurnHotReload(deps, reloadCwd);
 	const mergedFailed = [...(mutation.failedItems ?? []), ...(reload.failedReloadItems ?? [])];
 	return {
 		applied: true,
 		targetId: verified.targetId,
 		proposalType: verified.proposalType,
-		scope,
+		scope: effectiveScope,
 		reloaded: reload.reloaded,
 		pendingReload: reload.pendingReload,
+		...(reload.matchedSessions !== undefined ? { matchedSessions: reload.matchedSessions } : {}),
 		...(reload.reloadError ? { reloadError: reload.reloadError } : {}),
 		...(mergedFailed.length > 0 ? { failedItems: mergedFailed } : {}),
 		...(reload.mcpReloadReceipt ? { mcpReloadReceipt: reload.mcpReloadReceipt } : {}),
+		...(mutation.sourceOrigin ? { sourceOrigin: mutation.sourceOrigin } : {}),
+		...(mutation.bundleSha256 ? { bundleSha256: mutation.bundleSha256 } : {}),
 		readyTools: [...(deps.getRegisteredTools?.() ?? [])],
 		readySkills: [...(deps.getLoadedSkills?.() ?? [])],
 		receipt: mutation.receipt,

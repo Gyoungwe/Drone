@@ -14,6 +14,11 @@ import {
 	reconcileComponentOwners,
 } from "./component-owners";
 import { detectPluginInstallConflicts, type SkillConflictAdvisory } from "./install-conflict-check";
+import {
+	executeTogglePluginLocked,
+	type TogglePluginInput,
+	type TogglePluginOutcome,
+} from "./install-transaction-toggle";
 import type { DronePluginManifest } from "./manifest";
 import {
 	computePreviewDigest,
@@ -23,15 +28,10 @@ import {
 	syncPluginMcpServersOnInstall,
 } from "./plugin-mcp-sync";
 import { type InstalledPluginRecord, PluginRegistryStore, type PluginUpstreamMeta } from "./registry";
-import {
-	projectManagedSkills,
-	removeProjectedSkills,
-	resolveSkillsProjectionRoot,
-	syncToggledSkillProjections,
-} from "./science-fetch";
+import { projectManagedSkills, removeProjectedSkills, resolveSkillsProjectionRoot } from "./science-fetch";
 import { copyStaticSnapshot, type SafeSourceFile } from "./source-tree";
 
-export { computePreviewDigest, deriveInstallId };
+export { computePreviewDigest, deriveInstallId, type TogglePluginInput, type TogglePluginOutcome };
 
 export interface TransactionJournalEntry {
 	readonly txId: string;
@@ -68,12 +68,6 @@ export interface RemoveTransactionOutcome {
 	readonly registryRevision: number;
 }
 
-const toggleSetItem = (list: readonly string[], item: string, include: boolean): string[] => {
-	const set = new Set(list);
-	if (include) set.add(item);
-	else set.delete(item);
-	return [...set].sort();
-};
 const collectManifestComponentKeys = (m: DronePluginManifest): ComponentKey[] => [
 	...m.skills.map((s) => makeComponentKey("skill", s.id)),
 	...m.mcpServers.map((s) => makeComponentKey("mcp", s.id)),
@@ -346,54 +340,7 @@ export class PluginInstallTransactionManager {
 		});
 	}
 
-	async toggle(input: {
-		readonly installId: string;
-		readonly enabled: boolean;
-		readonly cwd?: string;
-		readonly skillId?: string;
-	}): Promise<{ readonly enabled: boolean; readonly registryRevision: number }> {
-		return this.store.withLock(async () => {
-			const current = this.store.read();
-			const target = current.plugins.find((p) => p.installId === input.installId);
-			if (!target) throw new NshHostError("NOT_FOUND", `Installed plugin not found: ${input.installId}`);
-			const now = new Date().toISOString();
-			const updated: InstalledPluginRecord = input.skillId
-				? {
-						...target,
-						disabledSkillIds: toggleSetItem(target.disabledSkillIds, input.skillId, !input.enabled),
-						updatedAt: now,
-					}
-				: input.cwd
-					? {
-							...target,
-							disabledProjects: toggleSetItem(target.disabledProjects, input.cwd, !input.enabled),
-							updatedAt: now,
-						}
-					: { ...target, enabled: input.enabled, updatedAt: now };
-			const nextPlugins = current.plugins.map((p) => (p.installId === input.installId ? updated : p));
-			const committed = this.store.writeLocked(
-				{ plugins: nextPlugins, componentOwners: current.componentOwners },
-				current.revision,
-			);
-			const affected = input.skillId
-				? [input.skillId]
-				: !input.cwd
-					? target.manifest.skills.map((s) => s.id)
-					: [];
-			if (affected.length > 0) {
-				const projectionRoot = resolveSkillsProjectionRoot(this.agentDir, target.scope, target.projectCwd);
-				const scopedPlugins = nextPlugins.filter(
-					(p) => resolveSkillsProjectionRoot(this.agentDir, p.scope, p.projectCwd) === projectionRoot,
-				);
-				await syncToggledSkillProjections({
-					projectionRoot,
-					pluginsRootDir: this.store.rootDir,
-					componentOwners: current.componentOwners,
-					allPlugins: scopedPlugins,
-					affectedSkillIds: affected,
-				});
-			}
-			return { enabled: input.enabled, registryRevision: committed.revision };
-		});
+	async toggle(input: TogglePluginInput): Promise<TogglePluginOutcome> {
+		return executeTogglePluginLocked(this.agentDir, this.store, input);
 	}
 }

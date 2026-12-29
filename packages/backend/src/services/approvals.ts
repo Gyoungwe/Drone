@@ -217,6 +217,7 @@ export class ApprovalService {
 				this.contextual.get(requestId) ??
 				(pending ? this.ensureContextual(pending, request.meta) : undefined);
 			notifyContextualOutcome(request.meta, {
+				requestId,
 				allowed: answer !== "deny",
 				effect: legacyEffectFor(built, answer),
 			});
@@ -257,6 +258,7 @@ export class ApprovalService {
 			if (!resolved.ok) return { ok: false, code: "INVALID_ARGS", error: resolved.error };
 			const { decision } = resolved;
 			notifyContextualOutcome(request.meta, {
+				requestId,
 				allowed: decision.allowed,
 				optionId: decision.option.id,
 				effect: decision.option.effect,

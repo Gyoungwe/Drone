@@ -40,6 +40,7 @@ export interface CatalogCandidate {
 	readonly title: string;
 	readonly description: string;
 	readonly sourceRepo: string;
+	readonly sourceOrigin?: PermissionResourceProposalContext["sourceOrigin"];
 	readonly license: string;
 	readonly itemCountSummary: string;
 	readonly runtimeBadge: string;
@@ -93,6 +94,7 @@ function toCandidate(
 		title: ctx.title ?? "",
 		description,
 		sourceRepo: ctx.sourceRepo ?? "",
+		...(ctx.sourceOrigin ? { sourceOrigin: ctx.sourceOrigin } : {}),
 		license: ctx.license ?? "",
 		itemCountSummary: ctx.itemCountSummary ?? "",
 		runtimeBadge: ctx.runtimeBadge ?? "",
@@ -103,6 +105,7 @@ function toCandidate(
 }
 
 function collectPacks(
+	agentDir: string,
 	installed: ReadonlyMap<string, InstalledPluginRecord>,
 	cwd: string,
 	rt: BioContextRuntimeAvailability,
@@ -120,7 +123,8 @@ function collectPacks(
 			...pack.skills,
 		].join(" ");
 		if (!matches(hay, q, kws)) continue;
-		const avail = computePluginAvailability(installed.get(pack.pluginKey), { cwd });
+		const rec = installed.get(pack.pluginKey);
+		const avail = computePluginAvailability(rec, { cwd });
 		const status = !avail.installed ? "missing" : avail.enabledInProject ? "enabled" : "disabled";
 		const pType =
 			status === "missing" ? "install_missing" : status === "disabled" ? "enable_existing" : undefined;
@@ -128,7 +132,10 @@ function collectPacks(
 			toCandidate(
 				"pack",
 				status,
-				buildPackContext(pack, pType ?? "install_missing", rt),
+				buildPackContext(pack, pType ?? "install_missing", rt, {
+					agentDir,
+					currentlyDisabledGlobally: Boolean(rec && !rec.enabled && rec.scope === "global"),
+				}),
 				pack.description[0],
 				pType,
 			),
@@ -269,7 +276,7 @@ export function inspectResourceCatalog(agentDir: string, cwd: string, input: Ins
 	const registry = new PluginRegistryStore(agentDir).read();
 	const installed = new Map(registry.plugins.map((p) => [p.pluginKey, p]));
 	const candidates: CatalogCandidate[] = [
-		...(kinds.has("pack") ? collectPacks(installed, cwd, rt, q, kws) : []),
+		...(kinds.has("pack") ? collectPacks(agentDir, installed, cwd, rt, q, kws) : []),
 		...(kinds.has("skill") ? collectSkills(agentDir, cwd, rt, q, kws, input.projectTrusted === true) : []),
 		...(kinds.has("mcp") ? collectMcps(agentDir, rt, q, kws) : []),
 		...(kinds.has("update") ? collectUpdates(agentDir, registry.plugins, q, kws) : []),

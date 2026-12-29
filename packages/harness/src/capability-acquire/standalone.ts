@@ -21,6 +21,24 @@ const STANDALONE_REGISTRIES: readonly [kind: "skill" | "mcp", name: string, url:
 export const isBlockedVendor = (fields: readonly (string | null | undefined)[]): boolean =>
 	fields.some((f) => typeof f === "string" && BLOCKED_VENDOR_RE.test(f));
 
+export const makeCancelledProposeDetails = (
+	proposalType: string,
+	targetId: string,
+	message?: string,
+): Record<string, unknown> => ({
+	proposed: true,
+	applied: false,
+	cancelled: true,
+	errorCode: "CANCELLED",
+	error: "CANCELLED",
+	muted: false,
+	reloaded: false,
+	pendingReload: false,
+	proposalType,
+	targetId,
+	message: message || "Operation cancelled",
+});
+
 const trimHyphens = (raw: string): string =>
 	raw
 		.replaceAll(/^-+|-+$/g, "")

@@ -304,27 +304,39 @@ function parseIdList(raw: unknown, req: boolean): readonly string[] | undefined 
 	return raw.map((v: string) => v.trim());
 }
 function createRedundancyHandlers(ctx: NshHostContext): Record<string, RpcHandler> {
-	const reload = () => ctx.backend.sessions?.reloadMcpSessions?.().catch(() => undefined);
+	const reload = async () => {
+		const fn = ctx.backend.sessions?.reloadMcpSessions;
+		if (!fn) return {};
+		try {
+			const reloadReceipt = await fn();
+			const reloadError = reloadReceipt?.failed.length
+				? reloadReceipt.failed.map((f) => `${f.sessionId}: ${f.error}`).join("; ")
+				: undefined;
+			return { ...(reloadReceipt ? { reloadReceipt } : {}), ...(reloadError ? { reloadError } : {}) };
+		} catch (err) {
+			return { reloadError: err instanceof Error ? err.message : String(err) };
+		}
+	};
 	return {
 		"skills.auditRedundancy": async (p?: unknown) => {
 			if (p !== undefined) assertPlainRecord(p, []);
 			return { ...auditRedundancy(ctx.agentDir), archives: await listArchives(ctx.agentDir) };
 		},
-		"skills.archiveRedundant": async (p?: unknown) => {
-			const res = await archiveRedundant(
+		"skills.archiveRedundant": async (p?: unknown) => ({
+			...(await archiveRedundant(
 				ctx.agentDir,
 				parseIdList(assertPlainRecord(p, ["itemIds"]).itemIds, true) ?? [],
-			);
-			const reloadReceipt = await reload();
-			return reloadReceipt ? { ...res, reloadReceipt } : res;
-		},
+			)),
+			...(await reload()),
+		}),
 		"skills.restoreArchive": async (p?: unknown) => {
 			const rec = assertPlainRecord(p, ["archiveId", "itemIds"]);
 			if (typeof rec.archiveId !== "string" || !rec.archiveId.trim())
 				throw new NshHostError("INVALID_ARGS", "archiveId required");
-			const res = await restoreArchive(ctx.agentDir, rec.archiveId.trim(), parseIdList(rec.itemIds, false));
-			const reloadReceipt = await reload();
-			return reloadReceipt ? { ...res, reloadReceipt } : res;
+			return {
+				...(await restoreArchive(ctx.agentDir, rec.archiveId.trim(), parseIdList(rec.itemIds, false))),
+				...(await reload()),
+			};
 		},
 	};
 }
@@ -346,13 +358,17 @@ export function skillSettings(ctx: NshHostContext): Record<string, RpcHandler> {
 		async (rows, saved) =>
 			hydrateSkillsWithUsage(ctx.agentDir, await buildSkillEntries(ctx, rows, saved, defaultScope())),
 	);
-	const browseSkillCatalog = createSkillCatalogBrowser(ctx);
 	const { installSkill, removeSkill } = createSkillInstaller(ctx);
 	const repoUpdater = createSkillRepoUpdater(ctx);
+	const findUpdated = async (skillId: string) => {
+		const updated = (await skills()).find((s) => s.id === skillId);
+		if (!updated) throw Error("Updated skill missing");
+		return updated;
+	};
 	return {
 		"settings.listSkills": skills,
 		"settings.translateSkills": translateSkills,
-		"settings.browseSkillCatalog": browseSkillCatalog,
+		"settings.browseSkillCatalog": createSkillCatalogBrowser(ctx),
 		"settings.installSkill": installSkill,
 		"settings.removeSkill": removeSkill,
 		...repoUpdater,
@@ -366,27 +382,18 @@ export function skillSettings(ctx: NshHostContext): Record<string, RpcHandler> {
 				if (receipt?.status !== "succeeded")
 					throw new NshHostError("UPDATE_FAILED", "Skill package update failed");
 				await ctx.backend.sessions?.reloadMcpSessions?.();
-				const updated = (await skills()).find((s) => s.id === skillId);
-				if (!updated) throw Error("Updated skill missing");
-				return updated;
+				return findUpdated(skillId);
 			}
-			const ghRes = (await repoUpdater["skills.update"]?.({
-				ids: [skillId],
-				previewOnly: false,
-			})) as {
+			const ghRes = (await repoUpdater["skills.update"]?.({ ids: [skillId], previewOnly: false })) as {
 				updated: readonly string[];
 				skipped: readonly string[];
 				failed: ReadonlyArray<{ name: string; error: string }>;
 			};
-			if (ghRes.failed.length > 0) {
+			if (ghRes.failed.length)
 				throw new NshHostError("UPDATE_FAILED", ghRes.failed[0]?.error || "GitHub skill update failed");
-			}
-			if (ghRes.updated.length === 0 && ghRes.skipped.length === 0) {
+			if (!ghRes.updated.length && !ghRes.skipped.length)
 				throw new NshHostError("UPDATE_UNAVAILABLE", "Skill has no updatable package");
-			}
-			const updated = (await skills()).find((s) => s.id === skillId);
-			if (!updated) throw Error("Updated skill missing");
-			return updated;
+			return findUpdated(skillId);
 		},
 	};
 }

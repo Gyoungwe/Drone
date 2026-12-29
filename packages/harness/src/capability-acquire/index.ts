@@ -4,6 +4,7 @@ import {
 	buildInstallDetails,
 	type CapabilityInstallStatus,
 	isBlockedVendor,
+	makeCancelledProposeDetails,
 	resolveMcpServerName,
 	standaloneFallback,
 } from "./standalone.ts";
@@ -127,13 +128,18 @@ async function requestHost(
 	} satisfies CapabilityAcquireHostRequest);
 	closed = true;
 	if (!claims.length) return null;
-	if (payload.signal?.aborted) return { ok: false, error: "Operation cancelled" };
+	const cancelledRes = (): CapabilityAcquireHostResponse => ({
+		ok: false,
+		error: "Operation cancelled",
+		data: { applied: false, cancelled: true, errorCode: "CANCELLED" },
+	});
+	if (payload.signal?.aborted) return cancelledRes();
 	const settledPromise = Promise.all(claims).then(
 		(responses) => responses.find((r) => !r.ok) ?? responses[0] ?? null,
 	);
 	if (!payload.signal) return settledPromise;
 	return await new Promise<CapabilityAcquireHostResponse | null>((resolve, reject) => {
-		const onAbort = () => resolve({ ok: false, error: "Operation cancelled" });
+		const onAbort = () => resolve(cancelledRes());
 		payload.signal?.addEventListener("abort", onAbort, { once: true });
 		settledPromise.then(
 			(val) => {
@@ -323,7 +329,12 @@ async function runPropose(
 			reason,
 		};
 	}
-	if (!res.ok) throw new Error(res.error || "Resource proposal failed");
+	if (!res.ok) {
+		if (hc.signal?.aborted || res.data?.cancelled === true || res.error === "Operation cancelled") {
+			return makeCancelledProposeDetails(proposalType, targetId, res.error);
+		}
+		throw new Error(res.error || "Resource proposal failed");
+	}
 	return res.data ?? { proposed: false, applied: false };
 }
 

@@ -1,7 +1,11 @@
 import { resolve } from "node:path";
 import type { EventBus } from "@earendil-works/pi-coding-agent";
 import { CONTROL_CHAR_RE, hasControlChar, redactSecrets } from "@gyoungwe/drone-contracts";
-import type { ComputeJob, MemoryGroomSuggestedEvent } from "@gyoungwe/drone-contracts/nsh-protocol";
+import type {
+	ComputeJob,
+	MemoryGroomSuggestedEvent,
+	ResourceProposalReceiptEvent,
+} from "@gyoungwe/drone-contracts/nsh-protocol";
 import { getChildEventCaller } from "./child-event-bus";
 
 export const LAB_TOOLS_TASK_UPDATED_TOPIC = "pi-lab-tools:task.updated/v1" as const;
@@ -9,9 +13,11 @@ export const MEMORY_GROOM_SUGGESTED_TOPIC = "pi-core:memory.groom.suggested" as 
 
 type LabTaskUpdatedListener = (job: ComputeJob) => void;
 type MemoryGroomSuggestedListener = (event: MemoryGroomSuggestedEvent) => void;
+type ResourceProposalReceiptListener = (event: ResourceProposalReceiptEvent) => void;
 
 const labTaskUpdatedListeners = new Set<LabTaskUpdatedListener>();
 const memoryGroomSuggestedListeners = new Set<MemoryGroomSuggestedListener>();
+const resourceProposalReceiptListeners = new Set<ResourceProposalReceiptListener>();
 
 const VALID_TASK_STATUSES = new Set(["running", "completed", "failed", "cancelled"]);
 const MAX_GROOM_APPLICABLE = 100_000;
@@ -139,6 +145,25 @@ export function subscribeMemoryGroomSuggested(listener: MemoryGroomSuggestedList
 	return () => {
 		memoryGroomSuggestedListeners.delete(listener);
 	};
+}
+
+/** Subscribe to real-time resource proposal apply receipts for live approval cards. */
+export function subscribeResourceProposalReceipt(listener: ResourceProposalReceiptListener): () => void {
+	resourceProposalReceiptListeners.add(listener);
+	return () => {
+		resourceProposalReceiptListeners.delete(listener);
+	};
+}
+
+/** Publish a real-time resource proposal apply receipt to host NSH event subscribers. */
+export function publishResourceProposalReceipt(event: ResourceProposalReceiptEvent): void {
+	for (const listener of resourceProposalReceiptListeners) {
+		try {
+			listener(event);
+		} catch {
+			// Isolate individual subscriber failures.
+		}
+	}
 }
 
 /** Forward `pi-lab-tools:task.updated/v1` events from a session bus into host ComputeJob subscribers. */

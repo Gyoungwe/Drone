@@ -148,7 +148,10 @@ function resolvePackTarget(
 		return reject(`Pack "${pack.pluginKey}" is not installed locally`);
 	}
 	const approvalBinding = buildPackApprovalBinding(pack, installed, cwd);
+	const currentlyDisabledGlobally = Boolean(installed && !installed.enabled && installed.scope === "global");
 	const context = buildPackContext(pack, proposalType, probeLocalRuntimes(), {
+		agentDir,
+		currentlyDisabledGlobally,
 		metadata: {
 			...(approvalBinding.installId ? { installId: approvalBinding.installId } : {}),
 			...(approvalBinding.version ? { version: approvalBinding.version } : {}),

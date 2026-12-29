@@ -94,6 +94,8 @@ export function buildPackApprovalBinding(
 			pluginKey: installed.pluginKey,
 			scope: installed.scope,
 			projectCwd: installed.projectCwd ?? null,
+			enabled: installed.enabled,
+			disabledProjects: [...installed.disabledProjects].sort(),
 			version: installed.manifest.version,
 			revision: installed.activeRevision,
 			skills: installed.manifest.skills.map((s) => s.id).sort(),
@@ -265,6 +267,7 @@ function readLocalAgLicenseSync(realDir: string, explicit: unknown): string {
 
 function readLocalAgComponentsSync(realDir: string): {
 	skillNames: string[];
+	skillDigests: Record<string, string | null>;
 	mcpCount: number;
 	mcpConfigSha256: string | null;
 } {
@@ -276,6 +279,20 @@ function readLocalAgComponentsSync(realDir: string): {
 					.filter((n) => !n.startsWith(".") && n.toLowerCase() !== "credentials")
 					.sort()
 			: [];
+	const skillDigests: Record<string, string | null> = {};
+	for (const name of skillNames) {
+		const mdPath = join(skillsDir, name, "SKILL.md");
+		const mdSt = lstatSync(mdPath, { throwIfNoEntry: false });
+		if (mdSt && !mdSt.isSymbolicLink() && mdSt.isFile() && mdSt.size <= 512 * 1024) {
+			try {
+				skillDigests[name] = createHash("sha256").update(readFileSync(mdPath)).digest("hex").slice(0, 32);
+			} catch {
+				skillDigests[name] = null;
+			}
+		} else {
+			skillDigests[name] = null;
+		}
+	}
 	const mcpPath = join(realDir, "mcp_config.json");
 	const mcpSt = lstatSync(mcpPath, { throwIfNoEntry: false });
 	let mcpCount = 0;
@@ -294,7 +311,7 @@ function readLocalAgComponentsSync(realDir: string): {
 			mcpCount = 0;
 		}
 	}
-	return { skillNames, mcpCount, mcpConfigSha256 };
+	return { skillNames, skillDigests, mcpCount, mcpConfigSha256 };
 }
 
 /** Synchronously resolves a safe, non-internal local Antigravity plugin target for `local_ag:<id>`. */
@@ -340,7 +357,7 @@ export function resolveLocalAgProposalTargetSync(
 		typeof doc.displayName === "string" && doc.displayName.trim() ? doc.displayName.trim() : name;
 	const version = typeof doc.version === "string" && doc.version.trim() ? doc.version.trim() : "0.1.0";
 	const license = readLocalAgLicenseSync(realDir, doc.license);
-	const { skillNames, mcpCount, mcpConfigSha256 } = readLocalAgComponentsSync(realDir);
+	const { skillNames, skillDigests, mcpCount, mcpConfigSha256 } = readLocalAgComponentsSync(realDir);
 	return {
 		pluginId: id,
 		displayName,
@@ -357,6 +374,7 @@ export function resolveLocalAgProposalTargetSync(
 			license,
 			dirPath: basename(realDir),
 			skills: skillNames,
+			skillDigests,
 			mcpCount,
 			pjSha256,
 			mcpConfigSha256,

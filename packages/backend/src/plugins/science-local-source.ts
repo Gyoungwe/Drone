@@ -1,11 +1,19 @@
+import { randomUUID } from "node:crypto";
 import { lstatSync, realpathSync } from "node:fs";
+import { mkdir, rename, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
+import type { PluginScope } from "@gyoungwe/drone-contracts/nsh-protocol";
 import { assertNoSymlinkAncestors, isPrototypeKey } from "../nsh-host/handlers/settings-guards";
 import { NshHostError } from "../nsh-host/types";
 import { isIsolatedCredentialSkill } from "./managed-env-hint";
 import { ISOLATED_SCIENCE_SKILLS } from "./science-packs";
-import { DEFAULT_SOURCE_TREE_LIMITS, readSafeSourceTree, type SafeSourceFile } from "./source-tree";
+import {
+	copyStaticSnapshot,
+	DEFAULT_SOURCE_TREE_LIMITS,
+	readSafeSourceTree,
+	type SafeSourceFile,
+} from "./source-tree";
 
 export const LOCAL_ANTIGRAVITY_SCIENCE_PLUGINS = ["scientific-literature", "genomics"] as const;
 const SAFE_SKILL_SLUG_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/u;
@@ -63,6 +71,39 @@ export async function readLocalScienceSkill(
 	}
 	return null;
 }
+
+export async function atomicReplaceDir(
+	parentDir: string,
+	skillId: string,
+	files: readonly SafeSourceFile[],
+): Promise<void> {
+	await assertNoSymlinkAncestors(parentDir);
+	await mkdir(parentDir, { recursive: true, mode: 0o700 });
+	const targetDir = resolve(parentDir, skillId);
+	if (!isStrictlyInsideDir(targetDir, resolve(parentDir))) {
+		throw new NshHostError("INVALID_PATH", `Skill target escapes parent directory: ${skillId}`);
+	}
+	const existing = lstatSync(targetDir, { throwIfNoEntry: false });
+	if (existing && (existing.isSymbolicLink() || !existing.isDirectory())) {
+		throw new NshHostError("INVALID_PATH", `Refused symlink or non-directory at skill target: ${skillId}`);
+	}
+	const tmpDir = join(parentDir, `.tmp-${skillId}-${randomUUID().slice(0, 12)}`);
+	try {
+		await copyStaticSnapshot(files, tmpDir);
+		if (existing) await rm(targetDir, { recursive: true, force: true });
+		await rename(tmpDir, targetDir);
+	} catch (err) {
+		await rm(tmpDir, { recursive: true, force: true }).catch(() => undefined);
+		throw err;
+	}
+}
+
+export const resolveSkillsProjectionRoot = (
+	agentDir: string,
+	scope: PluginScope,
+	projectCwd?: string,
+): string =>
+	scope === "project" && projectCwd ? join(projectCwd, ".pi", "skills") : join(agentDir, "skills");
 
 export async function resolveLocalScienceSkills(
 	skillIds: readonly string[],

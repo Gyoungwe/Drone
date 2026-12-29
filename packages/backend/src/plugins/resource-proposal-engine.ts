@@ -2,6 +2,7 @@ import { basename } from "node:path";
 import type {
 	ContextualDecisionEffect,
 	McpReloadReceipt,
+	ResourceProposalApplyReceipt,
 	ResourceProposalType,
 } from "@gyoungwe/drone-contracts/nsh-protocol";
 import type {
@@ -9,11 +10,12 @@ import type {
 	PermissionContextualOutcome,
 	PermissionRequestMeta,
 } from "@gyoungwe/drone-contracts/permissions";
+import { publishResourceProposalReceipt } from "../extensions/host-ui-event-bridges";
 import type { SafeFetchOptions } from "../nsh-host/handlers/skills-fetch";
 import type { NshHostContext } from "../nsh-host/types";
 import { sanitizeApprovalFeedback } from "../permissions/contextual-decision";
 import type { GrantService } from "./grant-service";
-import { applyApprovedResourceProposal } from "./resource-proposal-apply";
+import { type AppliedProposalResult, applyApprovedResourceProposal } from "./resource-proposal-apply";
 import {
 	type CatalogInspectKind,
 	type InspectCatalogInput,
@@ -78,6 +80,7 @@ export function createResourceProposalSessionState(): ResourceProposalSessionSta
 export interface ResourceProposalEngineDeps {
 	readonly agentDir: string;
 	readonly cwd: string;
+	readonly sessionId?: string;
 	readonly projectTrusted: boolean;
 	readonly nshCtx: NshHostContext;
 	readonly confirm?: PermissionConfirm;
@@ -91,6 +94,8 @@ export interface ResourceProposalEngineDeps {
 	readonly sciencePackFetcher?: ScienceSkillFetcher;
 	readonly scienceArchiveFetcher?: ScienceArchiveFetcher;
 	readonly localAgPluginsDir?: string;
+	readonly localPluginRoots?: readonly string[];
+	readonly onReceipt?: (receipt: ResourceProposalApplyReceipt) => void;
 }
 
 function sanitizeReason(raw: unknown): string {
@@ -190,9 +195,14 @@ export async function executeResourceProposal(
 			proposed: false,
 			applied: false,
 			cancelled: true,
+			errorCode: "CANCELLED",
+			error: "CANCELLED",
 			muted: false,
+			reloaded: false,
+			pendingReload: false,
 			targetId: target.targetId,
 			proposalType,
+			message: "Proposal was cancelled before approval.",
 		};
 	}
 
@@ -201,17 +211,60 @@ export async function executeResourceProposal(
 	return await requestAndApplyProposal(target, reason, deps, sessionState);
 }
 
-function cancelledProposal(targetId: string, proposalType: ResourceProposalType, error?: string) {
+function cancelledProposal(
+	targetId: string,
+	proposalType: ResourceProposalType,
+	error = "CANCELLED",
+	message = "Operation cancelled",
+) {
 	return {
 		proposed: true,
 		applied: false,
 		cancelled: true,
+		errorCode: error,
+		error,
+		message,
 		muted: false,
 		reloaded: false,
 		pendingReload: false,
-		...(error ? { error } : {}),
 		targetId,
 		proposalType,
+	};
+}
+
+function buildApplyReceipt(
+	target: Extract<ReturnType<typeof resolveTrustedProposalTarget>, { ok: true }>["target"],
+	applied: AppliedProposalResult,
+	deps: ResourceProposalEngineDeps,
+	requestId?: string,
+): ResourceProposalApplyReceipt {
+	const base = {
+		...(requestId ? { requestId } : {}),
+		...(deps.sessionId ? { sessionId: deps.sessionId } : {}),
+		proposalId: target.canonicalKey,
+		targetId: applied.targetId,
+		proposalType: applied.proposalType,
+		applied: applied.applied,
+		reloaded: applied.reloaded,
+		pendingReload: applied.pendingReload,
+		...(applied.failedItems?.length ? { failedItems: applied.failedItems } : {}),
+	};
+	if (applied.applied) {
+		return {
+			...base,
+			effectiveScope: applied.scope,
+			...(applied.matchedSessions !== undefined ? { matchedSessions: applied.matchedSessions } : {}),
+			...(applied.reloadError ? { reloadError: applied.reloadError } : {}),
+			...(applied.sourceOrigin ? { sourceOrigin: applied.sourceOrigin } : {}),
+			...(applied.bundleSha256 ? { bundleSha256: applied.bundleSha256 } : {}),
+		};
+	}
+	return {
+		...base,
+		errorCode: applied.errorCode,
+		message: applied.message,
+		...(applied.cancelled ? { cancelled: true } : {}),
+		...(applied.requiresRePreview ? { requiresRePreview: true } : {}),
 	};
 }
 
@@ -276,5 +329,14 @@ async function requestAndApplyProposal(
 		};
 	}
 	const applied = await applyApprovedResourceProposal(target, effect, deps);
-	return { proposed: true, ...applied };
+	const applyReceipt = buildApplyReceipt(target, applied, deps, outcome?.requestId);
+	deps.onReceipt?.(applyReceipt);
+	publishResourceProposalReceipt({
+		type: "resource_proposal_receipt",
+		sessionId: deps.sessionId ?? "",
+		...(outcome?.requestId ? { requestId: outcome.requestId } : {}),
+		receipt: applyReceipt,
+		at: Date.now(),
+	});
+	return { proposed: true, ...applied, applyReceipt };
 }
