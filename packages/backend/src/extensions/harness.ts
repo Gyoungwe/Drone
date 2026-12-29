@@ -2,6 +2,7 @@ import { isAbsolute } from "node:path";
 import { SKILL_POLICY_CHANNEL } from "@gyoungwe/drone-contracts";
 import type { MemoryProposalBasis } from "@gyoungwe/drone-contracts/nsh-protocol";
 import { createLogger } from "../log";
+import { applyManagedEnvHintSection } from "../plugins/managed-env-hint";
 import type { MemorySyncBus } from "../services/memory-sync-bus";
 import type { ExtensionAPI, ExtensionContext, InlineExtension, ToolDefinition } from "../session-engine/sdk";
 import {
@@ -15,6 +16,11 @@ import {
 } from "./ask-user-memory-proposal";
 import { attachCapabilityAcquireBridge, type CapabilityAcquireBridgeDeps } from "./capability-acquire-bridge";
 import type { HostCredentialVault } from "./credential-vault";
+import {
+	credentialListeners,
+	KNOWLEDGE_CREDENTIAL_BRAND,
+	RESEARCH_CREDENTIAL_BRAND,
+} from "./harness-credentials";
 import { applyRemoteWorkspaceSection, type ResolveRemoteWorkspaceFn } from "./harness-remote-workspace";
 import type { EventBus, HostEventHub } from "./host-events";
 import type { HostLocalEmbedBridge } from "./local-embed-host";
@@ -24,9 +30,7 @@ import { emitSessionCompacted } from "./pi-bots-budget";
 
 const log = createLogger("harness");
 
-/** Brands the extensions export; `Symbol.for` makes them the same symbol without importing the package. */
-export const KNOWLEDGE_CREDENTIAL_BRAND = Symbol.for("@gyoungwe/pi-knowledge/credential@1");
-export const RESEARCH_CREDENTIAL_BRAND = Symbol.for("@gyoungwe/pi-research/credential@1");
+export { KNOWLEDGE_CREDENTIAL_BRAND, RESEARCH_CREDENTIAL_BRAND };
 
 export interface MemoryChange {
 	readonly action: string;
@@ -85,39 +89,12 @@ export interface HarnessDeps {
 type Payload = Record<string, unknown>;
 const isPayload = (value: unknown): value is Payload =>
 	value !== null && typeof value === "object" && (value as Payload).v === 1;
-const replyOf = (payload: Payload) =>
-	typeof payload.reply === "function" ? (payload.reply as (value: unknown) => void) : undefined;
 
 interface Session {
 	readonly id: string;
 	readonly cwd: string;
 	readonly kind: "main" | "bot";
 	readonly projectTrusted: boolean;
-}
-
-function credentialListeners(bus: EventBus, deps: HarnessDeps): (() => void)[] {
-	const vault = deps.credentials;
-	if (!vault) return [];
-	return [
-		bus.on("pi-knowledge:credential", (raw) => {
-			if (!isPayload(raw) || raw.kind !== "webdav" || typeof raw.endpoint !== "string") return;
-			replyOf(raw)?.(
-				vault
-					.webdav(raw.endpoint)
-					.then((found) => (found ? { [KNOWLEDGE_CREDENTIAL_BRAND]: true, v: 1, ...found } : null))
-					.catch(() => null),
-			);
-		}),
-		bus.on("pi-research:credential", (raw) => {
-			if (!isPayload(raw) || raw.service !== "zotero") return;
-			replyOf(raw)?.(
-				vault
-					.zotero()
-					.then((found) => (found ? { [RESEARCH_CREDENTIAL_BRAND]: true, v: 1, ...found } : null))
-					.catch(() => null),
-			);
-		}),
-	];
 }
 
 const VALID_PROPOSAL_TYPES = new Set(["user", "feedback", "project", "reference"]);
@@ -310,7 +287,7 @@ function attachSessionBridges(
 		: undefined;
 	const isMain = session.kind === "main";
 	return [
-		...credentialListeners(bus, deps),
+		...credentialListeners(bus, deps, session.cwd),
 		...skillPolicyListeners(bus, deps, session),
 		...askUserProposalListeners(bus, ctx, pi, deps, session),
 		...(deps.memorySyncBus
@@ -358,6 +335,7 @@ export function makeHarnessExtension(deps: HarnessDeps, kind: "main" | "bot"): I
 			});
 			pi.on("before_agent_start", async (event, ctx: ExtensionContext) => {
 				deps.memorySyncBus?.pollExternalChanges();
+				applyManagedEnvHintSection(event, deps.agentDir, ctx.cwd);
 				await applyRemoteWorkspaceSection(
 					event,
 					{ cwd: ctx.cwd, projectTrusted: ctx.isProjectTrusted?.() === true },

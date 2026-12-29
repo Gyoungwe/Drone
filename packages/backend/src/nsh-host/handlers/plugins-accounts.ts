@@ -13,8 +13,6 @@ import type {
 	AccountsRunMigrationInput,
 	AccountsSwitchInput,
 	AccountsSwitchResult,
-	GrantSummaryDto,
-	PluginAccountStatus,
 	PluginGrantStatus,
 } from "@gyoungwe/drone-contracts/nsh-protocol";
 import { AccountStore } from "../../extensions/account-store";
@@ -25,12 +23,17 @@ import { OAuthBroker } from "../../plugins/oauth-broker";
 import { canonicalizeProviderId, getTrustedProvider } from "../../plugins/provider-registry";
 import { PluginRegistryStore } from "../../plugins/registry";
 import { type PluginSecurityRuntime, resolveServerIdsForConsumer } from "../../plugins/runtime-wiring";
-import { getSciencePack } from "../../plugins/science-packs";
 import { hostMcpTransportPool } from "../../session-engine/mcp-transport-pool";
 import { localFileKeyProtector } from "../../storage/host-signing-key";
 import { type NshHostContext, NshHostError, type RpcHandler } from "../types";
-import type { PluginHandlerDeps } from "./plugins";
+import {
+	createPluginAccountResolver,
+	normalizeConsumerId,
+	resolveDefaultGrantScope,
+} from "./plugins-accounts-resolver";
 import { startPluginOAuthLoopbackConnect } from "./plugins-oauth-flow";
+
+export { createPluginAccountResolver };
 
 export interface PluginAccountsDeps {
 	readonly vault: HostCredentialVault;
@@ -70,15 +73,6 @@ function emitChanged(
 	ctx.emitEvent({ type: "accounts.changed", ...p });
 }
 
-function normalizeConsumerId(agentDir: string, rawConsumerId: string | undefined): string | undefined {
-	const trimmed = rawConsumerId?.trim();
-	if (!trimmed) return undefined;
-	const rec = new PluginRegistryStore(agentDir)
-		.read()
-		.plugins.find((p) => p.installId === trimmed || p.pluginKey === trimmed);
-	return rec ? rec.pluginKey : trimmed;
-}
-
 async function disposeServersForConsumers(
 	agentDir: string,
 	consumerIds: Iterable<string>,
@@ -94,56 +88,10 @@ async function disposeServersForConsumers(
 	for (const sid of serverIds) await hostMcpTransportPool.disposeServer(sid);
 }
 
-function deriveStatus(required: readonly string[], grants: readonly GrantSummaryDto[]): PluginAccountStatus {
-	if (grants.some((g) => g.status === "paused_domain_drift")) return "paused_drift";
-	if (grants.some((g) => g.status === "expired")) return "expired";
-	if (required.length === 0) return grants.some((g) => g.status === "active") ? "ready" : "not_required";
-	const active = new Set(grants.filter((g) => g.status === "active").map((g) => g.provider));
-	return required.every((p) => active.has(canonicalizeProviderId(p))) ? "ready" : "missing";
-}
-
-/** Factory for `PluginHandlerDeps["accountResolver"]` consumed by `handlers/plugins.ts`. */
-export function createPluginAccountResolver(
-	agentDir: string,
-	deps: Pick<PluginAccountsDeps, "accountStore" | "grantService">,
-): NonNullable<PluginHandlerDeps["accountResolver"]> {
-	const registry = new PluginRegistryStore(agentDir);
-	return {
-		async resolve(pluginKey: string, cwd?: string) {
-			const record = registry
-				.read()
-				.plugins.find((p) => p.pluginKey === pluginKey || p.installId === pluginKey);
-			const canonicalKey = record?.pluginKey ?? pluginKey;
-			const pack = getSciencePack(canonicalKey);
-			const reqs = record?.manifest.providers ?? [];
-			const providerIds = new Set<string>(reqs.map((p) => canonicalizeProviderId(p.provider)));
-			if (providerIds.size === 0 && pack)
-				for (const id of pack.providerIds) providerIds.add(canonicalizeProviderId(id));
-			const consumerIds = new Set<string>([canonicalKey, pluginKey]);
-			if (record?.installId) consumerIds.add(record.installId);
-			const seenGrantIds = new Set<string>();
-			const grants: GrantSummaryDto[] = [];
-			for (const cid of consumerIds) {
-				for (const g of deps.grantService.listGrants({ consumerId: cid, projectCwd: cwd }).grants) {
-					if (seenGrantIds.has(g.grantId)) continue;
-					if (providerIds.size > 0 && !providerIds.has(g.provider)) continue;
-					seenGrantIds.add(g.grantId);
-					grants.push(g);
-				}
-			}
-			const accounts = (await deps.accountStore.listAccounts()).accounts.filter((a) =>
-				providerIds.has(a.provider),
-			);
-			return {
-				accountStatus: deriveStatus(
-					reqs.filter((p) => p.required).map((p) => p.provider),
-					grants,
-				),
-				accounts,
-				grants,
-			};
-		},
-	};
+function buildConnectSecret(input: AccountsConnectInput, secretVal: string) {
+	if (input.method === "email") return { email: secretVal };
+	if (input.method === "oauth") return { accessToken: secretVal };
+	return { apiKey: secretVal, ...(input.metadata ? { extra: input.metadata } : {}) };
 }
 
 async function handleConnect(
@@ -155,9 +103,20 @@ async function handleConnect(
 	const provider = canonicalizeProviderId(String(input.provider ?? ""));
 	if (!provider) throw new NshHostError("INVALID_ARGS", "provider is required");
 	const policy = getTrustedProvider(provider);
-
 	const normalizedConsumerId = normalizeConsumerId(ctx.agentDir, input.consumerId);
+	const resolvedScope = resolveDefaultGrantScope(
+		ctx.agentDir,
+		normalizedConsumerId,
+		input.scope,
+		input.projectCwd,
+	);
 	if (input.method === "oauth" && !input.secret?.trim()) {
+		const oauthInput: AccountsConnectInput = {
+			...input,
+			scope: resolvedScope,
+			...(resolvedScope === "global" ? { projectCwd: undefined } : {}),
+			...(normalizedConsumerId ? { consumerId: normalizedConsumerId } : {}),
+		};
 		return startPluginOAuthLoopbackConnect(
 			ctx,
 			{
@@ -169,10 +128,9 @@ async function handleConnect(
 				onChanged: (payload) => emitChanged(ctx, payload),
 			},
 			provider,
-			{ ...input, ...(normalizedConsumerId ? { consumerId: normalizedConsumerId } : {}) },
+			oauthInput,
 		);
 	}
-
 	const secretVal = input.method === "email" ? input.email?.trim() : input.secret?.trim();
 	if (!secretVal) throw new NshHostError("INVALID_ARGS", "Credential secret or email is required");
 	const saved = await deps.accountStore.saveAccount({
@@ -181,12 +139,7 @@ async function handleConnect(
 		method: input.method,
 		...(policy?.issuer ? { issuer: policy.issuer } : {}),
 		...(input.metadata ? { metadata: input.metadata } : {}),
-		secret:
-			input.method === "email"
-				? { email: secretVal }
-				: input.method === "oauth"
-					? { accessToken: secretVal }
-					: { apiKey: secretVal, ...(input.metadata ? { extra: input.metadata } : {}) },
+		secret: buildConnectSecret(input, secretVal),
 	});
 	const grant = normalizedConsumerId
 		? await deps.grantService.createGrant({
@@ -194,8 +147,8 @@ async function handleConnect(
 				provider,
 				consumerKind: input.consumerKind ?? "plugin",
 				consumerId: normalizedConsumerId,
-				scope: input.scope ?? (input.projectCwd ? "project" : "global"),
-				projectCwd: input.projectCwd ?? null,
+				scope: resolvedScope,
+				projectCwd: resolvedScope === "project" ? (input.projectCwd ?? null) : null,
 				domains: input.domains?.length ? input.domains : (policy?.allowedDomains ?? []),
 				delivery: input.delivery ?? policy?.defaultDelivery ?? "env",
 				envKeys: input.envKeys?.length ? input.envKeys : (policy?.allowedEnvKeys ?? []),
@@ -316,7 +269,20 @@ async function handleSwitch(
 		projectCwd: input.projectCwd,
 	}).grants;
 	const targetConsumerId = existingDirect.length > 0 ? input.consumerId : normalizedConsumerId;
-	const switched = await deps.grantService.switchAccount({ ...input, consumerId: targetConsumerId });
+	const hasMatchingProjectGrant =
+		Boolean(input.projectCwd) &&
+		existingDirect.some((g) => g.scope === "project" && g.projectCwd === input.projectCwd);
+	const resolvedScope =
+		input.scope ??
+		(hasMatchingProjectGrant
+			? "project"
+			: resolveDefaultGrantScope(ctx.agentDir, targetConsumerId, undefined, input.projectCwd));
+	const switched = await deps.grantService.switchAccount({
+		...input,
+		consumerId: targetConsumerId,
+		scope: resolvedScope,
+		projectCwd: resolvedScope === "project" ? input.projectCwd : undefined,
+	});
 	await deps.securityRuntime?.warmAccount(switched.grant.accountId);
 	await disposeServersForConsumers(
 		ctx.agentDir,

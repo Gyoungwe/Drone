@@ -7,6 +7,7 @@ import { assertNoSymlinkAncestors, isPrototypeKey } from "../nsh-host/handlers/s
 import type { FetchedSkillBundle } from "../nsh-host/handlers/skills-fetch";
 import { NshHostError } from "../nsh-host/types";
 import { type ComponentKey, type ComponentOwnersTable, makeComponentKey } from "./component-owners";
+import { withManagedCredentialsNotice } from "./managed-env-hint";
 import {
 	assertValidScienceCommit,
 	fetchScienceSkillsArchive,
@@ -343,7 +344,9 @@ export async function projectManagedSkills(
 		const innerPath = m[2] ?? "";
 		if (!isValidSkillSlug(skillId) || !innerPath) continue;
 		const list = bySkill.get(skillId) ?? [];
-		list.push({ ...file, relativePath: assertSafeTreeRelativePath(innerPath) });
+		list.push(
+			withManagedCredentialsNotice(skillId, { ...file, relativePath: assertSafeTreeRelativePath(innerPath) }),
+		);
 		bySkill.set(skillId, list);
 	}
 	if (bySkill.size === 0) return [];

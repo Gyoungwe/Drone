@@ -1,7 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { GrantSummaryDto, PluginGrantStatus } from "@gyoungwe/drone-contracts/nsh-protocol";
+import type {
+	GrantSummaryDto,
+	PluginGrantStatus,
+	PluginSecretDelivery,
+} from "@gyoungwe/drone-contracts/nsh-protocol";
 import { atomicWriteFileSync } from "../atomic-write";
 import { withVaultPathLock } from "../extensions/credential-vault";
 import { NshHostError } from "../nsh-host/types";
@@ -167,65 +171,81 @@ export class GrantService {
 		);
 	}
 
+	private buildActiveGrantRecord(
+		doc: GrantsDoc,
+		input: CreateGrantInput,
+		prev?: StoredGrantRecord,
+	): StoredGrantRecord {
+		const provider = canonicalizeProviderId(input.provider);
+		const policy = getTrustedProvider(provider);
+		const domains = normalizeGrantDomains(
+			input.domains.length ? input.domains : (policy?.allowedDomains ?? []),
+		);
+		const envKeys = uniq(input.envKeys);
+		const issuer = input.issuer ?? policy?.issuer;
+		const audience = input.audience ?? policy?.audience;
+		assertTrustedProviderPolicy({ provider, domains, delivery: input.delivery, envKeys, issuer, audience });
+		if (input.scope === "project" && !input.projectCwd?.trim()) {
+			throw new NshHostError("INVALID_ARGS", "projectCwd is required for project-scoped grants");
+		}
+		const cwd = input.scope === "project" ? (input.projectCwd?.trim() ?? null) : null;
+		const domainsHash = computeDomainsHash({
+			domains,
+			envKeys,
+			delivery: input.delivery,
+			issuer,
+			audience,
+			scope: input.scope,
+		});
+		const now = new Date().toISOString();
+		return {
+			grantId: prev?.grantId ?? `grant_${randomUUID().replaceAll("-", "").slice(0, 16)}`,
+			accountId: input.accountId,
+			provider,
+			consumerKind: input.consumerKind,
+			consumerId: input.consumerId,
+			projectCwd: cwd,
+			scope: input.scope,
+			domains,
+			domainsHash,
+			delivery: input.delivery,
+			envKeys,
+			...(issuer ? { issuer } : {}),
+			...(audience ? { audience } : {}),
+			revision: input.revision ?? prev?.revision ?? "1",
+			status: "active",
+			generation: doc.generation + 1,
+			driftDiff: null,
+			pendingDeclaration: null,
+			grantedAt: prev?.grantedAt ?? now,
+			updatedAt: now,
+		};
+	}
+
+	private findScopedGrant(
+		doc: GrantsDoc,
+		q: Pick<CreateGrantInput, "scope" | "consumerKind" | "consumerId"> & {
+			readonly provider: string;
+			readonly cwd: string | null;
+		},
+	): StoredGrantRecord | undefined {
+		return doc.grants.find(
+			(g) =>
+				g.scope === q.scope &&
+				matches(
+					g,
+					{ consumerKind: q.consumerKind, consumerId: q.consumerId, ...(q.cwd ? { projectCwd: q.cwd } : {}) },
+					q.provider,
+				),
+		);
+	}
+
 	createGrant(input: CreateGrantInput): Promise<GrantSummaryDto> {
 		return this.mutate((doc) => {
 			const provider = canonicalizeProviderId(input.provider);
-			const policy = getTrustedProvider(provider);
-			const domains = normalizeGrantDomains(
-				input.domains.length > 0 ? input.domains : (policy?.allowedDomains ?? []),
-			);
-			const envKeys = uniq(input.envKeys);
-			const issuer = input.issuer ?? policy?.issuer;
-			const audience = input.audience ?? policy?.audience;
-			assertTrustedProviderPolicy({ provider, domains, delivery: input.delivery, envKeys, issuer, audience });
-			if (input.scope === "project" && !input.projectCwd?.trim()) {
-				throw new NshHostError("INVALID_ARGS", "projectCwd is required for project-scoped grants");
-			}
 			const cwd = input.scope === "project" ? (input.projectCwd?.trim() ?? null) : null;
-			const domainsHash = computeDomainsHash({
-				domains,
-				envKeys,
-				delivery: input.delivery,
-				issuer,
-				audience,
-				scope: input.scope,
-			});
-			const prev = doc.grants.find(
-				(g) =>
-					g.scope === input.scope &&
-					matches(
-						g,
-						{
-							consumerKind: input.consumerKind,
-							consumerId: input.consumerId,
-							...(cwd !== null ? { projectCwd: cwd } : {}),
-						},
-						provider,
-					),
-			);
-			const now = new Date().toISOString();
-			const rec: StoredGrantRecord = {
-				grantId: prev?.grantId ?? `grant_${randomUUID().replaceAll("-", "").slice(0, 16)}`,
-				accountId: input.accountId,
-				provider,
-				consumerKind: input.consumerKind,
-				consumerId: input.consumerId,
-				projectCwd: cwd,
-				scope: input.scope,
-				domains,
-				domainsHash,
-				delivery: input.delivery,
-				envKeys,
-				...(issuer ? { issuer } : {}),
-				...(audience ? { audience } : {}),
-				revision: input.revision ?? prev?.revision ?? "1",
-				status: "active",
-				generation: doc.generation + 1,
-				driftDiff: null,
-				pendingDeclaration: null,
-				grantedAt: prev?.grantedAt ?? now,
-				updatedAt: now,
-			};
+			const prev = this.findScopedGrant(doc, { ...input, provider, cwd });
+			const rec = this.buildActiveGrantRecord(doc, input, prev);
 			this.commit(doc, [...doc.grants.filter((g) => g.grantId !== rec.grantId), rec]);
 			return toGrantSummaryDto(rec);
 		});
@@ -297,33 +317,60 @@ export class GrantService {
 		input: Pick<GrantSummaryDto, "provider" | "accountId" | "consumerKind" | "consumerId"> & {
 			readonly projectCwd?: string | null;
 			readonly scope?: "global" | "project";
+			readonly domains?: readonly string[];
+			readonly delivery?: PluginSecretDelivery;
+			readonly envKeys?: readonly string[];
+			readonly revision?: string;
 		},
 	) {
 		return this.mutate((doc) => {
 			const provider = canonicalizeProviderId(input.provider);
 			const scope = input.scope ?? (input.projectCwd ? "project" : "global");
 			const cwd = scope === "project" ? (input.projectCwd?.trim() ?? null) : null;
-			const prev = doc.grants.find(
-				(g) =>
-					g.scope === scope &&
-					matches(
-						g,
-						{
-							consumerKind: input.consumerKind,
-							consumerId: input.consumerId,
-							...(cwd !== null ? { projectCwd: cwd } : {}),
-						},
-						provider,
-					),
-			);
-			if (!prev) throw new NshHostError("NOT_FOUND", "No grant exists for consumer to switch account");
-			const updated: StoredGrantRecord = {
-				...prev,
-				accountId: input.accountId,
-				generation: doc.generation + 1,
-				updatedAt: new Date().toISOString(),
-			};
-			const generation = this.replace(doc, updated);
+			if (scope === "project" && !cwd) {
+				throw new NshHostError("INVALID_ARGS", "projectCwd is required for project-scoped grants");
+			}
+			const prev = this.findScopedGrant(doc, { ...input, scope, provider, cwd });
+			const now = new Date().toISOString();
+			let updated: StoredGrantRecord;
+			if (prev) {
+				updated = {
+					...prev,
+					accountId: input.accountId,
+					status: prev.status === "paused_domain_drift" ? prev.status : "active",
+					generation: doc.generation + 1,
+					updatedAt: now,
+				};
+			} else {
+				const sibling = doc.grants.find(
+					(g) =>
+						g.consumerKind === input.consumerKind &&
+						g.consumerId === input.consumerId &&
+						g.provider === provider,
+				);
+				const policy = getTrustedProvider(provider);
+				updated = this.buildActiveGrantRecord(doc, {
+					accountId: input.accountId,
+					provider,
+					consumerKind: input.consumerKind,
+					consumerId: input.consumerId,
+					scope,
+					projectCwd: cwd,
+					domains: input.domains?.length ? input.domains : (sibling?.domains ?? policy?.allowedDomains ?? []),
+					delivery: input.delivery ?? sibling?.delivery ?? policy?.defaultDelivery ?? "env",
+					envKeys: input.envKeys?.length ? input.envKeys : (sibling?.envKeys ?? policy?.allowedEnvKeys ?? []),
+					...(sibling?.issuer ? { issuer: sibling.issuer } : {}),
+					...(sibling?.audience ? { audience: sibling.audience } : {}),
+					revision: input.revision ?? sibling?.revision ?? "1",
+				});
+			}
+			const dropProject = (g: StoredGrantRecord) =>
+				scope === "global" &&
+				g.scope === "project" &&
+				g.status === "active" &&
+				matches(g, { consumerKind: input.consumerKind, consumerId: input.consumerId }, provider);
+			const nextGrants = doc.grants.filter((g) => g.grantId !== updated.grantId && !dropProject(g));
+			const generation = this.commit(doc, [...nextGrants, updated]);
 			this.emit("account_switched", updated, generation);
 			return { grant: toGrantSummaryDto(updated), generation };
 		});

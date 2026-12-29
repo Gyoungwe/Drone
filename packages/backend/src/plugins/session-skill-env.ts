@@ -44,7 +44,11 @@ export function getHostPluginSecurityContext(agentDir: string): HostPluginSecuri
 	return hostSecurityContexts.get(resolve(agentDir));
 }
 
-function isPluginEnabledInProject(registry: PluginRegistryStore, consumerId: string, cwd: string): boolean {
+export function isPluginEnabledInProject(
+	registry: PluginRegistryStore,
+	consumerId: string,
+	cwd: string,
+): boolean {
 	const rec = registry.read().plugins.find((p) => p.pluginKey === consumerId || p.installId === consumerId);
 	if (!rec) return true;
 	if (!rec.enabled || rec.disabledProjects.includes(cwd)) return false;
@@ -149,6 +153,25 @@ export function resolveSessionSkillEnvSync(
 		return resolvedSecret ? injector.buildInjectionFromResolved(activeGrant, resolvedSecret) : undefined;
 	});
 	return mergeInjectionOutcomes(outcomes);
+}
+
+/**
+ * Strips startup-hijack env vars (`NODE_OPTIONS`, `PYTHONSTARTUP`, `BASH_ENV`, `ENV`, `LD_*`, `DYLD_*`, ...)
+ * while explicitly preserving normal developer tooling vars (`PATH`, `HOME`, `UV_*`, `VIRTUAL_ENV`, etc.).
+ */
+export function stripHijackEnv(env: Readonly<Record<string, string | undefined>>): Record<string, string> {
+	const out: Record<string, string> = {};
+	for (const [k, v] of Object.entries(env)) {
+		if (v === undefined) continue;
+		const upper = k.toUpperCase();
+		if (upper === "PATH" || upper === "HOME" || upper === "VIRTUAL_ENV" || upper.startsWith("UV_")) {
+			out[k] = v;
+			continue;
+		}
+		if (isHijackEnvKey(k)) continue;
+		out[k] = v;
+	}
+	return out;
 }
 
 /** Build a sanitized child-process environment combining safe base env vars with granted skill secrets. */

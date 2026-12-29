@@ -16,6 +16,10 @@ import type { SessionTraces } from "../../session/traces";
 import { makeUiContext } from "../../session/ui-context";
 
 import {
+	createPluginSecurityExtensions,
+	createPluginSkillBashTool,
+} from "../../session-engine/plugin-bash-runtime";
+import {
 	createAgentSession,
 	DefaultResourceLoader,
 	type EventBus,
@@ -300,6 +304,7 @@ export async function spawnBotChildSession(
 		...childMcpExtensions(mcpServers, agentDir),
 		...childToolDiscoveryExtensions({ botId: req.botId, mcpServers, tools: req.tools }),
 		...(deps.extensionHarness ? [makeHarnessExtension(deps.extensionHarness.deps(), "bot")] : []),
+		...createPluginSecurityExtensions(agentDir, canonicalCwd),
 		permission.finalCheck,
 	]);
 
@@ -327,12 +332,19 @@ export async function spawnBotChildSession(
 	});
 	await loader.reload();
 
+	const pluginBashTool = sessionTools.includes("bash")
+		? createPluginSkillBashTool(agentDir, canonicalCwd, {
+				commandPrefix: settingsManager.getShellCommandPrefix?.(),
+				shellPath: settingsManager.getShellPath?.(),
+			})
+		: undefined;
 	const { session } = await createAgentSession({
 		cwd: canonicalCwd,
 		agentDir,
 		model,
 		modelRuntime: runtime,
 		tools: sessionTools,
+		...(pluginBashTool ? { customTools: [pluginBashTool] } : {}),
 		resourceLoader: loader,
 		settingsManager,
 		sessionManager,
