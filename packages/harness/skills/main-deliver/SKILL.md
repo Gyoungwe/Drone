@@ -1,6 +1,8 @@
 ---
 name: main-deliver
 description: 主 bot 的「交付」工作方案：分析结果先交审核 bot 复核，成稿与图表同步核对矢量配对、Source Data/FAIR 与交叉引用，复核通过才用 deliver_files 交付。
+metadata:
+  domain: research-planning
 ---
 
 # Deliver

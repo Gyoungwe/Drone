@@ -1,6 +1,8 @@
 ---
 name: figure-source-curation
 description: 全稿图表去冗统筹、Source Data.xlsx 逐数对齐与 FAIR 归档交付规程：规范主副图与三线表编排、零漏检交叉引用、证据图谱溯源及 BioProject/SRA 与复现包生成。
+metadata:
+  domain: figures-presentation
 ---
 
 # Figure, Source Data & FAIR curation

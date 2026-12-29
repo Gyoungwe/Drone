@@ -10,6 +10,7 @@ import type {
 	ToolInfo,
 } from "@earendil-works/pi-coding-agent";
 import { expect, it } from "vitest";
+import droneHarnessReadOnly from "../index.readonly.ts";
 import { autoUnlockRoute, autoUnlockRouteAsync, isSlideDeckWorkspace } from "../router/auto-unlock.ts";
 import { classifyEntry } from "../router/classify.ts";
 import { toolEntries } from "../router/entries.ts";
@@ -142,6 +143,18 @@ it("review.md grants read-only slide_inspect and forbids slide_edit", async () =
 	const tools = toolsLine.split(",").map((s) => s.trim());
 	expect(tools).toContain(SLIDE_INSPECT_TOOL);
 	expect(tools).not.toContain(SLIDE_EDIT_TOOL);
+});
+
+it("droneHarnessReadOnly registers read-only slide_inspect and never registers slide_edit", () => {
+	const { pi, registered } = makeMockPi(["read"]);
+	const readonlyPi = {
+		...pi,
+		on: () => undefined,
+	} as unknown as ExtensionAPI;
+	droneHarnessReadOnly(readonlyPi);
+	const names = registered.map((t) => t.name);
+	expect(names).toContain(SLIDE_INSPECT_TOOL);
+	expect(names).not.toContain(SLIDE_EDIT_TOOL);
 });
 
 it("slide_edit enforces expectedHeadRev + summary and fails cleanly without bridge", async () => {

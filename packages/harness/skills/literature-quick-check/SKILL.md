@@ -1,6 +1,8 @@
 ---
 name: literature-quick-check
 description: 文献 bot 的「快速查证」工作方案（只读）：用 literature_search / web_search / fetch_content 与本地来源检索、带回执地读、给出有出处的判断；值得留的笔记只作候选交回。
+metadata:
+  domain: literature-web
 ---
 
 # Quick check

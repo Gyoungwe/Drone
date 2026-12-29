@@ -1,6 +1,8 @@
 ---
 name: literature-systematic-review
 description: 文献 bot 的「系统综述」工作方案（只读）：用 literature_search（带检索回执）与本地来源做检索与筛选，按纳入与排除标准产出带理由的候选清单；不写综述正文，不存任何东西。
+metadata:
+  domain: literature-web
 ---
 
 # Systematic review: search and screening

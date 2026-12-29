@@ -128,4 +128,42 @@ describe("demoteMainSessionToolsOverride", () => {
 		expect(ext.tools.get("capability_load")?.definition.exposure).toBe("direct");
 		expect(ext.handlers.get("before_agent_start")).toHaveLength(1);
 	});
+
+	it("demotes subagent_control, bot_send, bot_reply, and any unallowlisted direct tool to deferred while preserving allowlisted, retired, and child-only tools", () => {
+		const ext = {
+			path: "/ext/pi-bots",
+			resolvedPath: "/ext/pi-bots",
+			tools: new Map<string, { definition: { name: string; exposure?: string } }>([
+				["subagent_control", { definition: { name: "subagent_control", exposure: "direct" } }],
+				["bot_send", { definition: { name: "bot_send", exposure: "direct" } }],
+				["bot_reply", { definition: { name: "bot_reply", exposure: "direct" } }],
+				[
+					"arbitrary_new_direct_tool",
+					{ definition: { name: "arbitrary_new_direct_tool", exposure: "direct" } },
+				],
+				["omitted_exposure_tool", { definition: { name: "omitted_exposure_tool" } }],
+				["show_image", { definition: { name: "show_image", exposure: "direct" } }],
+				["drone_calendar", { definition: { name: "drone_calendar" } }],
+				["bot_report", { definition: { name: "bot_report", exposure: "direct" } }],
+				["set_status", { definition: { name: "set_status", exposure: "direct" } }],
+			]),
+			handlers: new Map(),
+		};
+		demoteMainSessionToolsOverride({
+			extensions: [ext],
+			errors: [],
+			runtime: {},
+		} as never);
+
+		expect(ext.tools.get("subagent_control")?.definition.exposure).toBe("deferred");
+		expect(ext.tools.get("bot_send")?.definition.exposure).toBe("deferred");
+		expect(ext.tools.get("bot_reply")?.definition.exposure).toBe("deferred");
+		expect(ext.tools.get("arbitrary_new_direct_tool")?.definition.exposure).toBe("deferred");
+		expect(ext.tools.get("omitted_exposure_tool")?.definition.exposure).toBe("deferred");
+		// Main allowlisted, child-only, and retired tools keep their original exposure.
+		expect(ext.tools.get("show_image")?.definition.exposure).toBe("direct");
+		expect(ext.tools.get("drone_calendar")?.definition.exposure).toBeUndefined();
+		expect(ext.tools.get("bot_report")?.definition.exposure).toBe("direct");
+		expect(ext.tools.get("set_status")?.definition.exposure).toBe("direct");
+	});
 });

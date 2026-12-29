@@ -1,6 +1,8 @@
 ---
 name: rebuttal-response-loop
 description: 投稿前模拟同行评审与返修闭环规程：派 review 螳螂模拟 2–3 名审稿人提 Major/Minor 意见，拆单派 analysis 甲虫补跑对照并复核，最终生成逐点回复信 Response_to_Reviewers.md 与修订说明。
+metadata:
+  domain: writing-review
 ---
 
 # Rebuttal & mock peer-review loop

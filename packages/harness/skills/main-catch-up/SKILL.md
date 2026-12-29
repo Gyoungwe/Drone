@@ -1,6 +1,8 @@
 ---
 name: main-catch-up
 description: 主 bot 的「追赶摘要」工作方案（只读）：用 item_list 与 item_show 查看研究事项与待确认项，先列等用户定的事（每件写到只看这一条就能拍板），再列近期进展。不改任何东西。
+metadata:
+  domain: research-planning
 ---
 
 # Catch-up summary

@@ -1,6 +1,8 @@
 ---
 name: differential-expression
 description: 分析 bot 的「差异表达」工作方案：在登记的数据上做两组对比的差异表达，通过 analysis_run 执行并生成证据清单，结果只放进宿主给的结果目录，交回带依据的结构化回报。
+metadata:
+  domain: single-cell-omics
 ---
 
 # Differential expression

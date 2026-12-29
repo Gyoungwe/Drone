@@ -125,6 +125,37 @@ function buildReviewDeliverResponses() {
 	];
 }
 
+function buildToolSearchProbeResponses() {
+	return [
+		fauxAssistantMessage(
+			[
+				fauxToolCall("tool_search", { query: "subagent_control" }),
+				fauxToolCall("tool_search", { query: "bot_send" }),
+				fauxToolCall("tool_search", { query: "bot_reply" }),
+				fauxToolCall("tool_search", { query: "bot_report" }),
+				fauxToolCall("tool_search", { query: "set_status" }),
+			],
+			{ stopReason: "toolUse" },
+		),
+		...buildReviewDeliverResponses(),
+	];
+}
+
+function assertMainDemotedTools(
+	active: readonly string[],
+	allTools: readonly { name: string; exposure?: string }[],
+) {
+	expect(allTools.find((t) => t.name === "compute_rerun")?.exposure).toBe("deferred");
+	expect(allTools.find((t) => t.name === "compute_sandbox_run")?.exposure).toBe("deferred");
+	for (const demoted of ["subagent_control", "bot_send", "bot_reply"]) {
+		expect(active).not.toContain(demoted);
+		expect(allTools.find((t) => t.name === demoted)?.exposure).toBe("deferred");
+	}
+	expect(active).not.toContain("bot_report");
+	expect(allTools.find((t) => t.name === "bot_report")?.exposure).not.toBe("deferred");
+	expect(allTools.some((t) => t.name === "set_status")).toBe(false);
+}
+
 it("main session turn 1 activates 16-20 tools (codemode, grep/find/ls; no set_status/compute_rerun), strips Pi docs, and completes review->deliver_files gate", async () => {
 	vi.stubEnv("PI_CORE_TASK_WORKBENCH", "off");
 	const cwd = makeTempDir("phase1-main-cwd-");
@@ -163,13 +194,15 @@ it("main session turn 1 activates 16-20 tools (codemode, grep/find/ls; no set_st
 		expect(active).not.toContain("compute_rerun");
 		expect(active).not.toContain("compute_sandbox_run");
 
-		const allTools = session.getAllTools();
-		expect(allTools.find((t) => t.name === "compute_rerun")?.exposure).toBe("deferred");
-		expect(allTools.find((t) => t.name === "compute_sandbox_run")?.exposure).toBe("deferred");
+		assertMainDemotedTools(active, session.getAllTools());
 
 		await session.setModel(faux.getModel());
-		faux.setResponses(buildReviewDeliverResponses());
+		faux.setResponses(buildToolSearchProbeResponses());
 		await session.prompt("你好");
+		const afterSearchActive = session.getActiveToolNames();
+		expect(afterSearchActive).toEqual(expect.arrayContaining(["subagent_control", "bot_send", "bot_reply"]));
+		expect(afterSearchActive).not.toContain("bot_report");
+		expect(afterSearchActive).not.toContain("set_status");
 		const sentSystem = JSON.stringify(session.messages.filter((m) => m.role === "system"));
 		expect(sentSystem).not.toContain("Pi documentation (read only when the user asks");
 		expect(sentSystem).not.toContain("<docs>");
@@ -268,6 +301,7 @@ it("review child bot stays physically read-only and blocks all write/exec tools"
 				"ls",
 			]),
 		);
+		expect(allNames).toContain("slide_inspect");
 		for (const forbidden of [
 			"write",
 			"edit",
@@ -277,6 +311,7 @@ it("review child bot stays physically read-only and blocks all write/exec tools"
 			"subagent",
 			"memory_save",
 			"set_status",
+			"slide_edit",
 		]) {
 			expect(allNames).not.toContain(forbidden);
 			expect(active).not.toContain(forbidden);

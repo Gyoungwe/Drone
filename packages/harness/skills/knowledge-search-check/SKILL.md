@@ -1,6 +1,8 @@
 ---
 name: knowledge-search-check
 description: 知识 bot 的「检索与核对」工作方案（只读）：在知识库里检索、读证据、核对一个回答或说法，结论带依据。
+metadata:
+  domain: knowledge-base
 ---
 
 # Search and check
