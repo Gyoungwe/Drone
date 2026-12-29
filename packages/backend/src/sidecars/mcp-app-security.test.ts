@@ -73,7 +73,7 @@ async function openAndFetchRoot(session: McpAppBridgeSession) {
 it("T5-1: emits exact default zero-egress CSP and strips external scripts/preconnect/@import", async () => {
 	const nonce = "nonce1234abcd";
 	const expectedDefault =
-		"default-src 'self'; script-src 'self' 'nonce-nonce1234abcd'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'none'; font-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'";
+		"default-src 'none'; script-src 'self' 'nonce-nonce1234abcd'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'none'; font-src 'self'; media-src 'self'; worker-src 'self'; frame-src 'none'; child-src 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'";
 	expect(buildMcpAppCspHeader({ nonce })).toBe(expectedDefault);
 
 	const dirtyHtml = `<!doctype html><html><head>

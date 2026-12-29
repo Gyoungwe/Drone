@@ -165,10 +165,8 @@ export class SidecarSecurityProxy {
 	}
 	private verifyOrigin(req: IncomingMessage, required: boolean): string | null {
 		const fs = readHeader(req, "sec-fetch-site")?.trim().toLowerCase();
-		if (
-			req.headers["sec-fetch-site"] !== undefined &&
-			(required ? fs !== "same-origin" : fs === "cross-site")
-		) {
+		const hasCrossSite = fs?.split(",").some((part) => part.trim() === "cross-site") ?? false;
+		if (req.headers["sec-fetch-site"] !== undefined && (required ? fs !== "same-origin" : hasCrossSite)) {
 			return "Cross-site Sec-Fetch-Site rejected";
 		}
 		const o = req.headers.origin;

@@ -6,11 +6,16 @@ export const MAX_MCP_APP_URI_LENGTH = 512;
 export const DEFAULT_MCP_APP_READ_TIMEOUT_MS = 10_000;
 
 const MAX_CSP_DOMAIN_ENTRIES = 64;
+const MAX_BLOB_WHITESPACE_OVERHEAD = 64 * 1024;
 const [SERVER_NAME_RE, UI_HOST_RE] = [
 	/^[A-Za-z0-9._:@-]{1,128}$/u,
 	/^[a-z0-9](?:[a-z0-9._-]{0,126}[a-z0-9])?$/u,
 ];
-const [ENCODED_TRAVERSAL_RE, SAFE_BASE64_RE] = [/%(?:00|2e|2f|5c)/iu, /^[A-Za-z0-9+/=\r\n]+$/u];
+const [ENCODED_TRAVERSAL_RE, DOUBLE_ENCODED_RE, SAFE_BASE64_RE] = [
+	/%(?:00|2e|2f|5c)/iu,
+	/%25/iu,
+	/^[A-Za-z0-9+/=\r\n]+$/u,
+];
 const CSP_KEYS = ["connectDomains", "resourceDomains", "frameDomains", "baseUriDomains"] as const;
 
 export type McpAppResourceDescriptor = {
@@ -79,6 +84,29 @@ function badUri(msg: string): never {
 	throw new NshHostError("INVALID_URI", msg);
 }
 
+function assertCleanUriSegment(rawSegment: string): void {
+	let dec = rawSegment;
+	for (let pass = 0; pass < 4; pass += 1) {
+		if (ENCODED_TRAVERSAL_RE.test(dec)) badUri("Encoded path traversal is forbidden in resourceUri");
+		let next: string;
+		try {
+			next = decodeURIComponent(dec);
+		} catch {
+			badUri("Invalid percent-encoding in resourceUri");
+		}
+		if (
+			next.includes("..") ||
+			next.includes("\\") ||
+			next.includes("//") ||
+			hasControlChar(next, { includeLineSeparators: true })
+		) {
+			badUri("Path traversal is forbidden in resourceUri");
+		}
+		if (next === dec) break;
+		dec = next;
+	}
+}
+
 /** Validate SEP-1865 `ui://` resource URI; rejects non-ui schemes, credentials, traversal, NUL, and oversize URIs. */
 export function validateMcpAppResourceUri(raw: unknown): string {
 	const s = typeof raw === "string" ? raw.trim() : "";
@@ -90,8 +118,13 @@ export function validateMcpAppResourceUri(raw: unknown): string {
 	) {
 		badUri("resourceUri is empty, oversized, or contains forbidden characters");
 	}
-	if (!/^ui:\/\//iu.test(s) || ENCODED_TRAVERSAL_RE.test(s))
+	if (!/^ui:\/\//iu.test(s) || ENCODED_TRAVERSAL_RE.test(s) || DOUBLE_ENCODED_RE.test(s)) {
 		badUri("resourceUri must use a clean ui:// scheme");
+	}
+	const rawAuthority = s.slice(5).split(/[/?#]/u)[0] ?? "";
+	if (!rawAuthority || rawAuthority.includes("@") || rawAuthority.includes(":")) {
+		badUri("Invalid ui:// resourceUri authority");
+	}
 	let parsed: URL;
 	try {
 		parsed = new URL(s);
@@ -108,22 +141,9 @@ export function validateMcpAppResourceUri(raw: unknown): string {
 		badUri("Invalid ui:// resourceUri authority");
 	}
 	if ((s.slice(5).split(/[?#]/u)[0] ?? "").split("/").includes("..")) badUri("Path traversal is forbidden");
-	let dec = parsed.pathname;
-	for (let pass = 0; pass < 2; pass += 1) {
-		try {
-			dec = decodeURIComponent(dec);
-		} catch {
-			badUri("Invalid percent-encoding in resourceUri");
-		}
-		if (
-			dec.includes("..") ||
-			dec.includes("\\") ||
-			dec.includes("//") ||
-			hasControlChar(dec, { includeLineSeparators: true })
-		) {
-			badUri("Path traversal is forbidden in resourceUri");
-		}
-	}
+	assertCleanUriSegment(parsed.pathname);
+	if (parsed.search) assertCleanUriSegment(parsed.search);
+	if (parsed.hash) assertCleanUriSegment(parsed.hash);
 	return s;
 }
 
@@ -136,7 +156,9 @@ export function isValidMcpAppHtmlMime(mimeType: unknown): boolean {
 	if (base !== "text/html") return false;
 	return params.every((param) => {
 		if (!param) return true;
-		const [k, v] = param.split("=").map((s) => s.trim());
+		const parts = param.split("=").map((s) => s.trim());
+		if (parts.length !== 2) return false;
+		const [k, v] = parts;
 		return (k === "profile" && v === "mcp-app") || (k === "charset" && (v === "utf-8" || v === "utf8"));
 	});
 }
@@ -172,8 +194,12 @@ function decodeResourceHtml(item: McpResourceContentItem, maxBytes: number): { h
 		return { html: item.text, bytes };
 	}
 	if (typeof item.blob === "string") {
+		const maxB64 = Math.ceil((maxBytes * 4) / 3) + 4;
+		if (item.blob.length > maxB64 + MAX_BLOB_WHITESPACE_OVERHEAD) {
+			throw new NshHostError("PAYLOAD_TOO_LARGE", `MCP App HTML blob exceeds ${maxBytes} bytes`);
+		}
 		const compact = item.blob.replaceAll(/\s+/gu, "");
-		if (!SAFE_BASE64_RE.test(compact) || compact.length > Math.ceil((maxBytes * 4) / 3) + 4) {
+		if (!compact || !SAFE_BASE64_RE.test(compact) || compact.length > maxB64) {
 			throw new NshHostError(
 				"PAYLOAD_TOO_LARGE",
 				`MCP App HTML blob exceeds ${maxBytes} bytes or is invalid`,
@@ -196,10 +222,14 @@ export async function readLazyMcpAppResource(
 		throw new NshHostError("INVALID_PARAMS", "Invalid MCP serverName");
 	}
 	const resourceUri = validateMcpAppResourceUri(opts.resourceUri);
-	const [maxBytes, timeoutMs] = [
-		opts.maxBytes ?? MAX_MCP_APP_HTML_BYTES,
-		opts.timeoutMs ?? DEFAULT_MCP_APP_READ_TIMEOUT_MS,
-	];
+	const rawMax = opts.maxBytes ?? MAX_MCP_APP_HTML_BYTES;
+	const maxBytes =
+		Number.isFinite(rawMax) && rawMax >= 1
+			? Math.min(rawMax, MAX_MCP_APP_HTML_BYTES)
+			: MAX_MCP_APP_HTML_BYTES;
+	const rawTimeout = opts.timeoutMs ?? DEFAULT_MCP_APP_READ_TIMEOUT_MS;
+	const timeoutMs =
+		Number.isFinite(rawTimeout) && rawTimeout >= 1 ? rawTimeout : DEFAULT_MCP_APP_READ_TIMEOUT_MS;
 	const controller = new AbortController();
 	const onAbort = () => controller.abort();
 	opts.signal?.addEventListener("abort", onAbort, { once: true });
@@ -217,6 +247,7 @@ export async function readLazyMcpAppResource(
 		const res = await Promise.race([readTask, timeout]);
 		const first = res?.contents?.[0];
 		if (!first) throw new NshHostError("NOT_FOUND", "MCP resource read returned empty contents");
+		if (first.uri !== undefined) validateMcpAppResourceUri(first.uri);
 		if (!isValidMcpAppHtmlMime(first.mimeType)) {
 			throw new NshHostError("UNSUPPORTED_MEDIA_TYPE", "MCP App resource must have text/html MIME type");
 		}

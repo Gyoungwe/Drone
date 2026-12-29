@@ -1,12 +1,17 @@
 import { randomBytes } from "node:crypto";
 import type * as Proto from "@gyoungwe/drone-contracts";
 import { assertNoForbiddenKeys, hasControlChar } from "@gyoungwe/drone-contracts";
+import { redactUiErrorPaths } from "../nsh-host/handlers/ui-overrides";
 import { NshHostError } from "../nsh-host/types";
 import { ArtifactAccessRegistry } from "./artifact-access";
 import * as csp from "./mcp-app-csp";
 import {
 	cleanMcpAppBridgeText,
 	FORBIDDEN_MCP_APP_HOST_TOOLS,
+	isHostApprovedReadOnlyTool,
+	type McpAppOpenLinkApprovalContext,
+	type McpAppToolApprovalContext,
+	type McpAppToolMeta,
 	mcpAppRpcErr,
 	mcpAppRpcOk,
 	renderMcpAppHtml,
@@ -23,11 +28,35 @@ export {
 	renderMcpAppHtml,
 } from "./mcp-app-sanitize";
 
-import type {
-	McpAppOpenLinkApprovalContext,
-	McpAppToolApprovalContext,
-	McpAppToolMeta,
-} from "./mcp-app-sanitize";
+const [MAX_RPC_DEPTH, MAX_RPC_BYTES] = [16, 64 * 1024];
+const [DEFAULT_RATE_WINDOW_MS, DEFAULT_RATE_MAX_CALLS] = [10_000, 20];
+const SAFE_TOOL_NAME_RE = /^[A-Za-z0-9._-]{1,128}$/u;
+
+function assertBoundedJsonValue(value: unknown, depth = 0): void {
+	if (depth > MAX_RPC_DEPTH) {
+		throw new NshHostError("INVALID_PARAMS", "JSON-RPC payload exceeds maximum nesting depth");
+	}
+	if (!value || typeof value !== "object") return;
+	if (Array.isArray(value)) {
+		for (const item of value) assertBoundedJsonValue(item, depth + 1);
+		return;
+	}
+	for (const child of Object.values(value)) assertBoundedJsonValue(child, depth + 1);
+}
+
+function assertBoundedRpcPayload(payload: unknown): void {
+	assertBoundedJsonValue(payload, 0);
+	let serialized: string;
+	try {
+		serialized = JSON.stringify(payload);
+	} catch {
+		throw new NshHostError("INVALID_PARAMS", "JSON-RPC payload is not serializable");
+	}
+	if (Buffer.byteLength(serialized, "utf8") > MAX_RPC_BYTES) {
+		throw new NshHostError("INVALID_PARAMS", "JSON-RPC payload exceeds maximum allowed size");
+	}
+}
+
 export interface McpAppBridgeOptions {
 	readonly serverName: string;
 	readonly resourceUri: string;
@@ -36,6 +65,10 @@ export interface McpAppBridgeOptions {
 	readonly hostAllowedDomains?: readonly string[];
 	readonly initialApprovedDomains?: readonly string[];
 	readonly offlineMode?: boolean;
+	readonly requireApprovalForAllTools?: boolean;
+	readonly rateLimitMaxCalls?: number;
+	readonly rateLimitWindowMs?: number;
+	readonly now?: () => number;
 	readonly theme?: SidecarThemeTokens;
 	readonly projectCwd?: string;
 	readonly sessionId?: string;
@@ -61,18 +94,31 @@ export class McpAppBridgeSession {
 	readonly proxy: SidecarSecurityProxy;
 	private readonly approved = new Set<string>();
 	private readonly tools = new Map<string, McpAppToolMeta>();
+	private readonly uiEventTimestamps: number[] = [];
 	private readonly theme: SidecarThemeTokens;
+	private readonly now: () => number;
 	private closed = false;
 
 	constructor(private readonly options: McpAppBridgeOptions) {
 		[this.serverName, this.resourceUri] = [options.serverName, options.resourceUri];
 		this.theme = options.theme ?? buildSidecarThemeTokens("warm-alabaster");
+		this.now = options.now ?? (() => Date.now());
 		for (const d of options.initialApprovedDomains ?? []) {
+			if (options.offlineMode) break;
 			const v = csp.validateMcpAppExternalOrigin(d);
 			if (v.ok) this.approved.add(v.origin);
 		}
 		for (const t of options.allowedTools) {
-			if (!FORBIDDEN_MCP_APP_HOST_TOOLS.has(t.name.toLowerCase())) this.tools.set(t.name, t);
+			const cleanName = typeof t.name === "string" ? t.name.trim() : "";
+			if (
+				!cleanName ||
+				!SAFE_TOOL_NAME_RE.test(cleanName) ||
+				/^mcp__/iu.test(cleanName) ||
+				FORBIDDEN_MCP_APP_HOST_TOOLS.has(cleanName.toLowerCase())
+			) {
+				continue;
+			}
+			this.tools.set(cleanName, { ...t, name: cleanName });
 		}
 		this.proxy = new SidecarSecurityProxy({
 			instanceId: this.instanceId,
@@ -112,9 +158,12 @@ export class McpAppBridgeSession {
 		});
 	}
 	approveDomains(domains: readonly string[]) {
-		for (const d of domains) {
-			const v = csp.validateMcpAppExternalOrigin(d);
-			if (v.ok) this.approved.add(v.origin);
+		if (this.closed) throw new NshHostError("INVALID_STATE", "MCP App session is closed");
+		if (!this.options.offlineMode) {
+			for (const d of domains) {
+				const v = csp.validateMcpAppExternalOrigin(d);
+				if (v.ok) this.approved.add(v.origin);
+			}
 		}
 		const policy = this.evaluateCsp();
 		return { ...policy, cspHeader: csp.buildMcpAppCspHeader({ nonce: "preview00", policy }) };
@@ -143,8 +192,21 @@ export class McpAppBridgeSession {
 		};
 	}
 
+	private checkUiRateLimit(): boolean {
+		const nowTs = this.now();
+		const windowMs = this.options.rateLimitWindowMs ?? DEFAULT_RATE_WINDOW_MS;
+		const maxCalls = this.options.rateLimitMaxCalls ?? DEFAULT_RATE_MAX_CALLS;
+		while (this.uiEventTimestamps.length > 0 && nowTs - (this.uiEventTimestamps[0] ?? 0) >= windowMs) {
+			this.uiEventTimestamps.shift();
+		}
+		if (this.uiEventTimestamps.length >= maxCalls) return false;
+		this.uiEventTimestamps.push(nowTs);
+		return true;
+	}
+
 	async handleJsonRpc(input: { origin: string; bridgeToken: string; message: Proto.McpAppJsonRpcRequest }) {
-		const id = input.message?.id ?? null;
+		const rawId = input.message?.id;
+		const id = typeof rawId === "string" || typeof rawId === "number" ? rawId : null;
 		if (this.closed || !this.proxy.isListening) return mcpAppRpcErr(id, -32000, "MCP App session is closed");
 		if (
 			input.origin !== this.proxy.expectedOrigin ||
@@ -153,17 +215,26 @@ export class McpAppBridgeSession {
 		) {
 			return mcpAppRpcErr(id, -32001, "Unauthorized bridge origin or capability token");
 		}
-		assertNoForbiddenKeys(input.message, "rpcMessage");
-		if (input.message.jsonrpc !== "2.0" || typeof input.message.method !== "string") {
-			return mcpAppRpcErr(id, -32600, "Invalid JSON-RPC 2.0 request");
-		}
-		const params = (input.message.params ?? {}) as Record<string, unknown>;
-		assertNoForbiddenKeys(params, "rpcParams");
 		try {
+			assertBoundedRpcPayload(input.message);
+			assertNoForbiddenKeys(input.message, "rpcMessage");
+			if (input.message.jsonrpc !== "2.0" || typeof input.message.method !== "string") {
+				return mcpAppRpcErr(id, -32600, "Invalid JSON-RPC 2.0 request");
+			}
+			const rawParams = input.message.params;
+			if (
+				rawParams !== undefined &&
+				(!rawParams || typeof rawParams !== "object" || Array.isArray(rawParams))
+			) {
+				return mcpAppRpcErr(id, -32602, "JSON-RPC params must be a JSON object");
+			}
+			const params = (rawParams ?? {}) as Record<string, unknown>;
+			assertNoForbiddenKeys(params, "rpcParams");
 			return await this.dispatchMethod(id, input.message.method, params);
 		} catch (err) {
 			const code = err instanceof NshHostError && err.code === "FORBIDDEN" ? -32003 : -32602;
-			return mcpAppRpcErr(id, code, err instanceof Error ? err.message : String(err));
+			const msg = redactUiErrorPaths(err instanceof Error ? err.message : String(err));
+			return mcpAppRpcErr(id, code, msg);
 		}
 	}
 
@@ -188,17 +259,26 @@ export class McpAppBridgeSession {
 			});
 		}
 		if (method === "ui/message") {
+			if (!this.checkUiRateLimit()) return mcpAppRpcErr(id, -32029, "Rate limit exceeded for ui/message");
+			if (params.role !== undefined && params.role !== "user" && params.role !== "assistant") {
+				return mcpAppRpcErr(id, -32003, "Invalid ui/message role");
+			}
+			const text = cleanMcpAppBridgeText(params.content ?? params.text, "text");
 			this.options.onUiMessage?.({
 				instanceId: this.instanceId,
 				role: params.role === "user" ? "user" : "assistant",
-				text: cleanMcpAppBridgeText(params.content ?? params.text, "text"),
+				text,
 			});
 			return mcpAppRpcOk(id, { accepted: true });
 		}
 		if (method === "ui/update-model-context") {
+			if (!this.checkUiRateLimit()) {
+				return mcpAppRpcErr(id, -32029, "Rate limit exceeded for ui/update-model-context");
+			}
+			const context = cleanMcpAppBridgeText(params.content ?? params.context, "context");
 			this.options.onModelContextUpdate?.({
 				instanceId: this.instanceId,
-				context: cleanMcpAppBridgeText(params.content ?? params.context, "context"),
+				context,
 			});
 			return mcpAppRpcOk(id, { updated: true });
 		}
@@ -223,13 +303,17 @@ export class McpAppBridgeSession {
 
 	private async handleToolsCall(id: string | number | null, params: Readonly<Record<string, unknown>>) {
 		const rawName = typeof params.name === "string" ? params.name.trim() : "";
-		if (!rawName || hasControlChar(rawName, { includeLineSeparators: true })) {
+		if (
+			!rawName ||
+			hasControlChar(rawName, { includeLineSeparators: true }) ||
+			!SAFE_TOOL_NAME_RE.test(rawName)
+		) {
 			return mcpAppRpcErr(id, -32602, "Tool name is required");
 		}
 		if (params.server !== undefined && params.server !== this.serverName) {
 			return mcpAppRpcErr(id, -32003, "Cross-server tool call is forbidden");
 		}
-		if (FORBIDDEN_MCP_APP_HOST_TOOLS.has(rawName.toLowerCase())) {
+		if (/^mcp__/iu.test(rawName) || FORBIDDEN_MCP_APP_HOST_TOOLS.has(rawName.toLowerCase())) {
 			return mcpAppRpcErr(id, -32003, `Host tool "${rawName}" is forbidden from MCP App views`);
 		}
 		const toolMeta = this.tools.get(rawName);
@@ -242,9 +326,8 @@ export class McpAppBridgeSession {
 		assertNoForbiddenKeys(rawArgs, "toolArguments");
 		const safeArgs = rawArgs as Record<string, unknown>;
 		const isReadOnly =
-			toolMeta.readOnlyHint === true &&
-			toolMeta.destructiveHint !== true &&
-			toolMeta.requiresWriteApproval !== true;
+			this.options.requireApprovalForAllTools !== true &&
+			isHostApprovedReadOnlyTool(this.serverName, toolMeta, safeArgs);
 		if (!isReadOnly) {
 			const ok = this.options.confirmToolCall
 				? await this.options.confirmToolCall({

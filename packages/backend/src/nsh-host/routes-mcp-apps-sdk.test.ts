@@ -8,6 +8,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { ApprovalService } from "../services/approvals";
 import type { ExtensionAPI, ExtensionContext } from "../session-engine/sdk";
 import { createMcpAppsHandlers } from "./handlers/mcp-apps";
+import { isAllowedMobileRpc } from "./mobile-gateway/policy";
 import { createNshRouter } from "./router";
 import type { NshHostContext } from "./types";
 
@@ -214,4 +215,110 @@ it("registers all 4 mcpApps.* routes on NshRouter and maintains 0 Prompt Cache t
 	expect(await computeSystemPrefixDigest(ctx.agentDir, ctx.defaultCwd)).toBe(beforeDigest);
 	await handlers["mcpApps.close"]?.({ instanceId: opened.instanceId });
 	expect(await computeSystemPrefixDigest(ctx.agentDir, ctx.defaultCwd)).toBe(beforeDigest);
+});
+
+it("blocks mcpApps.callBridge/approveDomains in Safe Mode, fails closed on PermissionGate timeout, and denies mobile RPC", async () => {
+	const approvals = new ApprovalService();
+	const callServerTool = vi.fn(async () => ({ ok: true }));
+	const ctx = makeCtx({ backend: { approvals } });
+	const handlers = createMcpAppsHandlers(ctx, {
+		confirmTimeoutMs: 30,
+		readResource: async () => ({
+			contents: [
+				{
+					mimeType: "text/html;profile=mcp-app",
+					text: "<!doctype html><html><body>ok</body></html>",
+					_meta: { ui: { csp: { connectDomains: ["https://api.rcsb.org"] } } },
+				},
+			],
+		}),
+		listServerTools: () => [{ name: "write_pdb", readOnlyHint: false }],
+		callServerTool,
+	});
+	const opened = (await handlers["mcpApps.open"]?.({
+		serverName: "mol",
+		resourceUri: "ui://mol/view",
+	})) as McpAppSessionDto;
+
+	// Pending confirmation with no user response times out and fails closed with zero execution.
+	const seenIds = new Set<string>();
+	const unsub = approvals.onRequest((req) => {
+		seenIds.add(req.id);
+	});
+	const [r1, r2] = (await Promise.all([
+		handlers["mcpApps.callBridge"]?.({
+			instanceId: opened.instanceId,
+			origin: opened.origin,
+			bridgeToken: opened.bridgeToken ?? "",
+			message: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "write_pdb" } },
+		}),
+		handlers["mcpApps.callBridge"]?.({
+			instanceId: opened.instanceId,
+			origin: opened.origin,
+			bridgeToken: opened.bridgeToken ?? "",
+			message: { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "write_pdb" } },
+		}),
+	])) as Array<{ error?: { code: number } }>;
+	unsub();
+	expect(r1?.error?.code).toBe(-32003);
+	expect(r2?.error?.code).toBe(-32003);
+	expect(seenIds.size).toBe(2);
+	expect(callServerTool).not.toHaveBeenCalled();
+
+	// Dynamic Safe Mode blocks callBridge & approveDomains while close still tears down cleanly.
+	vi.stubEnv("DRONE_SAFE_MODE", "1");
+	await expect(
+		handlers["mcpApps.callBridge"]?.({
+			instanceId: opened.instanceId,
+			origin: opened.origin,
+			bridgeToken: opened.bridgeToken ?? "",
+			message: { jsonrpc: "2.0", id: 3, method: "ping" },
+		}),
+	).rejects.toMatchObject({ code: "SAFE_MODE_ACTIVE" });
+	await expect(
+		handlers["mcpApps.approveDomains"]?.({
+			instanceId: opened.instanceId,
+			domains: ["https://api.rcsb.org"],
+		}),
+	).rejects.toMatchObject({ code: "SAFE_MODE_ACTIVE" });
+	expect(await handlers["mcpApps.close"]?.({ instanceId: opened.instanceId })).toEqual({
+		ok: true,
+		instanceId: opened.instanceId,
+		closed: true,
+	});
+
+	// Mobile gateway rejects all mcpApps.* RPCs in both readonly and collaborate modes.
+	for (const method of ["mcpApps.open", "mcpApps.approveDomains", "mcpApps.callBridge", "mcpApps.close"]) {
+		expect(isAllowedMobileRpc("readonly", method)).toBe(false);
+		expect(isAllowedMobileRpc("collaborate", method)).toBe(false);
+	}
+});
+
+it("enforces MAX_MCP_APP_SESSIONS synchronously across concurrent async mcpApps.open calls", async () => {
+	let release!: () => void;
+	const gate = new Promise<void>((r) => {
+		release = r;
+	});
+	const handlers = createMcpAppsHandlers(makeCtx(), {
+		readResource: async () => {
+			await gate;
+			return {
+				contents: [
+					{ mimeType: "text/html;profile=mcp-app", text: "<!doctype html><html><body>ok</body></html>" },
+				],
+			};
+		},
+	});
+	const pending = Array.from({ length: 20 }, (_, i) =>
+		handlers["mcpApps.open"]?.({ serverName: "mol", resourceUri: `ui://mol/v${i}` }),
+	);
+	release();
+	const results = await Promise.allSettled(pending);
+	const fulfilled = results.filter((r) => r.status === "fulfilled");
+	const rejected = results.filter((r) => r.status === "rejected");
+	expect(fulfilled).toHaveLength(16);
+	expect(rejected).toHaveLength(4);
+	for (const r of rejected) {
+		expect(r.reason).toMatchObject({ code: "INVALID_STATE" });
+	}
 });
