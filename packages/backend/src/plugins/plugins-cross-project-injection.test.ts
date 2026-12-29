@@ -1,16 +1,11 @@
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { AccountsConnectResult, AccountsSwitchResult } from "@gyoungwe/drone-contracts/nsh-protocol";
-import { expect, it, vi } from "vitest";
+import type { AccountsSwitchResult } from "@gyoungwe/drone-contracts/nsh-protocol";
+import { expect, it } from "vitest";
 import { HostCredentialVault } from "../extensions/credential-vault";
 import { makeHarnessExtension, RESEARCH_CREDENTIAL_BRAND } from "../extensions/harness";
 import { HostEventHub } from "../extensions/host-events";
-import {
-	createDefaultPluginAccountsDeps,
-	createPluginAccountHandlers,
-} from "../nsh-host/handlers/plugins-accounts";
-import type { NshHostContext } from "../nsh-host/types";
 import {
 	createPluginSecurityExtensions,
 	createPluginSkillBashTool,
@@ -21,58 +16,9 @@ import {
 	collectActiveManagedEnvKeys,
 	MANAGED_ENV_HINT_SECTION,
 } from "./managed-env-hint";
-import { PluginRegistryStore } from "./registry";
+import { connectPluginApiKey, setupCrossProjectEnv } from "./plugins-cross-project-test-helpers";
 import { projectManagedSkills } from "./science-fetch";
-import { SecretInjector } from "./secret-injector";
-import { registerHostPluginSecurityContext, resolveSessionSkillEnvSync } from "./session-skill-env";
-import { SecretRedactor } from "./stream-redactor";
-
-async function setupEnv() {
-	const root = await mkdtemp(join(tmpdir(), "drone-cross-project-secret-"));
-	const agentDir = join(root, "agent");
-	const projectA = join(root, "project-a");
-	const projectB = join(root, "project-b");
-	await Promise.all([
-		mkdir(agentDir, { recursive: true }),
-		mkdir(projectA, { recursive: true }),
-		mkdir(projectB, { recursive: true }),
-	]);
-	const deps = createDefaultPluginAccountsDeps(agentDir);
-	const redactor = new SecretRedactor();
-	const injector = new SecretInjector(deps.accountStore, deps.grantService, redactor);
-	const registry = new PluginRegistryStore(agentDir);
-	const unregister = registerHostPluginSecurityContext(agentDir, {
-		accountStore: deps.accountStore,
-		grantService: deps.grantService,
-		injector,
-		redactor,
-		registry,
-	});
-	const ctx: NshHostContext = {
-		backend: {
-			sessions: {
-				reloadMcpSessions: vi.fn(async () => undefined),
-			} as unknown as NonNullable<NshHostContext["backend"]["sessions"]>,
-		},
-		agentDir,
-		defaultCwd: projectA,
-		workspaceRoots: new Set([projectA, projectB]),
-		extensionRoots: [],
-		emitEvent: () => undefined,
-	};
-	return {
-		agentDir,
-		projectA,
-		projectB,
-		deps,
-		redactor,
-		ctx,
-		cleanup: async () => {
-			unregister();
-			await rm(root, { recursive: true, force: true });
-		},
-	};
-}
+import { resolveSessionSkillEnvSync } from "./session-skill-env";
 
 function mountHarnessForCreds(agentDir: string, cwd: string) {
 	const busHandlers = new Map<string, Set<(data: unknown) => void>>();
@@ -134,31 +80,13 @@ async function withProcessEnv<T>(
 	}
 }
 
-function connectApiKey(
-	handlers: ReturnType<typeof createPluginAccountHandlers>,
-	provider: string,
-	secret: string,
-	extra?: Record<string, unknown>,
-) {
-	return handlers["accounts.connect"]?.({
-		provider,
-		label: provider,
-		method: "api_key",
-		secret,
-		consumerKind: "plugin",
-		consumerId: "builtin:literature",
-		...extra,
-	}) as Promise<AccountsConnectResult>;
-}
-
 it("1. defaults global builtin:literature connect (without scope) to global so Project B resolves OPENALEX_API_KEY", async ({
 	onTestFinished,
 }) => {
-	const env = await setupEnv();
+	const env = await setupCrossProjectEnv();
 	onTestFinished(env.cleanup);
-	const handlers = createPluginAccountHandlers(env.ctx, env.deps);
 	const secret = "oa_live_secret_cross_proj_998877";
-	const connected = await connectApiKey(handlers, "openalex", secret, {
+	const connected = await connectPluginApiKey(env.handlers, "openalex", secret, {
 		projectCwd: env.projectA,
 		domains: ["api.openalex.org", "content.openalex.org"],
 		envKeys: ["OPENALEX_API_KEY"],
@@ -178,11 +106,10 @@ it("1. defaults global builtin:literature connect (without scope) to global so P
 it("2. accounts.switch auto-upserts in Project B without NOT_FOUND and upgrades legacy project grant to global", async ({
 	onTestFinished,
 }) => {
-	const env = await setupEnv();
+	const env = await setupCrossProjectEnv();
 	onTestFinished(env.cleanup);
-	const handlers = createPluginAccountHandlers(env.ctx, env.deps);
 	const secret = "oa_legacy_secret_upgrade_445566";
-	const legacy = await connectApiKey(handlers, "openalex", secret, {
+	const legacy = await connectPluginApiKey(env.handlers, "openalex", secret, {
 		scope: "project",
 		projectCwd: env.projectA,
 		domains: ["api.openalex.org", "content.openalex.org"],
@@ -192,7 +119,7 @@ it("2. accounts.switch auto-upserts in Project B without NOT_FOUND and upgrades 
 	expect(legacy.grant?.scope).toBe("project");
 	expect(resolveSessionSkillEnvSync(env.agentDir, env.projectB).injectedCount).toBe(0);
 
-	const projBSwitch = (await handlers["accounts.switch"]?.({
+	const projBSwitch = (await env.handlers["accounts.switch"]?.({
 		provider: "openalex",
 		accountId: legacy.account.accountId,
 		consumerKind: "plugin",
@@ -205,7 +132,7 @@ it("2. accounts.switch auto-upserts in Project B without NOT_FOUND and upgrades 
 	expect(projBSwitch.grant.projectCwd).toBe(env.projectB);
 	expect(resolveSessionSkillEnvSync(env.agentDir, env.projectB).env.OPENALEX_API_KEY).toBe(secret);
 
-	const globalUpgrade = (await handlers["accounts.switch"]?.({
+	const globalUpgrade = (await env.handlers["accounts.switch"]?.({
 		provider: "openalex",
 		accountId: legacy.account.accountId,
 		consumerKind: "plugin",
@@ -226,11 +153,10 @@ it("2. accounts.switch auto-upserts in Project B without NOT_FOUND and upgrades 
 it("3. zero-secret envKeys hint exposes ONLY variable names and NEVER secret values", async ({
 	onTestFinished,
 }) => {
-	const env = await setupEnv();
+	const env = await setupCrossProjectEnv();
 	onTestFinished(env.cleanup);
-	const handlers = createPluginAccountHandlers(env.ctx, env.deps);
 	const secret = "oa_super_secret_never_in_prompt_123456";
-	await connectApiKey(handlers, "openalex", secret, { projectCwd: env.projectA });
+	await connectPluginApiKey(env.handlers, "openalex", secret, { projectCwd: env.projectA });
 
 	expect(collectActiveManagedEnvKeys(env.agentDir, env.projectB)).toEqual(["OPENALEX_API_KEY"]);
 	const sections: Record<string, string> = {};
@@ -289,16 +215,15 @@ it("4. science-fetch projects Drone host-managed credentials notice after YAML f
 it("5. pi-research:credential resolves openalex, ncbi, and semantic-scholar from GrantService + registers in SecretRedactor without mutating process.env", async ({
 	onTestFinished,
 }) => {
-	const env = await setupEnv();
+	const env = await setupCrossProjectEnv();
 	onTestFinished(env.cleanup);
-	const handlers = createPluginAccountHandlers(env.ctx, env.deps);
 	const pairs = [
 		["openalex", "oa_bridge_secret_111222333"],
 		["ncbi", "ncbi_bridge_secret_444555666"],
 		["semantic-scholar", "s2_bridge_secret_777888999"],
 	] as const;
 	for (const [provider, secret] of pairs) {
-		await connectApiKey(handlers, provider, secret, { scope: "global" });
+		await connectPluginApiKey(env.handlers, provider, secret, { scope: "global" });
 	}
 
 	const askCred = mountHarnessForCreds(env.agentDir, env.projectB);
@@ -332,11 +257,10 @@ function runRedactorExt(agentDir: string, cwd: string, event: Record<string, unk
 it("6. shared bash spawnHook injects secrets, strips hijack env vars, preserves PATH/HOME/UV_*/VIRTUAL_ENV, and redacts tool_result", async ({
 	onTestFinished,
 }) => {
-	const env = await setupEnv();
+	const env = await setupCrossProjectEnv();
 	onTestFinished(env.cleanup);
-	const handlers = createPluginAccountHandlers(env.ctx, env.deps);
 	const secret = "oa_bash_spawn_secret_55667788";
-	await connectApiKey(handlers, "openalex", secret, { scope: "global" });
+	await connectPluginApiKey(env.handlers, "openalex", secret, { scope: "global" });
 
 	let capturedEnv: NodeJS.ProcessEnv | undefined;
 	const bashTool = createPluginSkillBashTool(env.agentDir, env.projectB, {

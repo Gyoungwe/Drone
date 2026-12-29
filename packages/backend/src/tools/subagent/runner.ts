@@ -16,6 +16,7 @@ import type { SessionTraces } from "../../session/traces";
 import { makeUiContext } from "../../session/ui-context";
 
 import {
+	childSessionHasBash,
 	createPluginSecurityExtensions,
 	createPluginSkillBashTool,
 } from "../../session-engine/plugin-bash-runtime";
@@ -289,6 +290,7 @@ export async function spawnBotChildSession(
 			getEffectiveMode,
 		}),
 	);
+	const hasBash = childSessionHasBash(sessionTools, settingsManager.getDefaultTools?.());
 	const inlineFactories = placeFinalPermissionCheckLast([
 		permission.gate,
 		childInlineCalendarExtension({
@@ -304,7 +306,7 @@ export async function spawnBotChildSession(
 		...childMcpExtensions(mcpServers, agentDir),
 		...childToolDiscoveryExtensions({ botId: req.botId, mcpServers, tools: req.tools }),
 		...(deps.extensionHarness ? [makeHarnessExtension(deps.extensionHarness.deps(), "bot")] : []),
-		...createPluginSecurityExtensions(agentDir, canonicalCwd),
+		...createPluginSecurityExtensions(agentDir, canonicalCwd, { includeEnvHint: hasBash }),
 		permission.finalCheck,
 	]);
 
@@ -332,7 +334,7 @@ export async function spawnBotChildSession(
 	});
 	await loader.reload();
 
-	const pluginBashTool = sessionTools.includes("bash")
+	const pluginBashTool = hasBash
 		? createPluginSkillBashTool(agentDir, canonicalCwd, {
 				commandPrefix: settingsManager.getShellCommandPrefix?.(),
 				shellPath: settingsManager.getShellPath?.(),

@@ -27,9 +27,11 @@ import { hostMcpTransportPool } from "../../session-engine/mcp-transport-pool";
 import { localFileKeyProtector } from "../../storage/host-signing-key";
 import { type NshHostContext, NshHostError, type RpcHandler } from "../types";
 import {
+	assertPluginGrantScopeAllowed,
 	createPluginAccountResolver,
 	normalizeConsumerId,
 	resolveDefaultGrantScope,
+	resolveSwitchTarget,
 } from "./plugins-accounts-resolver";
 import { startPluginOAuthLoopbackConnect } from "./plugins-oauth-flow";
 
@@ -94,6 +96,35 @@ function buildConnectSecret(input: AccountsConnectInput, secretVal: string) {
 	return { apiKey: secretVal, ...(input.metadata ? { extra: input.metadata } : {}) };
 }
 
+function startConnectOAuth(
+	ctx: NshHostContext,
+	deps: PluginAccountsDeps,
+	provider: string,
+	input: AccountsConnectInput,
+	resolvedScope: "global" | "project",
+	normalizedConsumerId: string | undefined,
+): Promise<AccountsConnectResult> {
+	const oauthInput: AccountsConnectInput = {
+		...input,
+		scope: resolvedScope,
+		...(resolvedScope === "global" ? { projectCwd: undefined } : {}),
+		...(normalizedConsumerId ? { consumerId: normalizedConsumerId } : {}),
+	};
+	return startPluginOAuthLoopbackConnect(
+		ctx,
+		{
+			oauthBroker: deps.oauthBroker,
+			grantService: deps.grantService,
+			securityRuntime: deps.securityRuntime,
+			isProtectorAvailable: () => deps.accountStore.isProtectorAvailable(),
+			getRevision: () => deps.accountStore.getRevision(),
+			onChanged: (payload) => emitChanged(ctx, payload),
+		},
+		provider,
+		oauthInput,
+	);
+}
+
 async function handleConnect(
 	ctx: NshHostContext,
 	deps: PluginAccountsDeps,
@@ -104,32 +135,25 @@ async function handleConnect(
 	if (!provider) throw new NshHostError("INVALID_ARGS", "provider is required");
 	const policy = getTrustedProvider(provider);
 	const normalizedConsumerId = normalizeConsumerId(ctx.agentDir, input.consumerId);
+	const consumerKind = input.consumerKind ?? "plugin";
 	const resolvedScope = resolveDefaultGrantScope(
 		ctx.agentDir,
 		normalizedConsumerId,
 		input.scope,
 		input.projectCwd,
 	);
-	if (input.method === "oauth" && !input.secret?.trim()) {
-		const oauthInput: AccountsConnectInput = {
-			...input,
+	if (normalizedConsumerId) {
+		assertPluginGrantScopeAllowed({
+			agentDir: ctx.agentDir,
+			consumerKind,
+			consumerId: normalizedConsumerId,
 			scope: resolvedScope,
-			...(resolvedScope === "global" ? { projectCwd: undefined } : {}),
-			...(normalizedConsumerId ? { consumerId: normalizedConsumerId } : {}),
-		};
-		return startPluginOAuthLoopbackConnect(
-			ctx,
-			{
-				oauthBroker: deps.oauthBroker,
-				grantService: deps.grantService,
-				securityRuntime: deps.securityRuntime,
-				isProtectorAvailable: () => deps.accountStore.isProtectorAvailable(),
-				getRevision: () => deps.accountStore.getRevision(),
-				onChanged: (payload) => emitChanged(ctx, payload),
-			},
-			provider,
-			oauthInput,
-		);
+			projectCwd: input.projectCwd,
+			requireInstalled: true,
+		});
+	}
+	if (input.method === "oauth" && !input.secret?.trim()) {
+		return startConnectOAuth(ctx, deps, provider, input, resolvedScope, normalizedConsumerId);
 	}
 	const secretVal = input.method === "email" ? input.email?.trim() : input.secret?.trim();
 	if (!secretVal) throw new NshHostError("INVALID_ARGS", "Credential secret or email is required");
@@ -262,23 +286,21 @@ async function handleSwitch(
 			`Account "${acct.accountId}" belongs to provider "${acct.provider}", not "${requestedProvider}"`,
 		);
 	}
-	const normalizedConsumerId = normalizeConsumerId(ctx.agentDir, input.consumerId) ?? input.consumerId;
-	const existingDirect = deps.grantService.listGrants({
+	const rawConsumerId = typeof input.consumerId === "string" ? input.consumerId.trim() : "";
+	if (!rawConsumerId) throw new NshHostError("INVALID_ARGS", "consumerId is required");
+	const consumerKind = input.consumerKind ?? "plugin";
+	const { targetConsumerId, resolvedScope } = resolveSwitchTarget({
+		agentDir: ctx.agentDir,
+		grantService: deps.grantService,
 		provider: requestedProvider,
-		consumerId: input.consumerId,
+		consumerKind,
+		rawConsumerId,
+		explicitScope: input.scope,
 		projectCwd: input.projectCwd,
-	}).grants;
-	const targetConsumerId = existingDirect.length > 0 ? input.consumerId : normalizedConsumerId;
-	const hasMatchingProjectGrant =
-		Boolean(input.projectCwd) &&
-		existingDirect.some((g) => g.scope === "project" && g.projectCwd === input.projectCwd);
-	const resolvedScope =
-		input.scope ??
-		(hasMatchingProjectGrant
-			? "project"
-			: resolveDefaultGrantScope(ctx.agentDir, targetConsumerId, undefined, input.projectCwd));
+	});
 	const switched = await deps.grantService.switchAccount({
 		...input,
+		consumerKind,
 		consumerId: targetConsumerId,
 		scope: resolvedScope,
 		projectCwd: resolvedScope === "project" ? input.projectCwd : undefined,

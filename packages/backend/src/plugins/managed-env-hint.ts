@@ -43,6 +43,7 @@ export function withManagedCredentialsNotice(skillId: string, file: SafeSourceFi
 }
 
 export const MANAGED_ENV_HINT_SECTION = "drone-managed-credentials";
+const SAFE_ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/u;
 
 /**
  * Collects active, non-secret environment variable NAMES granted for `cwd`.
@@ -57,22 +58,39 @@ export function collectActiveManagedEnvKeys(
 	const grantService = overrideCtx?.grantService ?? base?.grantService;
 	if (!grantService) return [];
 	const registry = overrideCtx?.registry ?? base?.registry ?? new PluginRegistryStore(agentDir);
-	const { grants } = grantService.listGrants({ projectCwd: cwd });
+	let grants: ReturnType<HostPluginSecurityContext["grantService"]["listGrants"]>["grants"];
+	try {
+		grants = grantService.listGrants({ projectCwd: cwd }).grants;
+	} catch {
+		return [];
+	}
 	const keys = new Set<string>();
 	for (const g of grants) {
+		if (!g || typeof g !== "object") continue;
 		if (g.consumerKind !== "plugin" || g.status !== "active") continue;
 		if (g.delivery !== "env" && g.delivery !== "email_param") continue;
-		if (!isPluginEnabledInProject(registry, g.consumerId, cwd)) continue;
-		const active = grantService.findActiveGrant({
-			consumerKind: "plugin",
-			consumerId: g.consumerId,
-			provider: canonicalizeProviderId(g.provider),
-			projectCwd: cwd,
-		});
-		if (!active) continue;
+		if (typeof g.consumerId !== "string" || typeof g.provider !== "string") continue;
+		try {
+			if (!isPluginEnabledInProject(registry, g.consumerId, cwd)) continue;
+		} catch {
+			continue;
+		}
+		let active: ReturnType<HostPluginSecurityContext["grantService"]["findActiveGrant"]>;
+		try {
+			active = grantService.findActiveGrant({
+				consumerKind: "plugin",
+				consumerId: g.consumerId,
+				provider: canonicalizeProviderId(g.provider),
+				projectCwd: cwd,
+			});
+		} catch {
+			continue;
+		}
+		if (!active || !Array.isArray(active.envKeys)) continue;
 		for (const envKey of active.envKeys) {
+			if (typeof envKey !== "string") continue;
 			const trimmed = envKey.trim();
-			if (!trimmed || isHijackEnvKey(trimmed) || isBlockedEnvKey(trimmed)) continue;
+			if (!SAFE_ENV_KEY_RE.test(trimmed) || isHijackEnvKey(trimmed) || isBlockedEnvKey(trimmed)) continue;
 			keys.add(trimmed);
 		}
 	}
@@ -83,8 +101,9 @@ export function collectActiveManagedEnvKeys(
  * Formats a concise, zero-secret system prompt section exposing ONLY managed env variable NAMES.
  */
 export function formatManagedEnvHint(envKeys: readonly string[]): string {
-	if (envKeys.length === 0) return "";
-	const names = envKeys.map((k) => `\`${k}\``).join(", ");
+	const safeKeys = envKeys.filter((k) => SAFE_ENV_KEY_RE.test(k));
+	if (safeKeys.length === 0) return "";
+	const names = safeKeys.map((k) => `\`${k}\``).join(", ");
 	return [
 		"[Drone Host Managed Credentials]",
 		`Active environment variables in this workspace: ${names} (automatically injected into \`bash\` subprocesses by Drone host).`,
@@ -92,14 +111,26 @@ export function formatManagedEnvHint(envKeys: readonly string[]): string {
 	].join("\n");
 }
 
-function promptSectionsOf(event: unknown): Record<string, string> | undefined {
+function promptOptionsOf(event: unknown):
+	| {
+			readonly sections: Record<string, string>;
+			readonly bashExcluded: boolean;
+	  }
+	| undefined {
 	if (!event || typeof event !== "object") return undefined;
 	const opts = (event as { systemPromptOptions?: unknown }).systemPromptOptions;
 	if (!opts || typeof opts !== "object") return undefined;
-	const sections = (opts as { sections?: unknown }).sections;
-	return sections && typeof sections === "object" && !Array.isArray(sections)
-		? (sections as Record<string, string>)
-		: undefined;
+	const rawSections = (opts as { sections?: unknown }).sections;
+	if (!rawSections || typeof rawSections !== "object" || Array.isArray(rawSections)) return undefined;
+	const selectedTools = (opts as { selectedTools?: unknown }).selectedTools;
+	const bashExcluded =
+		Array.isArray(selectedTools) &&
+		!selectedTools.some(
+			(t) =>
+				typeof t === "string" &&
+				(t === "bash" || t === "+bash" || t.startsWith("bash:") || t.startsWith("+bash:")),
+		);
+	return { sections: rawSections as Record<string, string>, bashExcluded };
 }
 
 /**
@@ -112,9 +143,10 @@ export function applyManagedEnvHintSection(
 	cwd: string,
 	overrideCtx?: Partial<Pick<HostPluginSecurityContext, "grantService" | "registry">>,
 ): void {
-	const sections = promptSectionsOf(event);
-	if (!sections) return;
-	if (!agentDir) {
+	const promptOpts = promptOptionsOf(event);
+	if (!promptOpts) return;
+	const { sections, bashExcluded } = promptOpts;
+	if (!agentDir || bashExcluded) {
 		delete sections[MANAGED_ENV_HINT_SECTION];
 		return;
 	}

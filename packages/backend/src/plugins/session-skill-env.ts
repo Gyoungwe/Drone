@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import type { AccountStore } from "../extensions/account-store";
 import { isBlockedEnvKey } from "../nsh-host/handlers/settings-guards";
+import { areSameProjectPathsSync } from "../project/project-path";
 import type { GrantService } from "./grant-service";
 import { canonicalizeProviderId } from "./provider-registry";
 import { PluginRegistryStore } from "./registry";
@@ -49,10 +50,21 @@ export function isPluginEnabledInProject(
 	consumerId: string,
 	cwd: string,
 ): boolean {
-	const rec = registry.read().plugins.find((p) => p.pluginKey === consumerId || p.installId === consumerId);
-	if (!rec) return true;
-	if (!rec.enabled || rec.disabledProjects.includes(cwd)) return false;
-	return !(rec.scope === "project" && rec.projectCwd && rec.projectCwd !== cwd);
+	const plugins = registry.read().plugins;
+	const byId = plugins.find((p) => p.installId === consumerId);
+	const evalRecord = (rec: (typeof plugins)[number]) => {
+		if (!rec.enabled || rec.disabledProjects.some((p) => areSameProjectPathsSync(p, cwd))) return false;
+		return rec.scope !== "project" || Boolean(rec.projectCwd && areSameProjectPathsSync(rec.projectCwd, cwd));
+	};
+	if (byId) return evalRecord(byId);
+	const byKey = plugins.filter((p) => p.pluginKey === consumerId);
+	if (byKey.length === 0) return false;
+	const projMatch = byKey.find(
+		(p) => p.scope === "project" && p.projectCwd && areSameProjectPathsSync(p.projectCwd, cwd),
+	);
+	if (projMatch) return evalRecord(projMatch);
+	const globalRec = byKey.find((p) => p.scope === "global");
+	return globalRec ? evalRecord(globalRec) : false;
 }
 
 function collectCandidateConsumerProviders(
@@ -155,6 +167,17 @@ export function resolveSessionSkillEnvSync(
 	return mergeInjectionOutcomes(outcomes);
 }
 
+const PRESERVED_TOOLING_ENV_KEYS = new Set([
+	"PATH",
+	"PATHEXT",
+	"HOME",
+	"USERPROFILE",
+	"VIRTUAL_ENV",
+	"COMSPEC",
+	"SYSTEMROOT",
+	"WINDIR",
+]);
+
 /**
  * Strips startup-hijack env vars (`NODE_OPTIONS`, `PYTHONSTARTUP`, `BASH_ENV`, `ENV`, `LD_*`, `DYLD_*`, ...)
  * while explicitly preserving normal developer tooling vars (`PATH`, `HOME`, `UV_*`, `VIRTUAL_ENV`, etc.).
@@ -164,7 +187,7 @@ export function stripHijackEnv(env: Readonly<Record<string, string | undefined>>
 	for (const [k, v] of Object.entries(env)) {
 		if (v === undefined) continue;
 		const upper = k.toUpperCase();
-		if (upper === "PATH" || upper === "HOME" || upper === "VIRTUAL_ENV" || upper.startsWith("UV_")) {
+		if (PRESERVED_TOOLING_ENV_KEYS.has(upper) || upper.startsWith("UV_")) {
 			out[k] = v;
 			continue;
 		}

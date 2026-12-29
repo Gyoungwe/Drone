@@ -287,7 +287,7 @@ function attachSessionBridges(
 		: undefined;
 	const isMain = session.kind === "main";
 	return [
-		...credentialListeners(bus, deps, session.cwd),
+		...credentialListeners(bus, deps, session),
 		...skillPolicyListeners(bus, deps, session),
 		...askUserProposalListeners(bus, ctx, pi, deps, session),
 		...(deps.memorySyncBus

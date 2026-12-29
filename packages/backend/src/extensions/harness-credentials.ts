@@ -1,6 +1,7 @@
 import { canonicalizeProviderId } from "../plugins/provider-registry";
 import { PluginRegistryStore } from "../plugins/registry";
 import { getHostPluginSecurityContext, isPluginEnabledInProject } from "../plugins/session-skill-env";
+import { getChildEventCaller } from "./child-event-bus";
 import type { HostCredentialVault } from "./credential-vault";
 import type { EventBus } from "./host-events";
 
@@ -28,11 +29,8 @@ async function resolveResearchPluginCredential(
 	const registry = securityCtx.registry ?? new PluginRegistryStore(agentDir);
 	const { grants } = securityCtx.grantService.listGrants({ provider, projectCwd: cwd });
 	for (const candidate of grants) {
-		if (candidate.status !== "active") continue;
-		if (
-			candidate.consumerKind === "plugin" &&
-			!isPluginEnabledInProject(registry, candidate.consumerId, cwd)
-		) {
+		if (candidate.status !== "active" || candidate.consumerKind !== "plugin") continue;
+		if (!isPluginEnabledInProject(registry, candidate.consumerId, cwd)) {
 			continue;
 		}
 		const active = securityCtx.grantService.findActiveGrant({
@@ -43,9 +41,9 @@ async function resolveResearchPluginCredential(
 		});
 		if (!active) continue;
 		const resolved = await securityCtx.accountStore.resolveSecret(active.accountId);
-		const apiKey = resolved?.secret.apiKey ?? resolved?.secret.accessToken;
+		const apiKey = (resolved?.secret.apiKey ?? resolved?.secret.accessToken)?.trim();
 		if (!apiKey) continue;
-		securityCtx.redactor.register(apiKey, `pi-research:${provider}:${active.grantId}`);
+		securityCtx.redactor.register(apiKey, `pi-research:${provider}:${active.grantId}:${active.accountId}`);
 		return {
 			[RESEARCH_CREDENTIAL_BRAND]: true,
 			v: 1,
@@ -56,20 +54,37 @@ async function resolveResearchPluginCredential(
 	return null;
 }
 
+export interface CredentialSessionScope {
+	readonly id: string;
+	readonly cwd: string;
+	readonly kind: "main" | "bot";
+}
+
+function belongsToSession(raw: unknown, session: CredentialSessionScope): boolean {
+	const caller = getChildEventCaller(raw);
+	return session.kind === "main" ? caller === undefined : caller === session.id;
+}
+
 export function credentialListeners(
 	bus: EventBus,
 	deps: {
 		readonly credentials?: Pick<HostCredentialVault, "webdav" | "zotero">;
 		readonly agentDir?: string;
 	},
-	sessionCwd: string,
+	session: CredentialSessionScope,
 ): (() => void)[] {
 	const vault = deps.credentials;
 	const offs: (() => void)[] = [];
 	if (vault) {
 		offs.push(
 			bus.on("pi-knowledge:credential", (raw) => {
-				if (!isPayload(raw) || raw.kind !== "webdav" || typeof raw.endpoint !== "string") return;
+				if (
+					!belongsToSession(raw, session) ||
+					!isPayload(raw) ||
+					raw.kind !== "webdav" ||
+					typeof raw.endpoint !== "string"
+				)
+					return;
 				replyOf(raw)?.(
 					vault
 						.webdav(raw.endpoint)
@@ -81,7 +96,7 @@ export function credentialListeners(
 	}
 	offs.push(
 		bus.on("pi-research:credential", (raw) => {
-			if (!isPayload(raw) || typeof raw.service !== "string") return;
+			if (!belongsToSession(raw, session) || !isPayload(raw) || typeof raw.service !== "string") return;
 			if (raw.service === "zotero") {
 				if (!vault) return;
 				replyOf(raw)?.(
@@ -94,7 +109,7 @@ export function credentialListeners(
 			}
 			if (RESEARCH_PLUGIN_SERVICES.has(raw.service)) {
 				replyOf(raw)?.(
-					resolveResearchPluginCredential(deps.agentDir, sessionCwd, raw.service).catch(() => null),
+					resolveResearchPluginCredential(deps.agentDir, session.cwd, raw.service).catch(() => null),
 				);
 			}
 		}),

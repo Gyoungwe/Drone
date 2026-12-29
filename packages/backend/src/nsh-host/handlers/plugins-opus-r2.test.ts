@@ -8,6 +8,7 @@ import { HostCredentialVault } from "../../extensions/credential-vault";
 import { AccountMigrationService } from "../../plugins/account-migration";
 import { GrantService } from "../../plugins/grant-service";
 import { OAuthBroker } from "../../plugins/oauth-broker";
+import { makeTestInstalledPlugin } from "../../plugins/plugins-cross-project-test-helpers";
 import { PluginRegistryStore } from "../../plugins/registry";
 import { wirePluginSecurityRuntime } from "../../plugins/runtime-wiring";
 import {
@@ -76,12 +77,17 @@ it("§3-A: injects active AlphaGenome skill env, redacts secret, and returns {} 
 	const baseDeps = makeAccountsDeps(agentDir);
 	const pool = new HostMcpTransportPool();
 	const runtime = wirePluginSecurityRuntime({ ...baseDeps, pool, agentDir });
+	const registry = new PluginRegistryStore(agentDir);
+	registry.writeLocked({
+		plugins: [makeTestInstalledPlugin({ pluginKey: "builtin:genomics", scope: "global" })],
+		componentOwners: {},
+	});
 	const unregister = registerHostPluginSecurityContext(agentDir, {
 		accountStore: baseDeps.accountStore,
 		grantService: baseDeps.grantService,
 		injector: runtime.injector,
 		redactor: runtime.redactor,
-		registry: new PluginRegistryStore(agentDir),
+		registry,
 	});
 	const accountHandlers = createPluginAccountHandlers(makeCtx(agentDir, cwd), {
 		...baseDeps,
@@ -271,12 +277,17 @@ it("R3-1: forwards commandPrefix and shellPath to custom bash tool while preserv
 	const baseDeps = makeAccountsDeps(join(root, "agent"));
 	const pool = new HostMcpTransportPool();
 	const runtime = wirePluginSecurityRuntime({ ...baseDeps, pool, agentDir: join(root, "agent") });
+	const r3Registry = new PluginRegistryStore(join(root, "agent"));
+	r3Registry.writeLocked({
+		plugins: [makeTestInstalledPlugin({ pluginKey: "builtin:genomics", scope: "global" })],
+		componentOwners: {},
+	});
 	const unregister = registerHostPluginSecurityContext(hostAgentDir, {
 		accountStore: baseDeps.accountStore,
 		grantService: baseDeps.grantService,
 		injector: runtime.injector,
 		redactor: runtime.redactor,
-		registry: new PluginRegistryStore(join(root, "agent")),
+		registry: r3Registry,
 	});
 	const accountHandlers = createPluginAccountHandlers(makeCtx(join(root, "agent"), cwd), {
 		...baseDeps,

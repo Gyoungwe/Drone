@@ -15,6 +15,8 @@ import type {
 } from "@gyoungwe/drone-contracts/nsh-protocol";
 import { expect, it, vi } from "vitest";
 import { OAuthBroker } from "../../plugins/oauth-broker";
+import { makeTestInstalledPlugin } from "../../plugins/plugins-cross-project-test-helpers";
+import { PluginRegistryStore } from "../../plugins/registry";
 import { wirePluginSecurityRuntime } from "../../plugins/runtime-wiring";
 import type { ScienceSkillFetcher } from "../../plugins/science-fetch";
 import { HostMcpTransportPool } from "../../session-engine/mcp-transport-pool";
@@ -301,6 +303,10 @@ it("P0-4: real OAuth loopback completes token exchange + Grant and surfaces real
 	onTestFinished,
 }) => {
 	const { cwd, deps, acct, plugins } = await setupOAuthTestEnv(onTestFinished);
+	new PluginRegistryStore(join(cwd, "..", "agent")).writeLocked({
+		plugins: [makeTestInstalledPlugin({ pluginKey: "builtin:workspace", scope: "global" })],
+		componentOwners: {},
+	});
 	await expect(
 		acct["accounts.connect"]?.({ provider: "github-remote", method: "oauth" }),
 	).rejects.toMatchObject({ code: "OAUTH_CLIENT_NOT_CONFIGURED" });
