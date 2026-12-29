@@ -30,25 +30,48 @@ export async function raceWithAbort<T>(p: Promise<T>, signal?: AbortSignal, onAb
 }
 export class LazyAbortScope {
 	private current = new AbortController();
+	private disposed = false;
 	signal(extra?: AbortSignal): AbortSignal {
-		if (this.current.signal.aborted) this.current = new AbortController();
+		if (!this.disposed && this.current.signal.aborted) this.current = new AbortController();
 		return extra ? AbortSignal.any([this.current.signal, extra]) : this.current.signal;
 	}
-	abortAll(reason = "Session aborted"): void {
+	abortAll(reason = "Session aborted", shutdown = false): void {
+		if (shutdown) this.disposed = true;
 		const prev = this.current;
-		this.current = new AbortController();
+		if (!this.disposed) this.current = new AbortController();
 		if (!prev.signal.aborted) prev.abort(new Error(reason));
 	}
+	isDisposed(): boolean {
+		return this.disposed;
+	}
 }
-type Sub = { readonly ownerKey: string; readonly mcpCommand?: (a: string, c: ExtensionContext) => unknown };
+type Sub = {
+	readonly ownerKey: string;
+	readonly shutdownHandlers: readonly ((ev: unknown, ctx: ExtensionContext) => unknown)[];
+	readonly mcpCommand?: (a: string, c: ExtensionContext) => unknown;
+};
 type State<T extends Sub> = {
 	readonly scopeId: string;
 	readonly subInstances: T[];
 	readonly lazyPending: Map<string, McpServerEntry>;
 	readonly inFlightActivations: Map<string, Promise<void>>;
 	readonly resources: { unregisterOwner(key: string): void };
+	readonly aborts: LazyAbortScope;
 };
 const noop = () => undefined;
+
+function disposeSubResources<T extends Sub>(
+	state: State<T>,
+	instance: T,
+	toStart: readonly McpServerEntry[],
+	pool: HostMcpTransportPool,
+): void {
+	for (const h of instance.shutdownHandlers)
+		void Promise.resolve()
+			.then(() => h({}, {} as ExtensionContext))
+			.catch(noop);
+	for (const e of toStart) void pool.disposeServer(e.name, state.scopeId).catch(noop);
+}
 
 /** Runs mounted sub-instance startup under `signal`, rolling back and force-disposing on error or abort. */
 export function runAbortableSubStart<T extends Sub>(
@@ -61,17 +84,25 @@ export function runAbortableSubStart<T extends Sub>(
 	signal: AbortSignal,
 ): Promise<void> {
 	let rolledBack = false;
+	let activationPromise: Promise<void> | undefined;
+	const clearOwnedInFlight = () => {
+		for (const e of toStart) {
+			if (!activationPromise || state.inFlightActivations.get(e.name) === activationPromise) {
+				state.inFlightActivations.delete(e.name);
+			}
+		}
+	};
 	const rollback = () => {
 		if (rolledBack) return;
 		rolledBack = true;
 		const idx = state.subInstances.indexOf(instance);
 		if (idx >= 0) state.subInstances.splice(idx, 1);
 		state.resources.unregisterOwner(instance.ownerKey);
-		for (const e of toStart) {
-			state.lazyPending.set(e.name, e);
-			state.inFlightActivations.delete(e.name);
-			void pool.disposeServer(e.name, state.scopeId).catch(noop);
+		clearOwnedInFlight();
+		if (!state.aborts.isDisposed()) {
+			for (const e of toStart) state.lazyPending.set(e.name, e);
 		}
+		disposeSubResources(state, instance, toStart, pool);
 	};
 	const task = (async () => {
 		try {
@@ -86,9 +117,11 @@ export function runAbortableSubStart<T extends Sub>(
 			rollback();
 			throw err;
 		} finally {
-			for (const e of toStart) state.inFlightActivations.delete(e.name);
+			clearOwnedInFlight();
+			if (rolledBack) disposeSubResources(state, instance, toStart, pool);
 		}
 	})();
 	void task.catch(noop);
-	return raceWithAbort(task, signal, rollback);
+	activationPromise = raceWithAbort(task, signal, rollback);
+	return activationPromise;
 }

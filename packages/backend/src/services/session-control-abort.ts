@@ -52,6 +52,7 @@ async function raceAbortWithDeadline(
 	try {
 		const outcome = await Promise.race([settleAll, deadline]);
 		if (outcome.timedOut) {
+			void settleAll.catch(() => undefined);
 			log.warn("session abort waitForIdle timed out; finishing cleanup in background", sessionId, {
 				waitForIdleTimeoutMs,
 			});

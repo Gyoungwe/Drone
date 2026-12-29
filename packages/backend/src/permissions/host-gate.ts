@@ -271,6 +271,11 @@ async function withDeadline(
 	evaluation: Promise<PermissionResult>,
 	signal?: AbortSignal,
 ): Promise<PermissionResult> {
+	// Attach a fail-closed catch immediately so late rejections after abort/timeout never surface as unhandledRejection.
+	const safeEvaluation = evaluation.catch((error: unknown) => ({
+		block: true as const,
+		reason: `Permission check failed: ${String(error)}`,
+	}));
 	if (signal?.aborted) return { block: true, reason: "Permission check aborted" };
 	let timer: NodeJS.Timeout | undefined;
 	let onAbort: (() => void) | undefined;
@@ -279,13 +284,14 @@ async function withDeadline(
 			resolve({ block: true, reason: `Permission check timed out after ${timeoutMs} ms` });
 			console.warn("permission_gate_timeout", { topic: EVALUATE_PERMISSION, timeoutMs });
 		}, timeoutMs);
+		timer.unref?.();
 		if (signal) {
 			onAbort = () => resolve({ block: true, reason: "Permission check aborted" });
 			signal.addEventListener("abort", onAbort, { once: true });
 		}
 	});
 	try {
-		return await Promise.race([evaluation, stop]);
+		return await Promise.race([safeEvaluation, stop]);
 	} finally {
 		clearTimeout(timer);
 		if (signal && onAbort) signal.removeEventListener("abort", onAbort);

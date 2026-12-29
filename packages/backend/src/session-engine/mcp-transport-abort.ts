@@ -17,18 +17,31 @@ export interface AbortableTrackedTransport {
 	markClosed: () => void;
 }
 
-const sleep = (ms: number) => new Promise<void>((res) => setTimeout(res, Math.max(0, ms)).unref?.());
+async function raceWithTimeout(work: Promise<unknown>, ms: number): Promise<void> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const timeout = new Promise<void>((res) => {
+		timer = setTimeout(res, Math.max(0, ms));
+		timer.unref?.();
+	});
+	try {
+		await Promise.race([work, timeout]);
+	} finally {
+		if (timer) clearTimeout(timer);
+	}
+}
 
 function killStdioTree(child: StdioChild, sig: NodeJS.Signals): void {
 	const { pid, exitCode, signalCode } = child;
-	if (typeof pid !== "number" || pid <= 0 || exitCode != null || signalCode != null) return;
+	if (typeof pid !== "number" || pid <= 0) return;
 	if (process.platform !== "win32") {
 		try {
+			// Signal the entire detached process group even if the leader wrapper already exited while grandchildren hold pipes.
 			return void process.kill(-pid, sig);
 		} catch {
-			/* fall back to direct pid */
+			/* fall back to direct pid when leader is still alive */
 		}
 	}
+	if (exitCode != null || signalCode != null) return;
 	try {
 		process.kill(pid, sig);
 	} catch {
@@ -47,14 +60,14 @@ export async function forceCloseTrackedTransport(rec: AbortableTrackedTransport)
 			done = true;
 		});
 	const child = (rec.transport as { readonly child?: StdioChild }).child;
-	if (!child) return void (await Promise.race([closing, sleep(60)]));
+	if (!child) return void (await raceWithTimeout(closing, 60));
 	killStdioTree(child, "SIGTERM");
-	await Promise.race([closing, sleep(35)]);
+	await raceWithTimeout(closing, 35);
 	if (!done) {
 		killStdioTree(child, "SIGKILL");
 		child.stdout?.destroy?.();
 		child.stderr?.destroy?.();
-		await Promise.race([closing, sleep(40)]);
+		await raceWithTimeout(closing, 40);
 	}
 }
 
@@ -65,6 +78,7 @@ export async function abortTrackedTransports(
 ): Promise<{ readonly cancelled: number; readonly killed: number }> {
 	if (targets.length === 0) return { cancelled: 0, killed: 0 };
 	let cancelled = 0;
+	const registeredWaiters: Array<{ readonly rec: AbortableTrackedTransport; readonly wake: () => void }> = [];
 	const drains = targets.map((rec) => {
 		for (const requestId of rec.inFlight.values()) {
 			cancelled += 1;
@@ -77,13 +91,18 @@ export async function abortTrackedTransports(
 				.then(() => rec.transport.send(notice))
 				.catch(() => undefined);
 		}
-		return new Promise<void>((res) =>
-			rec.closed || (rec.inFlight.size === 0 && !rec.starting) ? res() : void rec.drainWaiters.add(res),
-		);
+		return new Promise<void>((res) => {
+			if (rec.closed || (rec.inFlight.size === 0 && !rec.starting)) return res();
+			registeredWaiters.push({ rec, wake: res });
+			rec.drainWaiters.add(res);
+		});
 	});
-	if (graceMs > 0) await Promise.race([Promise.all(drains), sleep(graceMs)]);
+	try {
+		if (graceMs > 0) await raceWithTimeout(Promise.all(drains), graceMs);
+	} finally {
+		for (const { rec, wake } of registeredWaiters) rec.drainWaiters.delete(wake);
+	}
 	const stubborn = targets.filter((r) => !r.closed && (r.inFlight.size > 0 || r.starting));
-	for (const r of targets) r.drainWaiters.clear();
 	if (stubborn.length > 0) await Promise.allSettled(stubborn.map(forceCloseTrackedTransport));
 	return { cancelled, killed: stubborn.length };
 }

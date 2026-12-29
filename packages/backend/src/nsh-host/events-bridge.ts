@@ -308,11 +308,13 @@ export function bridgeBackendEvents(
 	messageIds = new Map<string, string>(),
 	activityTracker = new SessionActivityTracker(),
 	agentDir?: string,
-	abortGate = new EventsBridgeAbortGate(),
+	abortGate?: EventsBridgeAbortGate,
 ): () => void {
+	const ownedAbortGate = !abortGate;
+	const activeAbortGate = abortGate ?? new EventsBridgeAbortGate();
 	const unsubs: Array<() => void> = [];
 	const gatedEmit = (event: DroneEvent) => {
-		if (!abortGate.shouldSuppressDroneEvent(event)) emit(event);
+		if (!activeAbortGate.shouldSuppressDroneEvent(event)) emit(event);
 	};
 	subscribeSessionEvents(
 		{
@@ -320,7 +322,7 @@ export function bridgeBackendEvents(
 			emit: gatedEmit,
 			messageIds,
 			activityTracker,
-			abortGate,
+			abortGate: activeAbortGate,
 			blocks: new Map(),
 			active: new Set(),
 			state: createSessionTraceState(agentDir),
@@ -367,5 +369,6 @@ export function bridgeBackendEvents(
 				// Ignore teardown errors during shutdown.
 			}
 		}
+		if (ownedAbortGate) activeAbortGate.clearAll();
 	};
 }

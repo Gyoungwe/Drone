@@ -23,6 +23,19 @@ const textDelta = (delta: string): SessionEvent =>
 		type: "message_update",
 		assistantMessageEvent: { type: "text_delta", delta, contentIndex: 0 },
 	}) as unknown as SessionEvent;
+const modelWaitWaiting = (): SessionEvent => ({
+	type: "model_wait",
+	status: "waiting",
+	lastActivityAt: Date.now(),
+	timeoutMs: 60_000,
+});
+const killSilent = (pid: number) => {
+	try {
+		process.kill(pid, "SIGKILL");
+	} catch {
+		/* already exited */
+	}
+};
 const isPidAlive = (pid: number): boolean => {
 	try {
 		process.kill(pid, 0);
@@ -179,10 +192,10 @@ it('case 1: aborts real `sh -c "sleep 30 & sleep 30; wait"` process tree in <250
 	const bash = createBashTool(dir);
 	const ac = new AbortController();
 	const registry = new SessionRegistry();
+	let pids: number[] = [];
 	try {
 		const cmd = `echo $$ > "${pidFile}"; sleep 30 & echo $! >> "${pidFile}"; sleep 30 & echo $! >> "${pidFile}"; wait`;
 		const runPromise = bash.execute("tc-sleep", { command: cmd }, ac.signal);
-		let pids: number[] = [];
 		await vi.waitFor(
 			() => {
 				pids = readFileSync(pidFile, "utf8")
@@ -210,6 +223,7 @@ it('case 1: aborts real `sh -c "sleep 30 & sleep 30; wait"` process tree in <250
 		for (const pid of pids) expect(() => process.kill(pid, 0)).toThrow(/ESRCH/u);
 	} finally {
 		ac.abort();
+		for (const pid of pids) killSilent(pid);
 		rmSync(dir, { recursive: true, force: true });
 	}
 });
@@ -234,11 +248,13 @@ it("case 2: force-kills stubborn MCP stdio server ignoring notifications/cancell
 		source: "/tmp/mcp.json",
 		config: { command: process.execPath, args: [serverScript], exposure: "deferred" },
 	};
+	let serverPid: number | undefined;
 	try {
 		const client = new McpClient({ name: "test", version: "1.0.0" });
 		await client.connect(pool.factoryForScope(scopeId)(entry, dir, undefined));
-		const serverPid = Number.parseInt(readFileSync(pidFile, "utf8").trim(), 10);
-		expect(isPidAlive(serverPid)).toBe(true);
+		const pid = Number.parseInt(readFileSync(pidFile, "utf8").trim(), 10);
+		serverPid = pid;
+		expect(isPidAlive(pid)).toBe(true);
 		const callOutcome = client.callTool("hang_forever", {}).then(
 			() => null,
 			(err: unknown) => err,
@@ -251,12 +267,13 @@ it("case 2: force-kills stubborn MCP stdio server ignoring notifications/cancell
 		expect(result.cancelled).toBeGreaterThanOrEqual(1);
 		expect(result.killed).toBe(1);
 		expect(pool.activeCount("s-mcp")).toBe(0);
-		await vi.waitFor(() => expect(isPidAlive(serverPid)).toBe(false), { interval: 10 });
+		await vi.waitFor(() => expect(isPidAlive(pid)).toBe(false), { interval: 10 });
 		const cold = await runColdStartAbortProbe(dir, entry);
 		expect(cold.elapsedMs).toBeLessThan(200);
 		expect(cold.res).toMatchObject({ block: true });
 	} finally {
 		await pool.disposeAll();
+		if (serverPid) killSilent(-serverPid);
 		rmSync(dir, { recursive: true, force: true });
 	}
 });
@@ -276,29 +293,24 @@ function setupCascadeFixture() {
 		questionGate: parentAsk,
 		unsubscribe: noop,
 	});
-	registry.add({
-		session: { sessionId: "s-child" } as never,
-		cwd: "/tmp",
-		sessionKind: "subagent",
-		parentSessionId: "s-parent",
-		runId: "r-c",
-		unsubscribe: noop,
-	});
-	registry.add({
-		session: { sessionId: "s-grandchild" } as never,
-		cwd: "/tmp",
-		sessionKind: "subagent",
-		parentSessionId: "s-child",
-		runId: "r-g",
-		unsubscribe: noop,
-	});
+	for (const [sessionId, parentSessionId, runId] of [
+		["s-child", "s-parent", "r-c"],
+		["s-grandchild", "s-child", "r-g"],
+	] as const) {
+		registry.add({
+			session: { sessionId } as never,
+			cwd: "/tmp",
+			sessionKind: "subagent",
+			parentSessionId,
+			runId,
+			unsubscribe: noop,
+		});
+	}
 	const abortedOrder: string[] = [];
 	const host = makeControlHost({
 		registry,
 		approvals,
-		abortSession: async (s) => {
-			abortedOrder.push(s.sessionId);
-		},
+		abortSession: async (s) => void abortedOrder.push(s.sessionId),
 	});
 	return { approvals, bridge, parentGate, parentAsk, abortedOrder, host };
 }
@@ -341,12 +353,7 @@ it("case 3: cancels pending PermissionGate + AskGate, cascades child & grandchil
 		).toBe(true);
 		const countAfterAbort = bridge.emitted.length;
 		bridge.emit("s-parent", textDelta("stale"));
-		bridge.emit("s-parent", {
-			type: "model_wait",
-			status: "waiting",
-			lastActivityAt: Date.now(),
-			timeoutMs: 60_000,
-		});
+		bridge.emit("s-parent", modelWaitWaiting());
 		bridge.emit("s-parent", {
 			type: "tool_execution_start",
 			toolCallId: "stale-tc",
@@ -379,12 +386,7 @@ it("case 4: events-bridge-abort-gate suppresses old turn heartbeats & deltas unt
 		expect(bridge.abortGate.abortedEpoch("s-bound")).toBe(1);
 		const beforeDirty = bridge.emitted.length;
 		bridge.emit("s-bound", textDelta("dirty"));
-		bridge.emit("s-bound", {
-			type: "model_wait",
-			status: "waiting",
-			lastActivityAt: Date.now(),
-			timeoutMs: 60_000,
-		});
+		bridge.emit("s-bound", modelWaitWaiting());
 		bridge.emit("s-bound", { type: "agent_end", messages: [] } as never);
 		expect(bridge.emitted.length).toBe(beforeDirty);
 		bridge.emit("s-bound", { type: "agent_start" });

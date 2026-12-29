@@ -201,3 +201,88 @@ it("triggers debounced backfill automatically via plugins.list for legacy instal
 	expect(await readFile(join(revDir, "SKILL.md"), "utf8")).toContain(MARKER);
 	expect(await readFile(join(projDir, "SKILL.md"), "utf8")).toContain(MARKER);
 });
+
+it("blocks intra-root cross-skill symlink and dangling symlink without modifying target files", async ({
+	onTestFinished,
+}) => {
+	const { root, agentDir } = await makeSandbox(onTestFinished);
+	const skillId = "literature_search_openalex";
+
+	// Intra-root symlink pointing to an unmanaged user skill in the same skills root
+	const { store, installId, activeRevision } = seedInstalledLiterature(agentDir);
+	const revDir = join(store.rootDir, installId, "revisions", activeRevision, "skills", skillId);
+	await mkdir(revDir, { recursive: true });
+	const unmanagedDir = join(agentDir, "skills", "unmanaged_user_skill");
+	await mkdir(unmanagedDir, { recursive: true });
+	const unmanagedMd = join(unmanagedDir, "SKILL.md");
+	await writeFile(unmanagedMd, LEGACY_SKILL_MD, "utf8");
+	await mkdir(join(agentDir, "skills", skillId), { recursive: true });
+	await symlink(unmanagedMd, join(agentDir, "skills", skillId, "SKILL.md"));
+
+	const res1 = await backfillBuiltinScienceSkillNotices(agentDir);
+	expect(res1.updated).toEqual([]);
+	expect(res1.skippedUnsafe).toHaveLength(1);
+	expect(await readFile(unmanagedMd, "utf8")).toBe(LEGACY_SKILL_MD);
+
+	// Dangling symlink in revision directory is safely skipped
+	const { agentDir: agentDir3 } = await makeSandbox(onTestFinished);
+	const { store: s3, installId: id3, activeRevision: rev3 } = seedInstalledLiterature(agentDir3);
+	const dRevDir = join(s3.rootDir, id3, "revisions", rev3, "skills", skillId);
+	await mkdir(dRevDir, { recursive: true });
+	await symlink(join(root, "does-not-exist", "SKILL.md"), join(dRevDir, "SKILL.md"));
+	const res3 = await backfillBuiltinScienceSkillNotices(agentDir3);
+	expect(res3.updated).toEqual([]);
+	expect(res3.skippedUnsafe).toHaveLength(1);
+});
+
+it("blocks intermediate parent-dir symlink escape on project-scoped projection root", async ({
+	onTestFinished,
+}) => {
+	const skillId = "literature_search_openalex";
+	const { root, agentDir } = await makeSandbox(onTestFinished);
+	const outsideVictim = join(root, "outside-victim");
+	await mkdir(join(outsideVictim, "skills", skillId), { recursive: true });
+	const victimMd = join(outsideVictim, "skills", skillId, "SKILL.md");
+	await writeFile(victimMd, LEGACY_SKILL_MD, "utf8");
+	const projectDir = join(root, "proj");
+	await mkdir(projectDir, { recursive: true });
+	await symlink(outsideVictim, join(projectDir, ".pi"));
+
+	const pack = getSciencePack("literature");
+	if (!pack) throw new Error("missing pack");
+	const manifest = buildBuiltinPackManifest(pack);
+	new PluginRegistryStore(agentDir).writeLocked({
+		plugins: [
+			{
+				installId: "builtin-lit-proj",
+				pluginKey: manifest.pluginKey,
+				sourceKey: manifest.sourceKey,
+				sourceKind: "builtin_pack",
+				revision: "rev1",
+				activeRevision: "rev1",
+				scope: "project",
+				projectCwd: projectDir,
+				enabled: true,
+				disabledProjects: [],
+				disabledSkillIds: [],
+				installedAt: new Date(0).toISOString(),
+				updatedAt: new Date(0).toISOString(),
+				manifest,
+			},
+		],
+		componentOwners: {
+			[makeComponentKey("skill", skillId)]: {
+				key: makeComponentKey("skill", skillId),
+				kind: "skill",
+				componentId: skillId,
+				owners: ["builtin-lit-proj"],
+				managedByDrone: true,
+			},
+		},
+	});
+
+	const res = await backfillBuiltinScienceSkillNotices(agentDir);
+	expect(res.updated).toEqual([]);
+	expect(res.skippedUnsafe).toHaveLength(1);
+	expect(await readFile(victimMd, "utf8")).toBe(LEGACY_SKILL_MD);
+});

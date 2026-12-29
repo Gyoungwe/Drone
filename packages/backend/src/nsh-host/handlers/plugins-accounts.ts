@@ -263,9 +263,12 @@ async function handleList(
 	raw?: unknown,
 ): Promise<AccountsListResult> {
 	const input = asObj<AccountsListInput & { readonly includeOtherProjects?: boolean }>(raw);
-	const provider = input.provider ? canonicalizeProviderId(input.provider) : undefined;
-	const projectCwd = input.includeOtherProjects ? undefined : input.cwd?.trim() || undefined;
-	const grantsRes = deps.grantService.listGrants({ provider, consumerId: input.consumerId, projectCwd });
+	const rawProvider = typeof input.provider === "string" ? input.provider.trim() : "";
+	const provider = rawProvider ? canonicalizeProviderId(rawProvider) : undefined;
+	const consumerId = typeof input.consumerId === "string" ? input.consumerId.trim() || undefined : undefined;
+	const rawCwd = typeof input.cwd === "string" ? input.cwd.trim() : "";
+	const projectCwd = input.includeOtherProjects === true ? undefined : rawCwd || undefined;
+	const grantsRes = deps.grantService.listGrants({ provider, consumerId, projectCwd });
 	const counts = new Map<string, number>();
 	for (const g of grantsRes.grants) {
 		if (g.status === "active") counts.set(g.accountId, (counts.get(g.accountId) ?? 0) + 1);

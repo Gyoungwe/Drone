@@ -37,14 +37,30 @@ export function createAbortedTerminalDelta(sessionId: string, messageId: string)
  * Enters `aborting` state at 0ms on `sessions.abort`, bumps `abortedEpoch`, blocks stale
  * `stream_delta` / `tool_stage(running)` / heartbeat frames, and clears on `agent_start` or `reset`.
  */
+const MAX_TRACKED_ABORT_SESSIONS = 512;
+
 export class EventsBridgeAbortGate {
 	private readonly states = new Map<string, { aborting: boolean; epoch: number }>();
+
+	private setState(sessionId: string, state: { aborting: boolean; epoch: number }): void {
+		this.states.delete(sessionId);
+		this.states.set(sessionId, state);
+		if (this.states.size <= MAX_TRACKED_ABORT_SESSIONS) return;
+		for (const [key, entry] of this.states) {
+			if (!entry.aborting) {
+				this.states.delete(key);
+				return;
+			}
+		}
+		const oldest = this.states.keys().next().value;
+		if (oldest !== undefined) this.states.delete(oldest);
+	}
 
 	beginAbort(sessionId: string): { readonly epoch: number; readonly entered: boolean } {
 		const prev = this.states.get(sessionId);
 		const epoch = (prev?.epoch ?? 0) + 1;
 		const entered = prev?.aborting !== true;
-		this.states.set(sessionId, { aborting: true, epoch });
+		this.setState(sessionId, { aborting: true, epoch });
 		return { epoch, entered };
 	}
 
@@ -58,11 +74,15 @@ export class EventsBridgeAbortGate {
 
 	reset(sessionId: string): void {
 		const prev = this.states.get(sessionId);
-		if (prev) this.states.set(sessionId, { aborting: false, epoch: prev.epoch });
+		if (prev) this.setState(sessionId, { aborting: false, epoch: prev.epoch });
 	}
 
 	clear(sessionId: string): void {
 		this.states.delete(sessionId);
+	}
+
+	clearAll(): void {
+		this.states.clear();
 	}
 
 	shouldSuppressSessionEvent(sessionId: string, eventType: string): boolean {

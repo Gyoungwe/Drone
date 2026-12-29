@@ -74,3 +74,60 @@ it("forwards ctx.signal to confirm and unblocks immediately on abort without wai
 		rmSync(proj, { recursive: true, force: true });
 	}
 });
+
+it("suppresses late rejection after abort without unhandledRejection and stays fail-closed", async () => {
+	const agentDir = mkdtempSync(join(tmpdir(), "host-gate-unhandled-agent-"));
+	const proj = mkdtempSync(join(tmpdir(), "host-gate-unhandled-proj-"));
+	mkdirSync(join(agentDir, "drone"), { recursive: true });
+	writeFileSync(
+		join(agentDir, "drone", "permissions.json"),
+		JSON.stringify({ rules: { bash: { "*": "ask" } } }),
+	);
+	let rejectConfirm: ((err: Error) => void) | undefined;
+	let markEntered: (() => void) | undefined;
+	const entered = new Promise<void>((resolve) => {
+		markEntered = resolve;
+	});
+	const { gate } = makePermissionGateExtensions(agentDir, {
+		projectRoot: proj,
+		confirm: () => {
+			markEntered?.();
+			return new Promise<boolean>((_resolve, reject) => {
+				rejectConfirm = reject;
+			});
+		},
+	});
+	let handler: ToolCallHandler | undefined;
+	if (typeof gate === "function" || !("factory" in gate)) throw new Error("Expected named inline extension");
+	gate.factory({
+		on: (name: string, fn: ToolCallHandler) => {
+			if (name === "tool_call") handler = fn;
+		},
+	} as unknown as ExtensionAPI);
+	const unhandled: unknown[] = [];
+	const onUnhandled = (reason: unknown) => unhandled.push(reason);
+	process.on("unhandledRejection", onUnhandled);
+	const ac = new AbortController();
+	const ctx = { cwd: proj, signal: ac.signal } as unknown as ExtensionContext;
+	try {
+		const pending = handler?.(
+			{
+				type: "tool_call",
+				toolCallId: "tc-late-reject",
+				toolName: "bash",
+				input: { command: "echo hi" },
+			} as ToolCallEvent,
+			ctx,
+		);
+		await entered;
+		ac.abort(new Error("aborted"));
+		expect(await pending).toMatchObject({ block: true });
+		rejectConfirm?.(new Error("late confirm failure"));
+		await new Promise((r) => setTimeout(r, 20));
+		expect(unhandled).toEqual([]);
+	} finally {
+		process.off("unhandledRejection", onUnhandled);
+		rmSync(agentDir, { recursive: true, force: true });
+		rmSync(proj, { recursive: true, force: true });
+	}
+});

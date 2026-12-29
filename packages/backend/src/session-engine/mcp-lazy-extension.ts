@@ -320,7 +320,7 @@ function attachLazyHooks(
 		mergeLazyBeforeAgentStart(pi, state.subInstances, state.lazyPending, ev, ctx),
 	);
 	pi.on("session_shutdown", async () => {
-		state.aborts.abortAll("Session shutdown");
+		state.aborts.abortAll("Session shutdown", true);
 		state.unbindAbortHook?.();
 		state.unbindSessionScope?.();
 		state.unbindAbortHook = undefined;

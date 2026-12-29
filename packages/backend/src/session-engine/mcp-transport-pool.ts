@@ -235,6 +235,7 @@ export class HostMcpTransportPool {
 			...(raw.sendsHeaders !== undefined ? { sendsHeaders: raw.sendsHeaders } : {}),
 			...(raw.setProtocolVersion ? { setProtocolVersion: (v: string) => raw.setProtocolVersion?.(v) } : {}),
 			start: async () => {
+				if (rec.closed) throw new Error(`MCP transport "${entry.name}" already closed`);
 				rec.starting = true;
 				try {
 					await raw.start();
@@ -243,6 +244,7 @@ export class HostMcpTransportPool {
 					markClosed();
 					throw this.redactor ? redactTransportError(this.redactor, err) : err;
 				}
+				if (rec.closed) throw new Error(`MCP transport "${entry.name}" closed during startup`);
 				this.notifyDrained(rec);
 				touch();
 			},

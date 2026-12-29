@@ -1,10 +1,11 @@
-import { createConnection } from "node:net";
+import { createConnection, isIP } from "node:net";
 import { lazyStream } from "@earendil-works/pi-ai";
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 
 export const DEFAULT_LAN_CONNECT_TIMEOUT_MS = 1_500;
 export const DEFAULT_LAN_COOLDOWN_MS = 30_000;
 export const DEFAULT_LAN_REACHABLE_TTL_MS = 10_000;
+const MAX_GUARD_CACHE_ENTRIES = 256;
 
 export interface LanEndpointTarget {
 	readonly key: string;
@@ -30,13 +31,24 @@ function isRemoteLanIpv4([a, b]: readonly [number, number, number, number]): boo
 	if (a === 172 && b >= 16 && b <= 31) return true; // RFC1918 172.16.0.0/12
 	if (a === 192 && b === 168) return true; // RFC1918 192.168.0.0/16
 	if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT 100.64.0.0/10
+	if (a === 169 && b === 254) return true; // IPv4 link-local 169.254.0.0/16
 	return false;
 }
 
+function isRemoteLanIpv6(inner: string): boolean {
+	const bare = inner.split("%")[0] ?? "";
+	if (isIP(bare) !== 6) return false;
+	const first = bare.split(":")[0] ?? "";
+	if (!first) return false; // `::...` (loopback `::1`, unspecified `::`, mapped handled separately)
+	const g0 = Number.parseInt(first, 16);
+	if (!Number.isFinite(g0)) return false;
+	return (g0 & 0xfe00) === 0xfc00 || (g0 & 0xffc0) === 0xfe80; // ULA fc00::/7 or link-local fe80::/10
+}
+
 /**
- * Parses non-loopback LAN/RFC1918/EasyTier endpoints (e.g. `http://10.126.126.5:8080/v1`).
- * Excludes loopback (`127.0.0.1`, `localhost`, `::1`) which fails fast with ECONNREFUSED,
- * and public internet hosts.
+ * Parses non-loopback LAN/RFC1918/EasyTier/link-local/ULA endpoints (e.g. `http://10.126.126.5:8080/v1`).
+ * Excludes loopback (`127.0.0.0/8`, `localhost`, `::1`, `::ffff:127.0.0.0/8`) which fails fast
+ * with ECONNREFUSED, and public internet hosts.
  */
 export function parseRemoteLanTarget(baseUrl?: string | null): LanEndpointTarget | null {
 	if (typeof baseUrl !== "string" || !baseUrl.trim()) return null;
@@ -66,6 +78,8 @@ export function parseRemoteLanTarget(baseUrl?: string | null): LanEndpointTarget
 				}
 			}
 			if (octets) host = octets.join(".");
+		} else if (isRemoteLanIpv6(inner)) {
+			return { key: `[${inner}]:${port}`, host: inner, port };
 		}
 	}
 	if (!octets || !isRemoteLanIpv4(octets)) return null;
@@ -95,6 +109,7 @@ export function defaultLanTcpProbe(
 			clearTimeout(timer);
 			if (onAbort) signal?.removeEventListener("abort", onAbort);
 			socket.removeAllListeners();
+			socket.on("error", () => undefined);
 			socket.destroy();
 			if (error) reject(error);
 			else resolve();
@@ -160,17 +175,19 @@ export class LanEndpointGuard {
 			pending = this.probe(target.host, target.port, this.connectTimeoutMs)
 				.then(() => {
 					this.cooldownUntil.delete(target.key);
-					this.reachableUntil.set(target.key, this.now() + this.reachableTtlMs);
+					this.setReachable(target.key, this.now() + this.reachableTtlMs);
 				})
 				.catch((error: unknown) => {
 					const reason = error instanceof Error ? error.message : String(error);
 					this.reachableUntil.delete(target.key);
-					this.cooldownUntil.set(target.key, { until: this.now() + this.cooldownMs, reason });
+					this.setCooldown(target.key, { until: this.now() + this.cooldownMs, reason });
 					throw error;
 				})
 				.finally(() => {
 					if (this.inFlight.get(target.key) === pending) this.inFlight.delete(target.key);
 				});
+			// Prevent unhandledRejection when all callers abort via signal before the shared probe fails.
+			void pending.catch(() => undefined);
 			this.inFlight.set(target.key, pending);
 		}
 		if (!options?.signal) return pending;
@@ -184,6 +201,32 @@ export class LanEndpointGuard {
 			await Promise.race([pending, aborted]);
 		} finally {
 			if (onAbort) options.signal.removeEventListener("abort", onAbort);
+		}
+	}
+
+	private setReachable(key: string, until: number): void {
+		const ts = this.now();
+		this.reachableUntil.delete(key);
+		this.reachableUntil.set(key, until);
+		if (this.reachableUntil.size <= MAX_GUARD_CACHE_ENTRIES) return;
+		for (const [k, exp] of this.reachableUntil) if (exp <= ts) this.reachableUntil.delete(k);
+		while (this.reachableUntil.size > MAX_GUARD_CACHE_ENTRIES) {
+			const oldest = this.reachableUntil.keys().next().value;
+			if (oldest === undefined) break;
+			this.reachableUntil.delete(oldest);
+		}
+	}
+
+	private setCooldown(key: string, entry: { until: number; reason: string }): void {
+		const ts = this.now();
+		this.cooldownUntil.delete(key);
+		this.cooldownUntil.set(key, entry);
+		if (this.cooldownUntil.size <= MAX_GUARD_CACHE_ENTRIES) return;
+		for (const [k, v] of this.cooldownUntil) if (v.until <= ts) this.cooldownUntil.delete(k);
+		while (this.cooldownUntil.size > MAX_GUARD_CACHE_ENTRIES) {
+			const oldest = this.cooldownUntil.keys().next().value;
+			if (oldest === undefined) break;
+			this.cooldownUntil.delete(oldest);
 		}
 	}
 

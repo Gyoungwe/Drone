@@ -38,8 +38,11 @@ const PERM_PROBE_CHANNEL = "@gyoungwe/drone-harness:perm-guard/v1";
 interface HarnessEntryGuards {
 	readonly agentsDirPis: WeakSet<object>;
 	readonly permissionsPis: WeakSet<object>;
+	readonly mainPermissionsPis?: WeakSet<object>;
 	readonly permissionsTokens: WeakSet<object>;
 }
+
+const mainPermissionsFallback = new WeakSet<object>();
 
 function getEntryGuards(): HarnessEntryGuards {
 	const g = globalThis as Record<PropertyKey, unknown>;
@@ -48,6 +51,7 @@ function getEntryGuards(): HarnessEntryGuards {
 	const created: HarnessEntryGuards = {
 		agentsDirPis: new WeakSet<object>(),
 		permissionsPis: new WeakSet<object>(),
+		mainPermissionsPis: new WeakSet<object>(),
 		permissionsTokens: new WeakSet<object>(),
 	};
 	Object.defineProperty(g, ENTRY_GUARD_KEY, { value: created, configurable: false, enumerable: false });
@@ -77,11 +81,14 @@ function ensureHarnessAgentsDir(pi: ExtensionAPI): void {
 
 function ensureMainPermissions(pi: ExtensionAPI): void {
 	const guards = getEntryGuards();
-	if (guards.permissionsPis.has(pi)) return;
+	const mainPis = guards.mainPermissionsPis ?? mainPermissionsFallback;
+	if (mainPis.has(pi)) return;
+	mainPis.add(pi);
 	guards.permissionsPis.add(pi);
-	registerPermissions(pi);
 	const token = {};
 	guards.permissionsTokens.add(token);
+	pi.events?.emit(PERM_PROBE_CHANNEL, { mainActive: token });
+	registerPermissions(pi);
 	pi.events?.on(PERM_PROBE_CHANNEL, (raw) => {
 		if (raw && typeof raw === "object" && typeof (raw as { claim?: unknown }).claim === "function") {
 			(raw as { claim: (t: object) => void }).claim(token);

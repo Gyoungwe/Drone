@@ -1,6 +1,6 @@
 import { PassThrough } from "node:stream";
 import { expect, it } from "vitest";
-import { onSessionAbortStarted } from "./events-bridge-abort-gate";
+import { notifySessionAbortStarted, onSessionAbortStarted } from "./events-bridge-abort-gate";
 import { NshPipeServer } from "./transport";
 
 function parseFrames(chunks: string[]): Array<Record<string, unknown>> {
@@ -86,6 +86,74 @@ it("exempts sessions.abort and ops.approveAction from the 64 in-flight BUSY cap 
 		expect(dirty).toBe(false);
 		expect(invoked).toContain("sessions.abort");
 		expect(invoked).toContain("ops.approveAction");
+	} finally {
+		unsubAbort();
+		for (const r of resolvers) r();
+		await server.close();
+	}
+});
+
+it("caps high-priority control-plane concurrency and drops coalesced deltas on internal cascading abort", async () => {
+	const input = new PassThrough();
+	const output = new PassThrough();
+	const chunks: string[] = [];
+	output.on("data", (chunk: Buffer) => chunks.push(chunk.toString("utf8")));
+
+	const resolvers: Array<() => void> = [];
+	const abortNotifications: string[] = [];
+	const unsubAbort = onSessionAbortStarted((sid) => abortNotifications.push(sid));
+
+	const server = new NshPipeServer({
+		streamCoalesceWindowMs: 500,
+		onInvoke: async () => {
+			await new Promise<void>((resolve) => resolvers.push(resolve));
+			return { ok: true };
+		},
+	});
+	server.attachStdio(input, output);
+
+	try {
+		input.write(`${JSON.stringify({ type: "hello", protocolVersion: 1 })}\n`);
+		// Fill all 32 reserved high-priority control-plane slots.
+		for (let i = 0; i < 32; i += 1) {
+			input.write(
+				`${JSON.stringify({ type: "invoke", id: `hp-${i}`, method: "ops.approveAction", args: [`r-${i}`, "once"] })}\n`,
+			);
+		}
+		// 33rd high-priority call must receive BUSY and must NOT fire abort notification.
+		input.write(
+			`${JSON.stringify({ type: "invoke", id: "hp-overflow", method: "sessions.abort", args: ["s-rejected"] })}\n`,
+		);
+
+		// Internal cascading abort (without RPC) must drop buffered deltas for s-child before aborted frame flushes.
+		server.emitEvent({ type: "stream_delta", sessionId: "s-child", messageId: "mc", delta: "first" });
+		server.emitEvent({
+			type: "stream_delta",
+			sessionId: "s-child",
+			messageId: "mc",
+			delta: "stale-child-chunk",
+		});
+		notifySessionAbortStarted("s-child");
+		server.emitEvent({
+			type: "stream_delta",
+			sessionId: "s-child",
+			messageId: "mc",
+			delta: "",
+			done: true,
+			aborted: true,
+		} as never);
+		server.flushEvents();
+
+		await new Promise((r) => setTimeout(r, 30));
+		const frames = parseFrames(chunks);
+		expect(frames.find((f) => f.type === "result" && f.id === "hp-overflow")).toMatchObject({
+			ok: false,
+			code: "BUSY",
+		});
+		expect(abortNotifications).not.toContain("s-rejected");
+		expect(
+			frames.some((f) => f.type === "event" && JSON.stringify(f.event).includes("stale-child-chunk")),
+		).toBe(false);
 	} finally {
 		unsubAbort();
 		for (const r of resolvers) r();

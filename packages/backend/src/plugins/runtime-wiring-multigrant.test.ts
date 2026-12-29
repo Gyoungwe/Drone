@@ -285,3 +285,51 @@ it("declares metadata-only optionalProviders whitelists for tooluniverse and cur
 	expect(byId.get("zotero-mcp")?.optionalProviders).toEqual(["zotero"]);
 	expect(byId.get("pubmed")?.optionalProviders).toEqual(["ncbi"]);
 });
+
+it("normalizes candidate provider casing, rejects malformed global grants, and fails closed on unknown blocking status", () => {
+	const base = {
+		grantId: "g1",
+		accountId: "a1",
+		provider: "openalex",
+		consumerKind: "mcp_server" as const,
+		consumerId: "tooluniverse",
+		projectCwd: null,
+		scope: "global" as const,
+		domains: ["api.openalex.org"],
+		domainsHash: "h1",
+		delivery: "env" as const,
+		envKeys: ["OPENALEX_API_KEY"],
+		revision: "1",
+		status: "paused_domain_drift" as const,
+		driftDiff: null,
+		grantedAt: "2026-01-01T00:00:00.000Z",
+		updatedAt: "2026-01-01T00:00:00.000Z",
+	};
+	// Mixed-case candidate provider must still match and surface paused_domain_drift (never fail open)
+	const selectedMixed = selectRelevantGrantsByProvider(
+		[base],
+		[{ consumerId: "tooluniverse", provider: " OpenAlex " }],
+		"/tmp/proj",
+	);
+	expect(selectedMixed.map((g) => g.status)).toEqual(["paused_domain_drift"]);
+
+	// Unknown blocking status must outrank active in the same priority tier
+	const unknownBlocked = {
+		...base,
+		grantId: "g-unk",
+		status: "paused_policy" as unknown as typeof base.status,
+	};
+	const activeGrant = { ...base, grantId: "g-act", status: "active" as const };
+	const selectedBlocked = selectRelevantGrantsByProvider(
+		[activeGrant, unknownBlocked],
+		[{ consumerId: "tooluniverse" }],
+		"/tmp/proj",
+	);
+	expect(selectedBlocked.map((g) => g.grantId)).toEqual(["g-unk"]);
+
+	// Global grant with non-null projectCwd is ignored
+	const malformedGlobal = { ...activeGrant, grantId: "g-bad", projectCwd: "/tmp/other" };
+	expect(
+		selectRelevantGrantsByProvider([malformedGlobal], [{ consumerId: "tooluniverse" }], "/tmp/proj"),
+	).toEqual([]);
+});

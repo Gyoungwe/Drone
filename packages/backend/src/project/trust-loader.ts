@@ -246,11 +246,13 @@ export class ProjectResourceLoader {
 			additionalSkillPaths?: string[];
 		} = desktopLoaderOptions(this.deps.desktopIntegration, cwd, bundled);
 		const extra = options?.loadHarness ? harnessPackage(bundled) : undefined;
-		if (extra)
-			desktop.additionalExtensionPaths = [
-				...(desktop.additionalExtensionPaths ?? []),
-				...bundledExtensionPaths([extra], "main"),
-			];
+		if (extra) {
+			const existing = new Set(desktop.additionalExtensionPaths ?? []);
+			const harnessPaths = bundledExtensionPaths([extra], "main").filter((p) => !existing.has(p));
+			if (harnessPaths.length > 0) {
+				desktop.additionalExtensionPaths = [...(desktop.additionalExtensionPaths ?? []), ...harnessPaths];
+			}
+		}
 		const appSkillPaths = desktop.additionalSkillPaths ?? [];
 		const eventBus = this.deps.createEventBus?.(cwd, {
 			gate: options?.gate,

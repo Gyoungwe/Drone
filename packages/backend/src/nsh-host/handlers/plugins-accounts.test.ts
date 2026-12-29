@@ -270,4 +270,13 @@ it("returns full cross-project non-secret grant summaries when cwd is omitted or
 	expect(allFlag.grants.find((g) => g.provider === "openalex")?.projectCwd).toBe(projectA);
 	expect(JSON.stringify(allFlag)).not.toContain(oaSecret);
 	expect(JSON.stringify(allFlag)).not.toContain(ncbiSecret);
+
+	// Non-string cwd/provider/consumerId inputs are ignored safely without TypeError or secret leakage
+	const malformed = (await acct["accounts.list"]?.({
+		cwd: 123 as unknown as string,
+		provider: { bad: true } as unknown as string,
+		consumerId: ["x"] as unknown as string,
+	})) as AccountsListResult;
+	expect(malformed.grants).toHaveLength(2);
+	expect(JSON.stringify(malformed)).not.toContain(oaSecret);
 });

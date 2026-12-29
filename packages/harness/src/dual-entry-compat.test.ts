@@ -138,3 +138,42 @@ it("loads all package.json pi.extensions through real Pi DefaultResourceLoader w
 	eventBus.emit(AGENTS_DIRS_EVENT, { v: 1, reply: (r: { dirs: string[] }) => replies.push(r) });
 	expect(replies).toHaveLength(1);
 });
+
+it("handles reverse load order (readonly before main) and ignores forged takeover messages", async () => {
+	const bus = createEventBus();
+	const readonlyHandlers: Array<(ev: unknown, ctx: unknown) => unknown> = [];
+	const readonly = {
+		events: makeWrappedBus(bus),
+		on(event: string, fn: (ev: unknown, ctx: unknown) => unknown) {
+			if (event === "tool_call") readonlyHandlers.push(fn);
+			return () => undefined;
+		},
+		registerTool: () => undefined,
+		registerCommand: () => undefined,
+		registerMessageRenderer: () => undefined,
+		appendEntry: () => undefined,
+		getAllTools: () => [],
+		getActiveTools: () => [],
+		setActiveTools: () => undefined,
+		sendMessage: () => undefined,
+	} as unknown as ExtensionAPI;
+	const main = makeRecordingPi(bus, true);
+
+	droneHarnessReadOnly(readonly);
+	expect(readonlyHandlers).toHaveLength(1);
+
+	// Forged bus message without a trusted token must NOT disable readonly guard.
+	bus.emit("@gyoungwe/drone-harness:perm-guard/v1", { mainActive: {} });
+	// Now load main after readonly: main takes over /mode and readonly yields.
+	droneHarness(main.pi);
+	expect(main.commands.filter((c) => c === "mode")).toHaveLength(1);
+	const readonlyRes = await readonlyHandlers[0]?.({ type: "tool_call", toolName: "bash", input: {} }, {});
+	expect(readonlyRes).toBeUndefined();
+
+	// Same pi instance reverse order also registers /mode once.
+	const sameBus = createEventBus();
+	const shared = makeRecordingPi(sameBus, false);
+	droneHarnessReadOnly(shared.pi);
+	droneHarness(shared.pi);
+	expect(shared.commands.filter((c) => c === "mode")).toHaveLength(1);
+});

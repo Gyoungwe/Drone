@@ -85,6 +85,9 @@ export class StreamDeltaCoalescer {
 
 	push(event: DroneEvent): void {
 		if (this.windowMs === 0 || !isPlainTextDelta(event)) {
+			if (event.type === "stream_delta" && (event as { readonly aborted?: boolean }).aborted === true) {
+				this.dropSession(event.sessionId);
+			}
 			this.flush();
 			if (event.type === "stream_delta" && event.done === true) {
 				const prefix = `${event.sessionId}\0${event.messageId}\0`;
