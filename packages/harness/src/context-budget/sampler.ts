@@ -1,17 +1,28 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { ContextManagerMode, EvapConfig } from "@gyoungwe/drone-contracts";
 import { type CompactionBudgetOptions, computePercentageCompactionBudget } from "../compaction/budget.ts";
+import type { CompactionSoftCapModelContext } from "../compaction/soft-cap.ts";
 
 const PRUNE_HEADROOM_PCT = 5;
+
+export type ContextBudgetWarningLevel = "normal" | "warn" | "compact" | "emergency";
 
 export interface ContextBudgetSnapshot {
 	readonly sessionId: string;
 	readonly modelKey: string;
+	readonly modelProvider: string;
+	readonly modelId: string;
 	readonly rawContextWindow: number;
 	readonly effectiveWindowTokens: number;
+	readonly effectiveBudget: number;
+	readonly triggerTokens: number;
+	readonly warnTokens: number;
+	readonly emergencyTokens: number;
+	readonly softCapApplied: boolean;
 	readonly usageTokens: number | null;
 	readonly effectiveUsageTokens: number | null;
 	readonly usageRatio: number | null;
+	readonly warningLevel: ContextBudgetWarningLevel;
 	readonly mode: ContextManagerMode;
 }
 
@@ -20,13 +31,18 @@ export interface CoordinatedThresholds {
 	readonly snipPct: number;
 	readonly prunePct: number;
 	readonly compactionTriggerTokens: number;
+	readonly warnTokens: number;
+	readonly emergencyTokens: number;
 	readonly reserveTokens: number;
+	readonly effectiveBudget: number;
+	readonly softCapApplied: boolean;
 }
 
 export interface SampleContextBudgetOptions {
 	mode?: ContextManagerMode;
 	evapBudgetTokens?: number;
 	recentEvapSavedTokens?: number;
+	budget?: CompactionBudgetOptions;
 }
 
 export interface SharedBudgetCoordinator {
@@ -76,8 +92,32 @@ export function modelKeyOf(ctx: ExtensionContext): string {
 	return ctx.model ? `${ctx.model.provider}/${ctx.model.id}:${ctx.model.contextWindow}` : "";
 }
 
+function modelContextOf(ctx: ExtensionContext): CompactionSoftCapModelContext | undefined {
+	if (!ctx.model) return undefined;
+	const modelRecord = ctx.model as { provider?: string; id?: string; api?: string };
+	return {
+		provider: modelRecord.provider,
+		modelId: modelRecord.id,
+		api: modelRecord.api,
+	};
+}
+
 function positiveInt(value: unknown): number {
 	return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
+}
+
+function resolveWarningLevel(
+	usageTokens: number | null,
+	warnTokens: number,
+	triggerTokens: number,
+	emergencyTokens: number,
+	valid: boolean,
+): ContextBudgetWarningLevel {
+	if (!valid || usageTokens === null) return "normal";
+	if (usageTokens >= emergencyTokens) return "emergency";
+	if (usageTokens >= triggerTokens) return "compact";
+	if (usageTokens >= warnTokens) return "warn";
+	return "normal";
 }
 
 export function sampleContextBudget(
@@ -94,21 +134,42 @@ export function sampleContextBudget(
 	const raw = usage?.tokens;
 	const usageTokens = typeof raw === "number" && Number.isFinite(raw) && raw >= 0 ? raw : null;
 	const rawContextWindow = positiveInt(usage?.contextWindow) || positiveInt(ctx.model?.contextWindow);
-	const effectiveWindowTokens = rawContextWindow;
+	const model = modelContextOf(ctx);
+	const budget = computePercentageCompactionBudget(rawContextWindow, {
+		...opts.budget,
+		model: opts.budget?.model ?? model,
+	});
+	const effectiveBudget = budget.valid ? budget.effectiveBudgetTokens : rawContextWindow;
+	const effectiveWindowTokens = effectiveBudget;
 	const saved = positiveInt(opts.recentEvapSavedTokens);
 	const effectiveUsageTokens = usageTokens === null ? null : Math.max(0, usageTokens - saved);
 	const usageRatio =
 		effectiveUsageTokens !== null && effectiveWindowTokens > 0
 			? effectiveUsageTokens / effectiveWindowTokens
 			: null;
+	const warningLevel = resolveWarningLevel(
+		effectiveUsageTokens,
+		budget.warnTokens,
+		budget.triggerTokens,
+		budget.emergencyTokens,
+		budget.valid,
+	);
 	return {
 		sessionId: ctx.sessionManager?.getSessionId?.() ?? "",
 		modelKey: modelKeyOf(ctx),
+		modelProvider: model?.provider ?? "",
+		modelId: model?.modelId ?? "",
 		rawContextWindow,
 		effectiveWindowTokens,
+		effectiveBudget,
+		triggerTokens: budget.triggerTokens,
+		warnTokens: budget.warnTokens,
+		emergencyTokens: budget.emergencyTokens,
+		softCapApplied: budget.softCapApplied,
 		usageTokens,
 		effectiveUsageTokens,
 		usageRatio,
+		warningLevel,
 		mode,
 	};
 }
@@ -119,9 +180,24 @@ export function resolveCoordinatedThresholds(
 	compactionOpts?: CompactionBudgetOptions,
 ): CoordinatedThresholds {
 	const { snip: snipPct, prune: prunePct, summarize } = evapConfig.tiers;
-	const base = computePercentageCompactionBudget(snapshot.effectiveWindowTokens, compactionOpts);
+	const model: CompactionSoftCapModelContext | undefined =
+		snapshot.modelProvider || snapshot.modelId
+			? { provider: snapshot.modelProvider, modelId: snapshot.modelId }
+			: undefined;
+	const base = computePercentageCompactionBudget(
+		snapshot.rawContextWindow || snapshot.effectiveWindowTokens,
+		{
+			...compactionOpts,
+			model: compactionOpts?.model ?? model,
+		},
+	);
 	const floorPct = Math.min(summarize, prunePct + PRUNE_HEADROOM_PCT);
-	const shouldYield = base.valid && snapshot.mode === "evaporation" && floorPct > base.triggerRatio * 100;
+	// Never let evaporation mode override a large-window performance-knee soft cap back to 90% of 1M.
+	const shouldYield =
+		base.valid &&
+		!base.softCapApplied &&
+		snapshot.mode === "evaporation" &&
+		floorPct > base.triggerRatio * 100;
 	const compactionTriggerTokens = shouldYield
 		? Math.min(
 				base.contextWindow - 1,
@@ -131,5 +207,24 @@ export function resolveCoordinatedThresholds(
 	const reserveTokens = shouldYield
 		? Math.max(1, base.contextWindow - compactionTriggerTokens)
 		: base.reserveTokens;
-	return { valid: base.valid, snipPct, prunePct, compactionTriggerTokens, reserveTokens };
+	const warnTokens = shouldYield
+		? Math.max(1, Math.min(compactionTriggerTokens - 1, Math.round(compactionTriggerTokens * 0.85)))
+		: base.warnTokens;
+	const emergencyTokens = shouldYield
+		? Math.min(
+				Math.max(1, base.contextWindow - 1),
+				Math.max(compactionTriggerTokens + 1, Math.round(compactionTriggerTokens + reserveTokens * 0.5)),
+			)
+		: base.emergencyTokens;
+	return {
+		valid: base.valid,
+		snipPct,
+		prunePct,
+		compactionTriggerTokens,
+		warnTokens,
+		emergencyTokens,
+		reserveTokens,
+		effectiveBudget: base.effectiveBudgetTokens,
+		softCapApplied: base.softCapApplied,
+	};
 }

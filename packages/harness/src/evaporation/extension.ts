@@ -1,5 +1,7 @@
-import { type ExtensionAPI, getAgentDir } from "@earendil-works/pi-coding-agent";
+import { type ExtensionAPI, type ExtensionContext, getAgentDir } from "@earendil-works/pi-coding-agent";
 import { EVAP_BATCH_ENTRY } from "@gyoungwe/drone-contracts";
+import { type BoundaryEvapOptions, evaporateBoundaryToolResults } from "../compaction/boundary-evap.ts";
+import { isStatelessLargeWindowModel } from "../compaction/soft-cap.ts";
 import { getBudgetCoordinator, sampleContextBudget } from "../context-budget/sampler.ts";
 import { getTurnHarnessOverride } from "../custom-override/runtime.ts";
 import { readContextManagerMode, readEvapConfig } from "./config.ts";
@@ -15,14 +17,36 @@ export interface EvapExtensionOptions {
 	agentDir?: string;
 	isEnabled?: () => boolean;
 	getConfig?: (cwd?: string) => EvapConfig;
+	/** Enable safe compaction-boundary evaporation on stateless large-window models when continuous evap is off (default true). */
+	boundaryEvaporation?: boolean;
+	boundaryEvapOptions?: BoundaryEvapOptions;
 }
 
-/**
- * Registers the context evaporation `context` hook.
- * - Reports each active evaporation batch via `pi.appendEntry("drone-evap-batch", batch)`.
- * - Emits `pi-core:host.context-evicted` (`{ v: 1, sessionId, toolCallIds }`) so `pi-core`
- *   evidence restore knows which tool outputs were evicted.
- */
+interface EvapHookRuntime {
+	currentSessionId: string;
+	active: boolean;
+	boundaryArmed: boolean;
+	state: EvapState;
+	lockTail: Promise<unknown>;
+}
+
+function withSerialLock<T>(rt: EvapHookRuntime, fn: () => Promise<T>): Promise<T> {
+	const run = rt.lockTail.then(fn, fn);
+	rt.lockTail = run.then(
+		() => undefined,
+		() => undefined,
+	);
+	return run;
+}
+
+function emitEvictedToolCallIds(pi: ExtensionAPI, sessionId: string, toolCallIds: readonly string[]): void {
+	if (toolCallIds.length === 0) return;
+	const bounded = toolCallIds.slice(0, 64);
+	pi.events.emit(CONTEXT_EVICTED_EVENT, { v: 1, sessionId, toolCallIds: bounded });
+	pi.events.emit(RESEARCH_CONTEXT_EVICTED_EVENT, { v: 1, sessionId, toolCallIds: bounded });
+	pi.events.emit(KNOWLEDGE_CONTEXT_EVICTED_EVENT, { v: 1, sessionId, toolCallIds: bounded });
+}
+
 function emitEvapOutcomes(
 	pi: ExtensionAPI,
 	sessionId: string,
@@ -39,11 +63,87 @@ function emitEvapOutcomes(
 		)
 		.map((message) => (message as unknown as { toolCallId?: string }).toolCallId)
 		.filter((id): id is string => typeof id === "string" && id.length > 0);
-	if (evicted.length === 0) return;
-	const toolCallIds = evicted.slice(0, 64);
-	pi.events.emit(CONTEXT_EVICTED_EVENT, { v: 1, sessionId, toolCallIds });
-	pi.events.emit(RESEARCH_CONTEXT_EVICTED_EVENT, { v: 1, sessionId, toolCallIds });
-	pi.events.emit(KNOWLEDGE_CONTEXT_EVICTED_EVENT, { v: 1, sessionId, toolCallIds });
+	emitEvictedToolCallIds(pi, sessionId, evicted);
+}
+
+function runBoundaryOnlyEvaporation(
+	pi: ExtensionAPI,
+	ctx: ExtensionContext,
+	wire: EvapWireMessage[],
+	boundaryArmed: boolean,
+	boundaryOpts: BoundaryEvapOptions | undefined,
+): EvapWireMessage[] | undefined {
+	const model = ctx.model as
+		| { provider?: string; id?: string; api?: string; contextWindow?: number }
+		| undefined;
+	const snapshot = sampleContextBudget(ctx, { mode: "off" });
+	if (
+		!isStatelessLargeWindowModel(snapshot.rawContextWindow, {
+			provider: model?.provider,
+			modelId: model?.id,
+			api: model?.api,
+		})
+	) {
+		return undefined;
+	}
+	const atCompactionBoundary =
+		boundaryArmed ||
+		(snapshot.effectiveUsageTokens !== null &&
+			Number.isFinite(snapshot.triggerTokens) &&
+			snapshot.effectiveUsageTokens >= snapshot.triggerTokens);
+	if (!atCompactionBoundary) return undefined;
+
+	const res = evaporateBoundaryToolResults(wire, boundaryOpts);
+	if (res.evictedCount === 0) return undefined;
+	const sessionId = snapshot.sessionId || ctx.sessionManager?.getSessionId?.() || "";
+	const usagePct = snapshot.usageRatio !== null ? Math.round(snapshot.usageRatio * 1000) / 10 : 100;
+	if (sessionId) getBudgetCoordinator(pi).recordEvapBatch(sessionId, res.savedEstTokens, 1);
+	pi.appendEntry(EVAP_BATCH_ENTRY, {
+		tier: 1,
+		usagePct,
+		wireEstTokens: Math.ceil(res.boundedChars / 4),
+		snipped: res.evictedCount,
+		pruned: 0,
+		savedEstTokens: res.savedEstTokens,
+		cacheHits: 0,
+		mapSize: res.evictedCount,
+	});
+	if (sessionId) emitEvictedToolCallIds(pi, sessionId, res.evictedToolCallIds);
+	return res.messages;
+}
+
+function handleEvapContextEvent(
+	pi: ExtensionAPI,
+	rt: EvapHookRuntime,
+	wire: EvapWireMessage[],
+	ctx: ExtensionContext,
+	enabled: () => boolean,
+	getConfig: (cwd?: string) => EvapConfig,
+	options: EvapExtensionOptions,
+): Promise<{ messages: EvapWireMessage[] } | undefined> | { messages: EvapWireMessage[] } | undefined {
+	if (!rt.active || !enabled()) {
+		if (rt.currentSessionId) getBudgetCoordinator(pi).clear(rt.currentSessionId);
+		if (options.boundaryEvaporation === false) return undefined;
+		const trimmed = runBoundaryOnlyEvaporation(pi, ctx, wire, rt.boundaryArmed, options.boundaryEvapOptions);
+		return trimmed ? { messages: trimmed } : undefined;
+	}
+	const sessionId = rt.currentSessionId;
+	let config: EvapConfig;
+	try {
+		config = getConfig(ctx.cwd);
+		if (ctx.sessionManager.getSessionId() !== sessionId) return undefined;
+	} catch {
+		return undefined;
+	}
+	getBudgetCoordinator(pi).setEvapSession(sessionId, { mode: "evaporation", config });
+	const snapshot = sampleContextBudget(ctx, { mode: "evaporation", evapBudgetTokens: config.budgetTokens });
+	const windowTokens = snapshot.effectiveWindowTokens || config.budgetTokens;
+	return withSerialLock(rt, async () => {
+		if (!rt.active || !sessionId || sessionId !== rt.currentSessionId) return undefined;
+		const result = evaporateWire(wire, rt.state, config, { windowTokens, usageTokens: snapshot.usageTokens });
+		emitEvapOutcomes(pi, sessionId, wire, result);
+		return result.messages === wire ? undefined : { messages: result.messages };
+	}).catch(() => undefined);
 }
 
 export function registerEvapExtension(pi: ExtensionAPI, options: EvapExtensionOptions = {}): void {
@@ -52,73 +152,58 @@ export function registerEvapExtension(pi: ExtensionAPI, options: EvapExtensionOp
 	const getConfig =
 		options.getConfig ??
 		((cwd?: string) => readEvapConfig(resolveAgentDir(), cwd, getTurnHarnessOverride(pi).snapshot));
-
-	let currentSessionId = "";
-	let active = false;
-	let state: EvapState = createEvapState();
-	let lockTail: Promise<unknown> = Promise.resolve();
-	const withLock = <T>(fn: () => Promise<T>): Promise<T> => {
-		const run = lockTail.then(fn, fn);
-		lockTail = run.then(
-			() => undefined,
-			() => undefined,
-		);
-		return run;
+	const boundaryEnabled = options.boundaryEvaporation !== false;
+	const rt: EvapHookRuntime = {
+		currentSessionId: "",
+		active: false,
+		boundaryArmed: false,
+		state: createEvapState(),
+		lockTail: Promise.resolve(),
 	};
 
 	pi.on("session_start", async (_event, ctx) => {
 		try {
-			active = enabled();
-			state = createEvapState();
-			currentSessionId = active ? ctx.sessionManager.getSessionId() : "";
-			if (active && currentSessionId) {
-				getBudgetCoordinator(pi).setEvapSession(currentSessionId, {
+			rt.active = enabled();
+			rt.boundaryArmed = false;
+			rt.state = createEvapState();
+			rt.currentSessionId = rt.active ? ctx.sessionManager.getSessionId() : "";
+			if (rt.active && rt.currentSessionId) {
+				getBudgetCoordinator(pi).setEvapSession(rt.currentSessionId, {
 					mode: "evaporation",
 					config: getConfig(ctx.cwd),
 				});
 			}
 		} catch {
-			active = false;
-			currentSessionId = "";
+			rt.active = false;
+			rt.currentSessionId = "";
 		}
 	});
 	pi.on("session_shutdown", () => {
-		if (currentSessionId) getBudgetCoordinator(pi).clear(currentSessionId);
-		active = false;
-		currentSessionId = "";
-		state = createEvapState();
+		if (rt.currentSessionId) getBudgetCoordinator(pi).clear(rt.currentSessionId);
+		rt.active = false;
+		rt.boundaryArmed = false;
+		rt.currentSessionId = "";
+		rt.state = createEvapState();
+	});
+	pi.on("session_before_compact", () => {
+		if (!rt.active && boundaryEnabled) rt.boundaryArmed = true;
+		return undefined;
 	});
 	pi.on("session_compact", async () => {
-		if (active) state = createEvapState();
+		rt.boundaryArmed = false;
+		if (rt.active) rt.state = createEvapState();
 	});
-	pi.on("context", async (event, ctx) => {
-		if (!active || !enabled()) {
-			if (currentSessionId) getBudgetCoordinator(pi).clear(currentSessionId);
-			return undefined;
-		}
-		const sessionId = currentSessionId;
-		let config: EvapConfig;
-		try {
-			config = getConfig(ctx.cwd);
-			if (ctx.sessionManager.getSessionId() !== sessionId) return undefined;
-		} catch {
-			return undefined;
-		}
-		getBudgetCoordinator(pi).setEvapSession(sessionId, { mode: "evaporation", config });
-		const snapshot = sampleContextBudget(ctx, {
-			mode: "evaporation",
-			evapBudgetTokens: config.budgetTokens,
-		});
-		const windowTokens = snapshot.effectiveWindowTokens || config.budgetTokens;
-		const usageTokens = snapshot.usageTokens;
-		return withLock(async () => {
-			if (!active || !sessionId || sessionId !== currentSessionId) return undefined;
-			const wire = event.messages as unknown as EvapWireMessage[];
-			const result = evaporateWire(wire, state, config, { windowTokens, usageTokens });
-			emitEvapOutcomes(pi, sessionId, wire, result);
-			return result.messages === wire
-				? undefined
-				: { messages: result.messages as unknown as typeof event.messages };
-		}).catch(() => undefined);
-	});
+	pi.on(
+		"context",
+		(event, ctx) =>
+			handleEvapContextEvent(
+				pi,
+				rt,
+				event.messages as unknown as EvapWireMessage[],
+				ctx,
+				enabled,
+				getConfig,
+				options,
+			) as Promise<{ messages: typeof event.messages } | undefined>,
+	);
 }

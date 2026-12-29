@@ -20,6 +20,7 @@ import {
 	checkpointFromBranch,
 } from "../prompt/checkpoint-builder.ts";
 import { HARNESS_CHECKPOINT_CUSTOM_TYPE } from "../prompt/contract.ts";
+import { evaporateCompactionPreparation } from "./boundary-evap.ts";
 import {
 	boundCompactionPreparation,
 	buildBoundedCompactionInstructions,
@@ -89,6 +90,7 @@ function handleAgentSettled(
 		mode,
 		evapBudgetTokens: evapConfig.budgetTokens,
 		recentEvapSavedTokens: savings?.savedEstTokens,
+		budget: options.budget,
 	});
 	const thresholds = resolveCoordinatedThresholds(snapshot, evapConfig, options.budget);
 	const tokens = snapshot.effectiveUsageTokens;
@@ -220,13 +222,18 @@ async function maybeRunBoundedCompact(
 	const allMessages = [...event.preparation.messagesToSummarize, ...event.preparation.turnPrefixMessages];
 	const identifiers = extractCompactionIdentifiers(allMessages, event.preparation.previousSummary);
 	const constraints = extractUserConstraints(allMessages, event.preparation.previousSummary);
-	const { preparation: boundedPrep, stats } = boundCompactionPreparation(
+	const boundary = evaporateCompactionPreparation(
 		event.preparation,
+		ctx.model as { provider?: string; id?: string; api?: string; contextWindow?: number } | undefined,
+		options.boundaryEvaporation !== false,
+	);
+	const { preparation: boundedPrep, stats } = boundCompactionPreparation(
+		boundary.preparation,
 		maxItemChars,
 		maxTotalChars,
 	);
 	const researchLedgerBlock = await queryResearchLedgerSummary(pi);
-	const needsBounded = stats.truncatedItems > 0 || stats.droppedItems > 0;
+	const needsBounded = stats.truncatedItems > 0 || stats.droppedItems > 0 || boundary.evictedCount > 0;
 	const hasHardFacts =
 		identifiers.values.length > 0 ||
 		constraints.length > 0 ||
@@ -372,9 +379,8 @@ export function registerCompactionGuard(pi: ExtensionAPI, options: CompactionGua
 				(m.customType === HARNESS_CHECKPOINT_CUSTOM_TYPE || m.customType === COMPACTION_STATE_CUSTOM_TYPE),
 		);
 		if (alreadyHasState) return undefined;
-		const branch = ctx.sessionManager?.getBranch?.() ?? [];
 		const activeTools = pi.getActiveTools?.();
-		const checkpoint = checkpointFromBranch("", 1, branch, activeTools);
+		const checkpoint = checkpointFromBranch("", 1, ctx.sessionManager?.getBranch?.() ?? [], activeTools);
 		const content = buildProtectedStateBlock(checkpoint, activeTools);
 		return {
 			messages: [

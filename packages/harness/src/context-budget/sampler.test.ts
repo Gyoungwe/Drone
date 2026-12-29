@@ -87,24 +87,30 @@ describe("sampleContextBudget & resolveCoordinatedThresholds", () => {
 		);
 	});
 
-	it("uses real 1M model contextWindow in evaporation mode instead of clamping to 262144", () => {
+	it("applies 240K performance-knee soft cap on 1M models in both evaporation and off modes", () => {
 		const ctx = makeMockCtx({ contextWindow: 1_000_000, tokens: 230_000, modelId: "claude-1m" });
 		const evapSnap = sampleContextBudget(ctx, {
 			mode: "evaporation",
 			evapBudgetTokens: DEFAULT_EVAP_CONFIG.budgetTokens,
 		});
 		expect(evapSnap.rawContextWindow).toBe(1_000_000);
-		expect(evapSnap.effectiveWindowTokens).toBe(1_000_000);
-		expect(evapSnap.usageRatio).toBeCloseTo(0.23);
+		expect(evapSnap.softCapApplied).toBe(true);
+		expect(evapSnap.effectiveWindowTokens).toBe(240_000);
+		expect(evapSnap.effectiveBudget).toBe(240_000);
+		expect(evapSnap.triggerTokens).toBe(240_000);
+		expect(evapSnap.usageRatio).toBeCloseTo(230_000 / 240_000);
+		expect(evapSnap.warningLevel).toBe("warn");
 		const evapThresholds = resolveCoordinatedThresholds(evapSnap, DEFAULT_EVAP_CONFIG);
-		expect(evapThresholds.compactionTriggerTokens).toBe(934_464);
-		expect(evapThresholds.reserveTokens).toBe(65_536);
+		expect(evapThresholds.softCapApplied).toBe(true);
+		expect(evapThresholds.compactionTriggerTokens).toBe(240_000);
+		expect(evapThresholds.reserveTokens).toBe(760_000);
 
 		const offSnap = sampleContextBudget(ctx, { mode: "off" });
-		expect(offSnap.effectiveWindowTokens).toBe(1_000_000);
+		expect(offSnap.effectiveWindowTokens).toBe(240_000);
 		expect(resolveCoordinatedThresholds(offSnap, DEFAULT_EVAP_CONFIG)).toMatchObject({
-			compactionTriggerTokens: 934_464,
-			reserveTokens: 65_536,
+			compactionTriggerTokens: 240_000,
+			reserveTokens: 760_000,
+			softCapApplied: true,
 		});
 	});
 });
@@ -224,7 +230,8 @@ describe("SharedBudgetCoordinator cross-module coordination (turn-context & isol
 			Boolean(r && typeof r === "object" && "messages" in r),
 		);
 		const note = turnRes?.messages.find((m) => m.customType === TURN_CONTEXT_CUSTOM_TYPE)?.content ?? "";
-		expect(note).toContain("of 1000000 tokens");
+		expect(note).toContain("of 240000 tokens");
+		expect(note).toContain("soft cap of 1000000");
 
 		getBudgetCoordinator(host.pi).recordEvapBatch("sess-1m", 10_000, 1);
 		await host.emit("session_shutdown", {}, ctx1m);

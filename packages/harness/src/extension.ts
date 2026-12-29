@@ -24,6 +24,7 @@ import { registerPromptExtension } from "./prompt/index.ts";
 import { registerRecallTool } from "./recall/index.ts";
 import { registerRouter } from "./router/extension.ts";
 import { registerMemoryRecallProvider } from "./router/recall-memory-provider.ts";
+import { registerThinkingAndModelGuidance } from "./router/thinking-policy-hook.ts";
 import { registerSlidesEditTool } from "./slides/index.ts";
 import { registerTurnContext } from "./turn-context/index.ts";
 import { resolvePackageHarnessUnits } from "./units.ts";
@@ -60,6 +61,7 @@ export default function droneHarness(pi: ExtensionAPI): void {
 	if (units.router || units.context || units.evap) registerCustomOverride(pi);
 	if (units.router) {
 		registerRouter(pi);
+		registerThinkingAndModelGuidance(pi);
 		registerMemoryRecallProvider(pi, { globalMemoryDir: resolveDefaultGlobalMemoryDir() });
 		registerSlidesEditTool(pi);
 	}

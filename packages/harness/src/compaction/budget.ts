@@ -1,4 +1,18 @@
 import { estimateTokens, type SessionBeforeCompactEvent } from "@earendil-works/pi-coding-agent";
+import {
+	type CompactionSoftCapOptions,
+	DEFAULT_EMERGENCY_RATIO,
+	DEFAULT_WARN_RATIO,
+	resolveCompactionSoftCap,
+} from "./soft-cap.ts";
+
+export {
+	COMPACTION_MAX_TRIGGER_ENV,
+	DEFAULT_LARGE_WINDOW_THRESHOLD,
+	DEFAULT_MAX_TRIGGER_TOKENS,
+	MIN_SOFT_CAP_TRIGGER_TOKENS,
+	resolveCompactionSoftCap,
+} from "./soft-cap.ts";
 
 export type CompactionPreparation = SessionBeforeCompactEvent["preparation"];
 export type CompactionMessage = CompactionPreparation["messagesToSummarize"][number];
@@ -11,7 +25,7 @@ export const DEFAULT_MAX_ITEM_CHARS = 12_000;
 export const DEFAULT_MAX_TOTAL_CHARS = 120_000;
 export const DEFAULT_MIN_SUMMARY_TOKENS = 2_048;
 
-export interface CompactionBudgetOptions {
+export interface CompactionBudgetOptions extends CompactionSoftCapOptions {
 	triggerRatio?: number;
 	reserveRatio?: number;
 	minReserveTokens?: number;
@@ -21,10 +35,14 @@ export interface CompactionBudgetOptions {
 export interface CompactionBudget {
 	valid: boolean;
 	contextWindow: number;
+	effectiveBudgetTokens: number;
 	reserveTokens: number;
 	triggerTokens: number;
+	warnTokens: number;
+	emergencyTokens: number;
 	triggerRatio: number;
 	reserveRatio: number;
+	softCapApplied: boolean;
 }
 
 export interface BoundCompactionOptions {
@@ -80,10 +98,14 @@ export function computePercentageCompactionBudget(
 		return {
 			valid: false,
 			contextWindow: 0,
+			effectiveBudgetTokens: 0,
 			reserveTokens: 0,
 			triggerTokens: Number.POSITIVE_INFINITY,
+			warnTokens: Number.POSITIVE_INFINITY,
+			emergencyTokens: Number.POSITIVE_INFINITY,
 			triggerRatio,
 			reserveRatio,
+			softCapApplied: false,
 		};
 	}
 
@@ -98,16 +120,30 @@ export function computePercentageCompactionBudget(
 		normalizedWindow <= minReserve
 			? Math.min(rawReserve, Math.max(1, Math.floor(normalizedWindow * 0.5)))
 			: Math.min(maxReserve, Math.max(minReserve, rawReserve));
-	const reserveTokens = Math.min(clampedReserve, Math.max(1, normalizedWindow - 1));
-	const triggerTokens = Math.max(1, normalizedWindow - reserveTokens);
+	const baseReserve = Math.min(clampedReserve, Math.max(1, normalizedWindow - 1));
+	const rawTrigger = Math.max(1, normalizedWindow - baseReserve);
+	const softCap = resolveCompactionSoftCap(normalizedWindow, rawTrigger, minReserve, options);
+	const triggerTokens = softCap.triggerTokens;
+	const reserveTokens = Math.max(1, normalizedWindow - triggerTokens);
+	const effectiveBudgetTokens = softCap.applied ? triggerTokens : normalizedWindow;
+	const warnTokens = Math.max(1, Math.min(triggerTokens - 1, Math.round(triggerTokens * DEFAULT_WARN_RATIO)));
+	const emergencyFloor = Math.min(normalizedWindow - 1, triggerTokens + 1);
+	const emergencyRaw = softCap.applied
+		? Math.round(triggerTokens * DEFAULT_EMERGENCY_RATIO)
+		: Math.round(triggerTokens + baseReserve * 0.5);
+	const emergencyTokens = Math.min(Math.max(1, normalizedWindow - 1), Math.max(emergencyFloor, emergencyRaw));
 
 	return {
 		valid: true,
 		contextWindow: normalizedWindow,
+		effectiveBudgetTokens,
 		reserveTokens,
 		triggerTokens,
+		warnTokens,
+		emergencyTokens,
 		triggerRatio: triggerTokens / normalizedWindow,
 		reserveRatio: reserveTokens / normalizedWindow,
+		softCapApplied: softCap.applied,
 	};
 }
 

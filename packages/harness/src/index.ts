@@ -132,6 +132,22 @@ export {
 export { EXPANDED_ENTRY, type ExpandedRecord } from "./router/expand.ts";
 export { HINT_MESSAGE, HINT_THRESHOLD, registerRouter } from "./router/extension.ts";
 export {
+	createFastModelGuidanceTracker,
+	DEFAULT_FAST_HIGH_CACHE_MODELS,
+	DEFAULT_GUIDANCE_COOLDOWN_TURNS,
+	DEFAULT_HIGH_LATENCY_MS,
+	DEFAULT_LOW_CACHE_HIT_RATIO,
+	DEFAULT_MIN_CONSECUTIVE_TOOL_TURNS,
+	FAST_MODEL_GUIDANCE_ENTRY,
+	type FastModelCandidate,
+	type FastModelGuidanceOptions,
+	type FastModelGuidancePayload,
+	type FastModelGuidanceTracker,
+	type FastModelGuidanceTrigger,
+	type FastModelTurnSample,
+	isFastHighCacheModel,
+} from "./router/fast-model-guidance.ts";
+export {
 	buildProjectTags,
 	DECISION_CORPUS_CHANNEL,
 	type DecisionCorpusEvent,
@@ -191,6 +207,26 @@ export {
 	skillContentHash,
 } from "./router/skill-prefilter.ts";
 export { indexFile, projectIndexDir } from "./router/store.ts";
+export {
+	applyThinkingLevelToPayload,
+	isDeepThinkingPrompt,
+	isPureLookupToolSet,
+	PURE_LOOKUP_TOOLS,
+	ROUTINE_CONTINUATION_TOOLS,
+	recommendTurnThinkingLevel,
+	resolveThinkingPolicyMode,
+	THINKING_POLICY_MODE_ENV,
+	type ThinkingPolicyDecision,
+	type ThinkingPolicyLevel,
+	type ThinkingPolicyMode,
+	type ThinkingPolicyModelInfo,
+	type ThinkingPolicyReason,
+	type ThinkingPolicyTurnInput,
+} from "./router/thinking-policy.ts";
+export {
+	registerThinkingAndModelGuidance,
+	type ThinkingAndGuidanceHookOptions,
+} from "./router/thinking-policy-hook.ts";
 export {
 	applyTurnGate,
 	evaluateToolCallGate,
