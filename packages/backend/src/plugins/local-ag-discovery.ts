@@ -1,7 +1,7 @@
 import { constants, lstatSync, realpathSync } from "node:fs";
 import { open, readdir } from "node:fs/promises";
 import { homedir } from "node:os";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { assertNoSymlinkAncestors, isPrototypeKey } from "../nsh-host/handlers/settings-guards";
 import { safeJsonParse } from "../nsh-host/handlers/skills-fetch";
 import { isIsolatedCredentialSkill } from "./managed-env-hint";
@@ -43,10 +43,20 @@ const cleanText = (raw: unknown, fallback: string, maxLen = 240): string =>
 		: fallback;
 const safeRealpath = (p: string): string | null => {
 	try {
-		return realpathSync(p);
+		return realpathSync.native ? realpathSync.native(p) : realpathSync(p);
 	} catch {
 		return null;
 	}
+};
+const isSameCanonicalPath = (a: string, b: string): boolean =>
+	process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
+const isDirectRealChild = (entryPath: string, realParent: string, entryName: string): string | null => {
+	const realTarget = safeRealpath(entryPath);
+	const expected = join(realParent, entryName);
+	if (!realTarget || !isInside(realTarget, realParent) || !isSameCanonicalPath(realTarget, expected)) {
+		return null;
+	}
+	return realTarget;
 };
 const parseJsonRecord = (text: string | null): Record<string, unknown> | null => {
 	if (!text) return null;
@@ -63,12 +73,18 @@ const isInside = (candidate: string, root: string): boolean => {
 };
 
 async function readNoFollow(filePath: string, maxRead: number, maxSize = maxRead): Promise<string | null> {
+	const lst = lstatSync(filePath, { throwIfNoEntry: false });
+	if (!lst || lst.isSymbolicLink() || !lst.isFile() || lst.nlink > 1 || lst.size > maxSize) return null;
+	const realParent = safeRealpath(dirname(filePath));
+	if (!realParent || !isDirectRealChild(filePath, realParent, basename(filePath))) return null;
 	const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
 	const handle = await open(filePath, flags).catch(() => null);
 	if (!handle) return null;
 	try {
 		const st = await handle.stat();
-		if (!st.isFile() || st.nlink > 1 || st.size > maxSize) return null;
+		if (!st.isFile() || st.nlink > 1 || st.size > maxSize || st.dev !== lst.dev || st.ino !== lst.ino) {
+			return null;
+		}
 		const buf = Buffer.allocUnsafe(Math.min(st.size, maxRead));
 		const { bytesRead } = await handle.read(buf, 0, buf.length, 0);
 		return buf.subarray(0, bytesRead).toString("utf8");
@@ -82,12 +98,25 @@ async function readNoFollow(filePath: string, maxRead: number, maxSize = maxRead
 async function countSubdirs(dir: string, marker: string, skip?: (n: string) => boolean): Promise<number> {
 	const st = lstatSync(dir, { throwIfNoEntry: false });
 	if (!st || st.isSymbolicLink() || !st.isDirectory()) return 0;
+	const realDir = safeRealpath(dir);
+	if (!realDir) return 0;
 	let count = 0;
-	for (const e of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
+	for (const e of await readdir(realDir, { withFileTypes: true }).catch(() => [])) {
 		if (e.isSymbolicLink() || !e.isDirectory() || e.name.startsWith(".")) continue;
 		if (isPrototypeKey(e.name.toLowerCase()) || skip?.(e.name)) continue;
-		const m = lstatSync(join(dir, e.name, marker), { throwIfNoEntry: false });
-		if (m && !m.isSymbolicLink() && m.isFile() && m.nlink === 1) count += 1;
+		const realSub = isDirectRealChild(join(realDir, e.name), realDir, e.name);
+		if (!realSub) continue;
+		const markerPath = join(realSub, marker);
+		const m = lstatSync(markerPath, { throwIfNoEntry: false });
+		if (
+			m &&
+			!m.isSymbolicLink() &&
+			m.isFile() &&
+			m.nlink === 1 &&
+			isDirectRealChild(markerPath, realSub, marker)
+		) {
+			count += 1;
+		}
 	}
 	return count;
 }
@@ -134,8 +163,8 @@ async function inspectPluginDir(
 	const entryPath = join(realRoot, entryName);
 	const entrySt = lstatSync(entryPath, { throwIfNoEntry: false });
 	if (!entrySt || entrySt.isSymbolicLink() || !entrySt.isDirectory()) return null;
-	const realDir = safeRealpath(entryPath);
-	if (!realDir || !isInside(realDir, realRoot)) return null;
+	const realDir = isDirectRealChild(entryPath, realRoot, entryName);
+	if (!realDir) return null;
 	const doc = parseJsonRecord(await readNoFollow(join(realDir, "plugin.json"), MAX_MANIFEST_BYTES));
 	if (!doc) return null;
 	const name = cleanText(doc.name, entryName, 128);
@@ -173,7 +202,10 @@ export async function discoverLocalAntigravityPlugins(
 		() => false,
 	);
 	const realRoot = safeAncestors ? safeRealpath(rawRoot) : null;
-	if (!realRoot) return [];
+	const realParent = realRoot ? safeRealpath(dirname(rawRoot)) : null;
+	if (!realRoot || (realParent && !isSameCanonicalPath(realRoot, join(realParent, basename(rawRoot))))) {
+		return [];
+	}
 	const importedDirs = collectImportedDirs(options);
 	const limit = Math.max(1, Math.min(options.maxPlugins ?? 64, 256));
 	const results: LocalAgPluginSummary[] = [];

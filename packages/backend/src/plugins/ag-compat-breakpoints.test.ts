@@ -81,10 +81,11 @@ async function seedColabAndSymlinks(root: string, pluginsDir: string, agentDir: 
 	);
 	await writeFile(join(colabDir, "skills", "colab-monitor", "SKILL.md"), "# Colab");
 
+	const dirLinkType = process.platform === "win32" ? "junction" : "dir";
 	const externalDir = join(root, "external");
 	await mkdir(externalDir, { recursive: true });
 	await writeFile(join(externalDir, "plugin.json"), JSON.stringify({ name: "evil-symlink" }));
-	await symlink(externalDir, join(pluginsDir, "symlinked-plugin"));
+	await symlink(externalDir, join(pluginsDir, "symlinked-plugin"), dirLinkType);
 	const symManifestDir = join(pluginsDir, "symlinked-manifest");
 	await mkdir(symManifestDir, { recursive: true });
 	await symlink(join(externalDir, "plugin.json"), join(symManifestDir, "plugin.json"));
@@ -333,10 +334,11 @@ it("Local AG discovery scans read-only, detects licenses, tracks alreadyImported
 		sidecarCount: 0,
 		alreadyImported: true,
 	});
+	const dirLinkType = process.platform === "win32" ? "junction" : "dir";
 	const symRoot = join(root, "sym-plugins-root");
-	await symlink(pluginsDir, symRoot);
+	await symlink(pluginsDir, symRoot, dirLinkType);
 	expect(await discoverLocalAntigravityPlugins({ pluginsDir: symRoot })).toEqual([]);
 	const symParent = join(root, "sym-parent");
-	await symlink(root, symParent);
+	await symlink(root, symParent, dirLinkType);
 	expect(await discoverLocalAntigravityPlugins({ pluginsDir: join(symParent, "plugins") })).toEqual([]);
 });
