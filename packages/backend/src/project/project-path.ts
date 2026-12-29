@@ -97,7 +97,7 @@ function splitTrailingSegment(raw: string): { readonly parent: string; readonly 
 }
 
 function canonicalPreservingDotDotSync(raw: string): string {
-	if (!hasDotDotSegment(raw)) return canonical(raw);
+	if (process.platform === "win32" || !hasDotDotSegment(raw)) return canonical(raw);
 	try {
 		return realpathSync.native(raw);
 	} catch {
@@ -118,7 +118,7 @@ function canonicalPreservingDotDotSync(raw: string): string {
 }
 
 async function canonicalPreservingDotDotAsync(raw: string, timeoutMs: number): Promise<string> {
-	if (!hasDotDotSegment(raw)) return canonicalAsync(raw, timeoutMs);
+	if (process.platform === "win32" || !hasDotDotSegment(raw)) return canonicalAsync(raw, timeoutMs);
 	try {
 		return await fsRealpathNative(raw);
 	} catch {
