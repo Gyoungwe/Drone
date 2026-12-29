@@ -53,13 +53,28 @@ it("browses k-dense-scientific tree, caches for 5m, hydrates installed scope, an
 
 	const browse = createSkillCatalogBrowser(ctx, { fetchImpl, lookupImpl: publicDns });
 	const first = await browse();
-	expect(first.sources).toHaveLength(13);
+	expect(first.sources).toHaveLength(8);
 	expect(first.sources.map((s) => s.id)).toEqual(PRESET_SKILL_CATALOG_SOURCES.map((s) => s.id));
-	expect(first.sources.map((s) => s.id)).toEqual(
-		expect.arrayContaining(["ai-research-skills", "huggingface-skills", "clawbio-skills"]),
+	const primarySources = first.sources.filter((s) => s.tier === "primary");
+	const fallbackSources = first.sources.filter((s) => s.tier === "fallback");
+	expect(primarySources.map((s) => s.id)).toEqual([
+		"k-dense-scientific",
+		"deepmind-science-skills",
+		"gptomics-bioskills",
+		"nvidia-bionemo",
+		"posit-skills",
+		"ai-research-skills",
+		"k-dense-writer",
+	]);
+	expect(fallbackSources.map((s) => s.id)).toEqual(["skills-sh"]);
+	for (const s of primarySources) {
+		expect(["MIT", "Apache-2.0"]).toContain(s.license);
+		expect(s.direction.length).toBeGreaterThan(0);
+	}
+	expect(first.sources.find((s) => s.id === "gptomics-bioskills")?.archived).toBe(true);
+	expect(first.sources.find((s) => s.id === "nvidia-bionemo")?.rootPrefix).toBe(
+		"verified-plugins/nvidia-bionemo/skills/",
 	);
-	expect(first.sources.find((s) => s.id === "clawbio-skills")?.description).toContain("脚本");
-	expect(first.sources.find((s) => s.id === "openai-skills")?.license).toContain("上游未声明 LICENSE");
 	expect(first.activeSource).toBe("k-dense-scientific");
 	expect(first.cached).toBe(false);
 	expect(first.warning).toBeNull();
@@ -116,7 +131,8 @@ it("parses anthropic-life-sciences marketplace.json read-only and blocks prototy
 	const fetchImpl = vi.fn(async () => new Response(manifest, { status: 200 })) as unknown as typeof fetch;
 	const browse = createSkillCatalogBrowser(ctx, { fetchImpl, lookupImpl: publicDns });
 	const res = await browse({ source: "anthropic-life-sciences" });
-	expect(res.activeSource).toBe("anthropic-life-sciences");
+	expect(res.activeSource).toBe("anthropics/life-sciences");
+	expect(res.sources).toHaveLength(8);
 	expect(res.warning).toBeNull();
 	expect(res.items).toHaveLength(1);
 	expect(res.items[0]).toMatchObject({
@@ -302,5 +318,7 @@ it("queries skills.sh public search API (never v1) and skips *.mcp.claude.com in
 	});
 
 	const kw = await browse({ source: "anthropic-knowledge-work" });
+	expect(kw.activeSource).toBe("anthropics/knowledge-work-plugins");
+	expect(kw.sources).toHaveLength(8);
 	expect(kw.items.map((i) => i.slug)).toEqual(["scvi-tools"]);
 });

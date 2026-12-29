@@ -2,17 +2,12 @@ import type { SkillCatalogEntry } from "./host-types.ts";
 
 export type SkillCatalogSourceId =
 	| "k-dense-scientific"
-	| "tooluniverse-skills"
 	| "deepmind-science-skills"
-	| "anthropic-knowledge-work"
+	| "gptomics-bioskills"
+	| "nvidia-bionemo"
 	| "posit-skills"
 	| "ai-research-skills"
-	| "huggingface-skills"
-	| "clawbio-skills"
-	| "anthropic-life-sciences"
-	| "anthropic-skills"
-	| "openai-skills"
-	| "pi-packages"
+	| "k-dense-writer"
 	| "skills-sh"
 	| "custom";
 
@@ -24,6 +19,10 @@ export interface SkillCatalogSourceInfo {
 	readonly license: string;
 	readonly kind: "agentskills" | "claude-marketplace" | "pi-packages" | "skills-sh";
 	readonly homepage: string;
+	readonly direction: string;
+	readonly tier?: "primary" | "fallback";
+	readonly rootPrefix?: string;
+	readonly archived?: boolean;
 }
 
 export interface RemoteSkillCatalogItem {
