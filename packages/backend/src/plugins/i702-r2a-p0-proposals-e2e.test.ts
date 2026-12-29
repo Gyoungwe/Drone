@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { PermissionRequest as SharedPermissionRequest } from "@drone/shared";
 import { makeCapabilityAcquireTool } from "@gyoungwe/drone-harness";
@@ -6,6 +6,7 @@ import { expect, it } from "vitest";
 import { mapPermissionRequest } from "../nsh-host/events-bridge-dispatch";
 import type { NshHostContext } from "../nsh-host/types";
 import { PluginInstallTransactionManager } from "./install-transaction";
+import { PluginRegistryStore } from "./registry";
 import { applyApprovedResourceProposal } from "./resource-proposal-apply";
 import { resolveTrustedProposalTarget } from "./resource-proposal-engine";
 import {
@@ -14,6 +15,7 @@ import {
 	seedLegacyAlphaGenomeSkill,
 	tick,
 } from "./resource-proposal-test-helpers";
+import { resolveScienceCacheDir } from "./science-fetch";
 import { makeUpstreamKey, resolveUpstreamCachePath } from "./upstream-tracker";
 
 const makeNshCtx = (agentDir: string, cwd: string): NshHostContext => ({
@@ -233,4 +235,89 @@ it("P0-1 fail-closed: keeps untrusted/malformed resource_proposal strictly at ri
 		},
 	];
 	for (const req of forged) expect(mapPermissionRequest(req).risk, req.id).toBe("high");
+});
+
+it("P0-1 adversarial: fails closed on prototype keys, missing/unsafe badge, null/escalated options, and bad segments", () => {
+	const base = {
+		sessionId: "s1",
+		title: "x",
+		message: "",
+		kind: "other" as const,
+		sessionOnly: true,
+		scenario: "resource_proposal" as const,
+	};
+	const okCtx = {
+		proposalType: "install_missing" as const,
+		targetId: "pack:builtin:literature",
+		securityBadge: "内置科研包 · 安全校验通过",
+	};
+	const forged: SharedPermissionRequest[] = [
+		{
+			...base,
+			id: "b6-proto",
+			resourceProposalContext: {
+				proposalType: "toString" as never,
+				targetId: "pack:builtin:literature",
+				securityBadge: "ok",
+			},
+		},
+		{
+			...base,
+			id: "b7-no-badge",
+			resourceProposalContext: { proposalType: "install_missing", targetId: "pack:builtin:literature" },
+		},
+		{
+			...base,
+			id: "b8-unsafe-badge",
+			resourceProposalContext: { ...okCtx, securityBadge: "未通过安全校验" },
+		},
+		{ ...base, id: "b9-null-opt", resourceProposalContext: okCtx, options: [null as never] },
+		{
+			...base,
+			id: "b10-esc-id",
+			resourceProposalContext: okCtx,
+			options: [{ id: "allow_always", effect: "resource_install_global", label: "Always" }],
+		},
+		{ ...base, id: "b11-bad-seg", resourceProposalContext: { ...okCtx, targetId: "pack:builtin:-evil" } },
+		{ ...base, id: "b12-array-ctx", resourceProposalContext: [] as never },
+	];
+	for (const req of forged) expect(mapPermissionRequest(req).risk, req.id).toBe("high");
+});
+
+it("P0-8 adversarial: honors mid-flight AbortSignal before disk commit", async ({ onTestFinished }) => {
+	const { agentDir, cwd } = await makeProposalSandbox(onTestFinished);
+	const pack = resolveTrustedProposalTarget(agentDir, cwd, "install_missing", "pack:builtin:literature");
+	expect(pack.ok).toBe(true);
+	if (!pack.ok) return;
+	await rm(resolveScienceCacheDir(agentDir), { recursive: true, force: true });
+	const midAbort = new AbortController();
+	const midRes = await applyApprovedResourceProposal(pack.target, "resource_install_global", {
+		agentDir,
+		cwd,
+		projectTrusted: true,
+		nshCtx: makeNshCtx(agentDir, cwd),
+		signal: midAbort.signal,
+		sciencePackFetcher: async (id) => {
+			midAbort.abort();
+			return {
+				sourceRepo: "google-deepmind/science-skills",
+				sourceUrl: "https://github.com/google-deepmind/science-skills",
+				ref: "main",
+				subdirPath: `skills/${id}`,
+				commitSha: "a".repeat(40),
+				files: [
+					{
+						relativePath: "SKILL.md",
+						content: Buffer.from("# ok"),
+						sizeBytes: 4,
+						sha256: "0".repeat(64),
+						isText: true,
+					},
+				],
+				skippedUnsupported: [],
+			};
+		},
+	});
+	expect(midRes).toMatchObject({ applied: false, error: "CANCELLED", cancelled: true });
+	expect(new PluginRegistryStore(agentDir).read().plugins).toHaveLength(0);
 });

@@ -123,11 +123,13 @@ async function removeTreeNoFollow(dir: string): Promise<void> {
 async function moveDir(
 	src: string,
 	dest: string,
+	onDestCommitted?: () => void,
 	onVerifiedDest?: () => void,
 ): Promise<{ readonly crossDevicePartialCleanupError?: unknown }> {
 	await mkdir(dirname(dest), { recursive: true, mode: 0o700 });
 	try {
 		await rename(src, dest);
+		onDestCommitted?.();
 		onVerifiedDest?.();
 		return {};
 	} catch (e) {
@@ -141,6 +143,7 @@ async function moveDir(
 			throw copyErr;
 		}
 		// Destination copy is SHA-256 verified: record it before removing source so a half-delete never loses manifest tracking.
+		onDestCommitted?.();
 		onVerifiedDest?.();
 		try {
 			await removeTreeNoFollow(src);
@@ -185,11 +188,30 @@ function isEntryShape(e: unknown): e is ArchiveManifestEntry {
 	if (typeof r.sha256 !== "string" || !SHA256_RE.test(r.sha256)) return false;
 	return typeof r.sizeBytes === "number" && Number.isFinite(r.sizeBytes) && r.sizeBytes >= 0;
 }
-function isSafeEntryPath(e: ArchiveManifestEntry): boolean {
-	if (BAD_RE.test(e.id) || isAbsolute(e.id) || !e.archivedRelativePath.startsWith("items/")) return false;
-	return !badRel(e.archivedRelativePath) && !badRel(e.archivedRelativePath.slice(6));
+const samePath = (a: string, b: string) =>
+	process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
+const hasOrigTraversal = (p: string) => /(?:^|[\\/])\.\.(?:[\\/]|$)/u.test(p);
+
+function isOriginalPathBoundToSkills(origPath: string, origRel: string, skillsRoot: string): boolean {
+	if (!isAbsolute(origPath) || hasOrigTraversal(origPath)) return false;
+	const resolvedOrig = resolve(origPath);
+	if (samePath(resolvedOrig, resolve(skillsRoot, origRel))) return true;
+	try {
+		const realRoot = (realpathSync.native ?? realpathSync)(skillsRoot);
+		return samePath(resolvedOrig, resolve(realRoot, origRel));
+	} catch {
+		return false;
+	}
 }
-function readManifest(dir: string, id: string, strictPaths = false): Manifest | null {
+
+function isSafeEntryPath(e: ArchiveManifestEntry, skillsRoot?: string): boolean {
+	if (BAD_RE.test(e.id) || isAbsolute(e.id) || !e.archivedRelativePath.startsWith("items/")) return false;
+	const origRel = e.archivedRelativePath.slice(6);
+	if (badRel(e.archivedRelativePath) || badRel(origRel)) return false;
+	if (!isAbsolute(e.originalPath) || hasOrigTraversal(e.originalPath)) return false;
+	return skillsRoot ? isOriginalPathBoundToSkills(e.originalPath, origRel, skillsRoot) : true;
+}
+function readManifest(dir: string, id: string, strictPaths = false, skillsRoot?: string): Manifest | null {
 	const p = join(dir, "manifest.json");
 	if (!stat(p)?.isFile() || stat(p)?.isSymbolicLink()) return null;
 	try {
@@ -198,7 +220,7 @@ function readManifest(dir: string, id: string, strictPaths = false): Manifest | 
 		const seenIds = new Set<string>();
 		for (const e of m.entries) {
 			if (!isEntryShape(e) || seenIds.has(e.id)) return null;
-			if (strictPaths && !isSafeEntryPath(e)) return null;
+			if (strictPaths && !isSafeEntryPath(e, skillsRoot)) return null;
 			seenIds.add(e.id);
 		}
 		return strictPaths && hasOverlap(m.entries.map((e) => e.archivedRelativePath.slice(6))) ? null : m;
@@ -255,25 +277,35 @@ export async function archiveRedundant(agentDir: string, itemIds: readonly strin
 					timestamp,
 					reason: it.reason,
 				};
-				const res = await moveDir(src, dest, () => {
-					archived.push(entry);
-					save(manifestPath, { schemaVersion: 1, archiveId, createdAt: timestamp, entries: archived });
-				});
+				const res = await moveDir(
+					src,
+					dest,
+					() => {
+						moved.push([src, dest]);
+					},
+					() => {
+						archived.push(entry);
+						save(manifestPath, { schemaVersion: 1, archiveId, createdAt: timestamp, entries: archived });
+					},
+				);
 				if (res.crossDevicePartialCleanupError) {
 					fail(
 						"PARTIAL_ARCHIVE_CLEANUP",
 						`Archived safely to ${archiveId} (manifest saved), but source cleanup failed: ${String(res.crossDevicePartialCleanupError)}`,
 					);
 				}
-				moved.push([src, dest]);
 			}
 			save(manifestPath, { schemaVersion: 1, archiveId, createdAt: timestamp, entries: archived });
 			const totalBytes = archived.reduce((s, e) => s + e.sizeBytes, 0);
 			return { archiveId, archiveDir, manifestPath, archived, totalBytes };
 		} catch (err) {
 			if (err instanceof NshHostError && err.code === "PARTIAL_ARCHIVE_CLEANUP") throw err;
-			for (const [s, d] of moved.reverse()) await moveDir(d, s).catch(() => undefined);
-			if (moved.length === 0) await removeTreeNoFollow(archiveDir).catch(() => undefined);
+			const rollbackErrors: string[] = [];
+			for (const [s, d] of moved.reverse()) {
+				await moveDir(d, s).catch((re) => rollbackErrors.push(`${s}: ${String(re)}`));
+			}
+			if (rollbackErrors.length === 0) await removeTreeNoFollow(archiveDir).catch(() => undefined);
+			else fail("ARCHIVE_ROLLBACK_FAILED", `Archive rollback incomplete: ${rollbackErrors.join("; ")}`);
 			throw err;
 		}
 	});
@@ -302,7 +334,7 @@ export async function restoreArchive(agentDir: string, archiveId: string, itemId
 		const plan: Array<[string, string, string]> = [];
 		const origRels: string[] = [];
 		for (const e of pending) {
-			if (!isSafeEntryPath(e)) fail("INVALID_PATH", e.id);
+			if (!isSafeEntryPath(e, skillsRoot)) fail("INVALID_PATH", e.id);
 			const origRel = e.archivedRelativePath.slice(6);
 			origRels.push(origRel);
 			const [src, dest] = [resolve(archiveDir, e.archivedRelativePath), resolve(realSkillsRoot, origRel)];
@@ -316,20 +348,26 @@ export async function restoreArchive(agentDir: string, archiveId: string, itemId
 		}
 		if (hasOverlap(origRels)) fail("INVALID_PATH", "Overlapping archive restore targets");
 		const moved: Array<[string, string]> = [];
+		const restoredIds = new Set<string>();
+		const restoredAt = new Date().toISOString();
 		try {
-			for (const [, s, d] of plan) {
-				const res = await moveDir(s, d);
-				moved.push([s, d]);
+			for (const [entryId, s, d] of plan) {
+				const res = await moveDir(s, d, () => {
+					moved.push([s, d]);
+					restoredIds.add(entryId);
+				});
 				if (res.crossDevicePartialCleanupError) {
+					const entries = mf.entries.map((e) => (restoredIds.has(e.id) ? { ...e, restoredAt } : e));
+					save(join(archiveDir, "manifest.json"), { ...mf, entries });
 					fail("PARTIAL_RESTORE", `Restored target but archive cleanup failed for ${d}`);
 				}
 			}
-			const [restoredAt, ids] = [new Date().toISOString(), new Set(plan.map((p) => p[0]))];
-			const entries = mf.entries.map((e) => (ids.has(e.id) ? { ...e, restoredAt } : e));
+			const entries = mf.entries.map((e) => (restoredIds.has(e.id) ? { ...e, restoredAt } : e));
 			save(join(archiveDir, "manifest.json"), { ...mf, entries });
 			const remainingCount = entries.filter((e) => !e.restoredAt).length;
-			return { archiveId, restored: entries.filter((e) => ids.has(e.id)), remainingCount };
+			return { archiveId, restored: entries.filter((e) => restoredIds.has(e.id)), remainingCount };
 		} catch (err) {
+			if (err instanceof NshHostError && err.code === "PARTIAL_RESTORE") throw err;
 			const rollbackErrors: string[] = [];
 			for (const [s, d] of moved.reverse()) {
 				await moveDir(d, s).catch((re) => rollbackErrors.push(`${d}: ${String(re)}`));
@@ -345,11 +383,11 @@ export async function restoreArchive(agentDir: string, archiveId: string, itemId
 	});
 }
 export async function listArchives(agentDir: string) {
-	const root = resolve(agentDir, "drone", "archive");
+	const [skillsRoot, root] = [resolve(agentDir, "skills"), resolve(agentDir, "drone", "archive")];
 	if (!stat(root)?.isDirectory() || stat(root)?.isSymbolicLink()) return [];
 	const rows = [];
 	for (const n of readdirSync(root).sort().reverse()) {
-		const m = ID_RE.test(n) ? readManifest(join(root, n), n, true) : null;
+		const m = ID_RE.test(n) ? readManifest(join(root, n), n, true, skillsRoot) : null;
 		if (!m) continue;
 		const remainingCount = m.entries.filter((e) => !e.restoredAt).length;
 		const totalBytes = m.entries.reduce((s, e) => s + e.sizeBytes, 0);

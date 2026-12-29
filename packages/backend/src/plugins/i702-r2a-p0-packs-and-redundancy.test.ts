@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { gzipSync } from "node:zlib";
 import type {
 	PluginPreviewResult,
 	PluginsCheckUpdatesResult,
@@ -16,6 +17,7 @@ import { discoverLocalAntigravityPlugins } from "./local-ag-discovery";
 import { archiveRedundant, listArchives, restoreArchive } from "./redundancy-archive";
 import { auditRedundancy } from "./redundancy-auditor";
 import { buildPackContext } from "./resource-proposal-contexts";
+import { extractSkillsFromTarGz } from "./science-archive";
 import { BUNDLED_SCIENCE_ARCHIVE_SHA256 } from "./science-bundled-source";
 import { materializeBuiltinPackFiles, resolveScienceCacheDir } from "./science-fetch";
 import { getSciencePack, SCIENCE_PACKS } from "./science-packs";
@@ -264,4 +266,61 @@ it("P1 closures: skips .git/.venv/node_modules, filters drone-jev-bridge, and de
 	const after = (await handlers["plugins.checkUpdates"]?.({})) as PluginsCheckUpdatesResult;
 	expect(after.items[0]).toMatchObject({ installId: installed.installId, updateAvailable: true });
 	expect(after.items[0]?.latestCommit).not.toBe(installed.revision);
+});
+
+function makeSingleEntryTarGz(name: string, typeFlag: string, body = "x"): Buffer {
+	const data = Buffer.from(body, "utf8");
+	const hdr = Buffer.alloc(512, 0);
+	hdr.write(name, 0, Math.min(100, Buffer.byteLength(name)), "utf8");
+	hdr.write("0000644\0", 100, "ascii");
+	hdr.write(`${data.length.toString(8).padStart(11, "0")}\0`, 124, "ascii");
+	hdr.write("00000000000\0", 136, "ascii");
+	hdr.fill(0x20, 148, 156);
+	hdr[156] = typeFlag.charCodeAt(0);
+	hdr.write("ustar\0", 257, "ascii");
+	hdr.write("00", 263, "ascii");
+	let sum = 0;
+	for (const b of hdr) sum += b;
+	hdr.write(`${sum.toString(8).padStart(6, "0")}\0 `, 148, "ascii");
+	const pad = Buffer.alloc(Math.ceil(data.length / 512) * 512 - data.length, 0);
+	return gzipSync(Buffer.concat([hdr, data, pad, Buffer.alloc(1024, 0)]));
+}
+
+it("P0-5 + P0-7 adversarial: rejects Windows drive-letter/symlink tar entries and forged manifest originalPath", async ({
+	onTestFinished,
+}) => {
+	expect(() =>
+		extractSkillsFromTarGz(makeSingleEntryTarGz("C:/skills/pubmed_database/SKILL.md", "0")),
+	).toThrow(/Unsafe path|Path traversal/u);
+	expect(() => extractSkillsFromTarGz(makeSingleEntryTarGz("skills/pubmed_database/link", "2"))).toThrow(
+		/Forbidden tar entry type/u,
+	);
+
+	const { agentDir } = await makeSandbox(onTestFinished, "drone-p07-forged-orig-");
+	const archId = "dedup-20261230-000002";
+	const archDir = join(agentDir, "drone", "archive", archId);
+	await mkdir(join(archDir, "items", "foo"), { recursive: true });
+	await writeFile(join(archDir, "items", "foo", "SKILL.md"), "# ok\n");
+	await writeFile(
+		join(archDir, "manifest.json"),
+		JSON.stringify({
+			schemaVersion: 1,
+			archiveId: archId,
+			createdAt: new Date().toISOString(),
+			entries: [
+				{
+					id: "skill:foo",
+					classification: "duplicate_capability",
+					originalPath: "/etc/passwd",
+					archivedRelativePath: "items/foo",
+					sha256: "a".repeat(64),
+					sizeBytes: 5,
+					timestamp: new Date().toISOString(),
+					reason: { zh: "x", en: "x" },
+				},
+			],
+		}),
+	);
+	expect((await listArchives(agentDir)).map((a) => a.archiveId)).not.toContain(archId);
+	await expect(restoreArchive(agentDir, archId)).rejects.toMatchObject({ code: "INVALID_PATH" });
 });

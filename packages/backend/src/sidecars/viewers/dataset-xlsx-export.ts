@@ -21,6 +21,8 @@ export interface BuildSafeXlsxInput extends DatasetExportLimits {
 	readonly columnLabels?: Readonly<Record<string, string>>;
 	readonly rows: readonly Readonly<Record<string, unknown>>[];
 	readonly sheetName?: string;
+	readonly droppedColumns?: number;
+	readonly droppedRows?: number;
 }
 
 export interface BuildSafeXlsxResult {
@@ -188,14 +190,14 @@ export function buildSafeXlsxWithMeta(input: BuildSafeXlsxInput): BuildSafeXlsxR
 	const maxColumns = Math.max(1, input.maxColumns ?? MAX_DATASET_EXPORT_COLUMNS);
 	const maxCells = Math.max(1, input.maxCells ?? MAX_DATASET_EXPORT_CELLS);
 	const maxBytes = Math.max(4_096, input.maxBytes ?? MAX_DATASET_EXPORT_BYTES);
-	const totalColumns = input.columns.length;
-	const totalRows = input.rows.length;
+	const totalColumns = input.columns.length + Math.max(0, input.droppedColumns ?? 0);
+	const totalRows = input.rows.length + Math.max(0, input.droppedRows ?? 0);
 	const columns = input.columns.slice(0, maxColumns);
 	const reasons: string[] = [];
 	if (totalColumns > columns.length) {
 		reasons.push(`columns capped at ${columns.length}/${totalColumns}`);
 	}
-	const maxRowsByCells = columns.length > 0 ? Math.floor(maxCells / columns.length) : totalRows;
+	const maxRowsByCells = columns.length > 0 ? Math.floor(maxCells / columns.length) : input.rows.length;
 	const candidateRows = input.rows.slice(0, maxRowsByCells);
 	if (totalRows > candidateRows.length) {
 		reasons.push(`rows capped at ${candidateRows.length}/${totalRows} (${maxCells} cell budget)`);
@@ -249,12 +251,12 @@ export function buildSafeCsvWithMeta(input: BuildSafeXlsxInput): BuildSafeCsvRes
 	const maxCols = Math.max(1, input.maxColumns ?? MAX_DATASET_EXPORT_COLUMNS);
 	const maxCells = Math.max(1, input.maxCells ?? MAX_DATASET_EXPORT_CELLS);
 	const maxBytes = Math.max(1_024, input.maxBytes ?? MAX_DATASET_EXPORT_BYTES);
-	const totalColumns = input.columns.length;
-	const totalRows = input.rows.length;
+	const totalColumns = input.columns.length + Math.max(0, input.droppedColumns ?? 0);
+	const totalRows = input.rows.length + Math.max(0, input.droppedRows ?? 0);
 	const cols = input.columns.slice(0, maxCols);
 	const reasons: string[] = [];
 	if (totalColumns > cols.length) reasons.push(`columns capped at ${cols.length}/${totalColumns}`);
-	const maxRows = cols.length > 0 ? Math.floor(maxCells / cols.length) : totalRows;
+	const maxRows = cols.length > 0 ? Math.floor(maxCells / cols.length) : input.rows.length;
 	const cappedRows = input.rows.slice(0, maxRows);
 	if (totalRows > cappedRows.length) {
 		reasons.push(`rows capped at ${cappedRows.length}/${totalRows} (${maxCells} cell budget)`);

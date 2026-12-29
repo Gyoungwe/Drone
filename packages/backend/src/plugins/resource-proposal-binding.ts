@@ -36,8 +36,22 @@ export interface LocalAgSyncTarget {
 	readonly effectiveConfigDigest: string;
 }
 
+function canonicalizeValue(value: unknown, depth = 0): unknown {
+	if (depth > 8 || value === null || typeof value !== "object") return value;
+	if (Array.isArray(value)) return value.map((item) => canonicalizeValue(item, depth + 1));
+	const out: Record<string, unknown> = {};
+	for (const k of Object.keys(value as Record<string, unknown>).sort()) {
+		if (isPrototypeKey(k.toLowerCase())) continue;
+		out[k] = canonicalizeValue((value as Record<string, unknown>)[k], depth + 1);
+	}
+	return out;
+}
+
 const sha256Json = (payload: unknown): string =>
-	createHash("sha256").update(JSON.stringify(payload)).digest("hex").slice(0, 32);
+	createHash("sha256")
+		.update(JSON.stringify(canonicalizeValue(payload)))
+		.digest("hex")
+		.slice(0, 32);
 
 const realNative = (p: string): string | null => {
 	try {
@@ -140,6 +154,11 @@ export function computeVerifiedMcpConfigDigest(
 		return { ok: false, reason: `MCP "${serverName}" stdio command failed security audit` };
 	}
 	const exposure = typeof rawConfig.exposure === "string" ? rawConfig.exposure : "deferred";
+	const extraFields: Record<string, unknown> = {};
+	for (const k of Object.keys(rawConfig).sort()) {
+		if (k === "enabled" || isPrototypeKey(k.toLowerCase())) continue;
+		extraFields[k] = rawConfig[k];
+	}
 	const digest = sha256Json({
 		kind: "mcp_config",
 		serverName,
@@ -149,6 +168,7 @@ export function computeVerifiedMcpConfigDigest(
 		command: command || null,
 		args,
 		exposure,
+		extraFields,
 	});
 	return { ok: true, digest };
 }
@@ -243,7 +263,11 @@ function readLocalAgLicenseSync(realDir: string, explicit: unknown): string {
 	return "待核验";
 }
 
-function readLocalAgComponentsSync(realDir: string): { skillNames: string[]; mcpCount: number } {
+function readLocalAgComponentsSync(realDir: string): {
+	skillNames: string[];
+	mcpCount: number;
+	mcpConfigSha256: string | null;
+} {
 	const skillsDir = join(realDir, "skills");
 	const skSt = lstatSync(skillsDir, { throwIfNoEntry: false });
 	const skillNames =
@@ -255,9 +279,12 @@ function readLocalAgComponentsSync(realDir: string): { skillNames: string[]; mcp
 	const mcpPath = join(realDir, "mcp_config.json");
 	const mcpSt = lstatSync(mcpPath, { throwIfNoEntry: false });
 	let mcpCount = 0;
+	let mcpConfigSha256: string | null = null;
 	if (mcpSt && !mcpSt.isSymbolicLink() && mcpSt.isFile() && mcpSt.size <= 64 * 1024) {
 		try {
-			const m = safeJsonParse<Record<string, unknown>>(readFileSync(mcpPath, "utf8"));
+			const rawMcp = readFileSync(mcpPath, "utf8");
+			mcpConfigSha256 = createHash("sha256").update(rawMcp).digest("hex").slice(0, 32);
+			const m = safeJsonParse<Record<string, unknown>>(rawMcp);
 			const tbl =
 				m.mcpServers && typeof m.mcpServers === "object" && !Array.isArray(m.mcpServers)
 					? (m.mcpServers as Record<string, unknown>)
@@ -267,7 +294,7 @@ function readLocalAgComponentsSync(realDir: string): { skillNames: string[]; mcp
 			mcpCount = 0;
 		}
 	}
-	return { skillNames, mcpCount };
+	return { skillNames, mcpCount, mcpConfigSha256 };
 }
 
 /** Synchronously resolves a safe, non-internal local Antigravity plugin target for `local_ag:<id>`. */
@@ -296,8 +323,11 @@ export function resolveLocalAgProposalTargetSync(
 	const pjSt = lstatSync(pjPath, { throwIfNoEntry: false });
 	if (!pjSt || pjSt.isSymbolicLink() || !pjSt.isFile() || pjSt.size > 64 * 1024) return null;
 	let doc: Record<string, unknown>;
+	let pjSha256: string;
 	try {
-		const parsed = safeJsonParse<unknown>(readFileSync(pjPath, "utf8"));
+		const rawPj = readFileSync(pjPath, "utf8");
+		pjSha256 = createHash("sha256").update(rawPj).digest("hex").slice(0, 32);
+		const parsed = safeJsonParse<unknown>(rawPj);
 		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
 		doc = parsed as Record<string, unknown>;
 	} catch {
@@ -310,7 +340,7 @@ export function resolveLocalAgProposalTargetSync(
 		typeof doc.displayName === "string" && doc.displayName.trim() ? doc.displayName.trim() : name;
 	const version = typeof doc.version === "string" && doc.version.trim() ? doc.version.trim() : "0.1.0";
 	const license = readLocalAgLicenseSync(realDir, doc.license);
-	const { skillNames, mcpCount } = readLocalAgComponentsSync(realDir);
+	const { skillNames, mcpCount, mcpConfigSha256 } = readLocalAgComponentsSync(realDir);
 	return {
 		pluginId: id,
 		displayName,
@@ -328,7 +358,8 @@ export function resolveLocalAgProposalTargetSync(
 			dirPath: basename(realDir),
 			skills: skillNames,
 			mcpCount,
-			pjMtimeMs: Math.trunc(pjSt.mtimeMs),
+			pjSha256,
+			mcpConfigSha256,
 		}),
 	};
 }

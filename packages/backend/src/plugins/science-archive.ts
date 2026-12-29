@@ -73,13 +73,14 @@ function assertSafeArchiveEntryPath(rawPath: string): string[] {
 		rawPath.includes("\0") ||
 		rawPath.includes("\\") ||
 		rawPath.startsWith("/") ||
+		/^[A-Za-z]:/u.test(rawPath) ||
 		ENCODED_TRAVERSAL_RE.test(rawPath)
 	) {
 		throw new NshHostError("INVALID_PATH", `Unsafe path in science archive: ${rawPath}`);
 	}
 	const trimmed = rawPath.replace(/^\.\/+/u, "").replace(/\/+$/u, "");
 	const parts = trimmed.split("/");
-	if (parts.some((seg) => seg === "..")) {
+	if (parts.some((seg) => seg === ".." || /^[A-Za-z]:/u.test(seg))) {
 		throw new NshHostError("INVALID_PATH", `Path traversal in science archive: ${rawPath}`);
 	}
 	return parts;

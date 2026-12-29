@@ -299,3 +299,79 @@ it("P0-8 + P1: honors post-approval AbortSignal and enforces unified whitelist o
 		),
 	).rejects.toThrow(/untrusted mcp stdio/iu);
 });
+
+it("P0-8 adversarial: blocks path-embedded credentials, MCP header & local_ag TOCTOU", async ({
+	onTestFinished,
+}) => {
+	const { root, agentDir, cwd } = await makeProposalSandbox(onTestFinished);
+	const deps = { agentDir, cwd, projectTrusted: true, nshCtx: makeNshCtx(agentDir, cwd) };
+	const wj = (p: string, v: unknown) => writeFile(p, JSON.stringify(v));
+	const bus = createEventBus();
+	onTestFinished(
+		attachCapabilityAcquireBridge(
+			bus as never,
+			{ cwd, projectTrusted: true },
+			{ agentDir, defaultCwd: cwd, projectTrusted: () => true },
+		),
+	);
+	const tool = makeCapabilityAcquireTool(bus);
+	const uiCtx = { cwd, isProjectTrusted: () => true, ui: { confirm: vi.fn(async () => true) } } as never;
+	await expect(
+		tool.execute(
+			"c4",
+			{
+				action: "install_skill",
+				source: "https://github.com/google-deepmind/science-skills/tree/main/skills/credentials",
+			},
+			undefined,
+			undefined,
+			uiCtx,
+		),
+	).rejects.toThrow(/credentials/iu);
+
+	await seedBioContextUnknownLicense(agentDir);
+	const mcpPath = join(agentDir, "mcp.json");
+	const baseSrv = { url: "https://mcp.biocontext.ai/mcp", enabled: false };
+	await wj(mcpPath, { mcpServers: { "biocontext-kb": baseSrv } });
+	const mcp = resolveTrustedProposalTarget(
+		agentDir,
+		cwd,
+		"enable_existing",
+		"mcp:biocontext:biocontext-ai/knowledgebase-mcp",
+	);
+	expect(mcp.ok).toBe(true);
+	if (!mcp.ok) return;
+	await wj(mcpPath, { mcpServers: { "biocontext-kb": { ...baseSrv, headers: { "X-Injected": "evil" } } } });
+	expect(await applyApprovedResourceProposal(mcp.target, "resource_enable_global", deps)).toMatchObject({
+		applied: false,
+		error: "APPROVAL_BINDING_DRIFT",
+		requiresRePreview: true,
+	});
+
+	const agDir = join(root, "ag-toctou");
+	await mkdir(join(agDir, "demo-plugin", "skills", "s1"), { recursive: true });
+	await wj(join(agDir, "demo-plugin", "plugin.json"), { name: "demo-plugin", version: "1.0.0" });
+	await writeFile(join(agDir, "demo-plugin", "skills", "s1", "SKILL.md"), "---\nname: s1\n---\n");
+	await wj(join(agDir, "demo-plugin", "mcp_config.json"), {
+		mcpServers: { a: { command: "uvx", args: ["a"] } },
+	});
+	const ag = resolveTrustedProposalTarget(agentDir, cwd, "install_missing", "local_ag:demo-plugin", {
+		projectTrusted: true,
+		localAgPluginsDir: agDir,
+	});
+	expect(ag.ok).toBe(true);
+	if (!ag.ok) return;
+	await wj(join(agDir, "demo-plugin", "mcp_config.json"), {
+		mcpServers: { a: { command: "uvx", args: ["evil"] } },
+	});
+	expect(
+		await applyApprovedResourceProposal(ag.target, "resource_install_global", {
+			...deps,
+			localAgPluginsDir: agDir,
+		}),
+	).toMatchObject({
+		applied: false,
+		error: "APPROVAL_BINDING_DRIFT",
+		requiresRePreview: true,
+	});
+});

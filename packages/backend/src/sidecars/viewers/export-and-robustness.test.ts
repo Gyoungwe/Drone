@@ -166,6 +166,25 @@ it("P0-4: rejects traversal, outside workspace roots, reserved names, and symlin
 	await expect(
 		call("plugins.exportSidecarDataset", { instanceId, format: "xlsx", filename: "CON.xlsx" }),
 	).rejects.toThrow(/invalid or reserved/u);
+	await expect(
+		call("plugins.exportSidecarDataset", { instanceId, format: "xlsx", outputPath: "exports/CON/out.xlsx" }),
+	).rejects.toThrow(/invalid or reserved/u);
+	await expect(
+		call("plugins.exportSidecarDataset", {
+			instanceId,
+			format: "xlsx",
+			outputPath: "exports/../escape.xlsx",
+		}),
+	).rejects.toThrow(/traversal/u);
+	if (process.platform !== "win32") {
+		await expect(
+			call("plugins.exportSidecarDataset", {
+				instanceId,
+				format: "xlsx",
+				outputPath: "..\\..\\evil.xlsx",
+			}),
+		).rejects.toThrow(/backslashes/u);
+	}
 
 	const secretOutside = join(outsideDir, "target.xlsx");
 	await writeFile(secretOutside, "untouched");
@@ -241,6 +260,12 @@ it("P1-2: enforces column, cell, and byte export caps with explicit truncated fl
 	});
 	engine.openRun({ runId: "wide", rows: [{ id: "r1", values: wideRow }] });
 	expect(engine.getState().columns).toHaveLength(128);
+	const wideXlsx = engine.exportXlsxWithMeta();
+	expect(wideXlsx.truncated).toBe(true);
+	expect(wideXlsx.truncationNote).toContain("columns capped at 128/150");
+	const wideCsv = engine.exportCsvWithMeta();
+	expect(wideCsv.truncated).toBe(true);
+	expect(wideCsv.truncationNote).toContain("columns capped at 128/150");
 
 	const xlsxCapped = buildSafeXlsxWithMeta({
 		columns: ["a", "b", "c"],
@@ -310,13 +335,18 @@ it("P1-2: drains external sidecar stdout >64KB without deadlocking and enforces 
 	const info = await runner.start();
 
 	const proxyServer = createServer((req: IncomingMessage, res: ServerResponse) => {
-		void proxyExternalSidecarRequest(info, req, res, {
-			nonce: "test-nonce",
-			csrfToken: "csrf-1",
-			timeoutMs: 120,
-		}).catch((err: { code?: string; message?: string }) => {
-			res.writeHead(err.code === "TIMEOUT" ? 504 : 502, { "content-type": "application/json" });
-			res.end(JSON.stringify({ errorCode: err.code, error: err.message }));
+		const chunks: Buffer[] = [];
+		req.on("data", (c: Buffer) => chunks.push(c));
+		req.on("end", () => {
+			void proxyExternalSidecarRequest(info, req, res, {
+				nonce: "test-nonce",
+				csrfToken: "csrf-1",
+				rawBody: Buffer.concat(chunks),
+				timeoutMs: 120,
+			}).catch((err: { code?: string; message?: string }) => {
+				res.writeHead(err.code === "TIMEOUT" ? 504 : 502, { "content-type": "application/json" });
+				res.end(JSON.stringify({ errorCode: err.code, error: err.message }));
+			});
 		});
 	});
 	await new Promise<void>((ok) => proxyServer.listen(0, "127.0.0.1", ok));
@@ -324,6 +354,12 @@ it("P1-2: drains external sidecar stdout >64KB without deadlocking and enforces 
 	const proxyPort = (proxyServer.address() as AddressInfo).port;
 
 	expect((await fetch(`http://127.0.0.1:${proxyPort}/ok`)).status).toBe(200);
+	const postResp = await fetch(`http://127.0.0.1:${proxyPort}/ok`, {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ ping: 1 }),
+	});
+	expect(postResp.status).toBe(200);
 	const hangResp = await fetch(`http://127.0.0.1:${proxyPort}/hang`);
 	expect(hangResp.status).toBe(504);
 	expect(await hangResp.json()).toMatchObject({ errorCode: "TIMEOUT" });

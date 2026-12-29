@@ -7,7 +7,6 @@ import {
 	type BuildSafeCsvResult,
 	type BuildSafeXlsxResult,
 	buildSafeCsvWithMeta,
-	buildSafeXlsx,
 	buildSafeXlsxWithMeta,
 	type DatasetExportLimits,
 	MAX_DATASET_EXPORT_COLUMNS,
@@ -107,14 +106,10 @@ const emptyRun = (artifactDir?: string) => {
 	const b = { status: "idle" as DatasetRunStatus, completed: 0, total: 0, message: opt, dataFile: opt };
 	const c = { dataFiles: [] as string[], inputsFile: opt, schemaFile: opt, activeDataFile: opt, artifactDir };
 	const d = { paperIds: [] as string[], warnings: [] as string[], resultStatus: opt, dataMtime: nNum };
-	const e = {
-		verifiedCells: 0,
-		totalCells: 0,
-		columns: [] as string[],
-		columnLabels: {} as Record<string, string>,
-	};
+	const e = { verifiedCells: 0, totalCells: 0, droppedCols: 0, droppedRows: 0 };
+	const f = { columns: [] as string[], columnLabels: {} as Record<string, string> };
 	const view: DatasetViewConfig = { search: "", sortDir: "asc", filters: {} };
-	return { ...a, ...b, ...c, ...d, ...e, rows: [] as DatasetRowRecord[], view };
+	return { ...a, ...b, ...c, ...d, ...e, ...f, rows: [] as DatasetRowRecord[], view };
 };
 function normRows(raw: readonly Partial<DatasetRowRecord>[] | undefined): DatasetRowRecord[] {
 	return (Array.isArray(raw) ? raw : []).slice(0, 2_000).map((it, i) => {
@@ -150,14 +145,17 @@ function normCols(
 		const [ck, cv] = [s(k, 128), s(v, 128)];
 		if (ck && cv && !isPrototypeKey(ck)) columnLabels[ck] = cv;
 	}
+	const seen = new Set<string>(columns);
 	for (const r of rows) {
 		for (const k of Object.keys(r.values)) {
-			if (columns.length >= MAX_DATASET_EXPORT_COLUMNS) break;
-			if (!isPrototypeKey(k) && !columns.includes(k)) columns.push(k);
+			if (!isPrototypeKey(k) && !seen.has(k)) {
+				seen.add(k);
+				if (columns.length < MAX_DATASET_EXPORT_COLUMNS) columns.push(k);
+			}
 		}
-		if (columns.length >= MAX_DATASET_EXPORT_COLUMNS) break;
 	}
-	return { columns: columns.slice(0, MAX_DATASET_EXPORT_COLUMNS), columnLabels };
+	const capped = columns.slice(0, MAX_DATASET_EXPORT_COLUMNS);
+	return { columns: capped, columnLabels, droppedCols: Math.max(0, seen.size - capped.length) };
 }
 function mergeView(
 	cur: DatasetViewConfig,
@@ -226,13 +224,13 @@ export class CuratedDatasetViewerEngine {
 			dataMtime: d.dataMtime,
 			verifiedCells: d.verifiedCellCount,
 		};
-		const [totalCells, total, completed] = [
-			d.totalVisibleCellCount,
-			d.paperIds.length || st.rows.length,
-			st.rows.length,
-		];
-		Object.assign(st, cols, m1, m2);
-		Object.assign(st, { totalCells, total, completed });
+		const totals = {
+			totalCells: d.totalVisibleCellCount,
+			total: d.paperIds.length || st.rows.length,
+			completed: st.rows.length,
+			droppedRows: d.droppedRowCount,
+		};
+		Object.assign(st, cols, m1, m2, totals);
 	}
 	openRun(input: OpenDatasetRunInput, caller?: Caller): DatasetViewerState {
 		this.check(caller, "open_run");
@@ -295,7 +293,7 @@ export class CuratedDatasetViewerEngine {
 			for (const row of normRows(input.upsertRows)) byId.set(row.id, row);
 			if (byId.size > 2_000) throw new Error("Dataset row count exceeds limit (2000)");
 			st.rows = [...byId.values()];
-			st.columns = normCols(st.columns, st.columnLabels, st.rows).columns;
+			Object.assign(st, normCols(st.columns, st.columnLabels, st.rows));
 		}
 		if (input.removeRowIds?.length) st.rows = st.rows.filter((r) => !input.removeRowIds?.includes(r.id));
 		if (input.status) {
@@ -328,29 +326,30 @@ export class CuratedDatasetViewerEngine {
 		const base = { runId: st.runId, status: st.status, completed: st.completed, total: st.total };
 		return { ...base, message: st.message, revision: this.revision, live };
 	}
-	exportCsvWithMeta(limits?: DatasetExportLimits): BuildSafeCsvResult {
+	private exportPayload(limits?: DatasetExportLimits) {
 		const columns = dl.resolveVisibleColumns(this.st.columns, this.st.view);
 		const rows = dl.applyDatasetView(this.st.rows, this.st.view).map((r) => r.values);
-		return buildSafeCsvWithMeta({ columns, rows, ...limits });
+		return {
+			columns,
+			columnLabels: this.st.columnLabels,
+			rows,
+			sheetName: this.st.title,
+			droppedColumns: this.st.droppedCols,
+			droppedRows: this.st.droppedRows,
+			...limits,
+		};
+	}
+	exportCsvWithMeta(limits?: DatasetExportLimits): BuildSafeCsvResult {
+		return buildSafeCsvWithMeta(this.exportPayload(limits));
 	}
 	exportCsv(): string {
 		return this.exportCsvWithMeta().csv;
 	}
 	exportXlsxWithMeta(limits?: DatasetExportLimits): BuildSafeXlsxResult {
-		const columns = dl.resolveVisibleColumns(this.st.columns, this.st.view);
-		const rows = dl.applyDatasetView(this.st.rows, this.st.view).map((r) => r.values);
-		return buildSafeXlsxWithMeta({
-			columns,
-			columnLabels: this.st.columnLabels,
-			rows,
-			sheetName: this.st.title,
-			...limits,
-		});
+		return buildSafeXlsxWithMeta(this.exportPayload(limits));
 	}
 	exportXlsx(): Buffer {
-		const columns = dl.resolveVisibleColumns(this.st.columns, this.st.view);
-		const rows = dl.applyDatasetView(this.st.rows, this.st.view).map((r) => r.values);
-		return buildSafeXlsx({ columns, columnLabels: this.st.columnLabels, rows, sheetName: this.st.title });
+		return this.exportXlsxWithMeta().buffer;
 	}
 	buildReviewPayload(rowId: string): StructuredReviewPayload | null {
 		const r = this.st.rows.find((x) => x.id === rowId);

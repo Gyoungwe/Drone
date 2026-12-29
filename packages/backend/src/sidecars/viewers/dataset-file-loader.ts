@@ -110,6 +110,7 @@ export function loadDatasetFilesFromDisk(
 			? input.activeDataFile
 			: availableDataFiles[0];
 	let rows: DatasetRowRecord[] = [];
+	let droppedRowCount = 0;
 	let resultStatus: string | undefined;
 	let dataMtime: number | null = null;
 	let [verifiedCellCount, totalVisibleCellCount] = [0, 0];
@@ -120,6 +121,7 @@ export function loadDatasetFilesFromDisk(
 		const obj = isObj(parsed) ? parsed : null;
 		if (typeof obj?.status === "string") resultStatus = s(obj.status, 128);
 		const rawArr = Array.isArray(parsed) ? parsed : Array.isArray(obj?.answer) ? obj.answer : [];
+		droppedRowCount = Math.max(0, rawArr.length - 10_000);
 		const conv = rawArr.slice(0, 10_000).map(convertDiskRecord);
 		rows = conv.map((c) => c.row);
 		for (const c of conv) {
@@ -144,6 +146,7 @@ export function loadDatasetFilesFromDisk(
 	}
 	return {
 		rows,
+		droppedRowCount,
 		schemaColumns,
 		paperIds,
 		warnings,

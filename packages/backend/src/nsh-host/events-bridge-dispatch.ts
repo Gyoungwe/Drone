@@ -127,27 +127,36 @@ const PROPOSAL_UNSAFE_TARGET_RE =
 const PROPOSAL_UNSAFE_BADGE_RE =
 	/\b(?:blocked|failed|untrusted|rejected|denied|unsafe|malicious|high[- ]?risk|unverified)\b|拦截|未通过|不安全|高危|拒绝|未验证/iu;
 
+const PROPOSAL_ESCALATED_OPT_ID_RE = /(?:allow_?always|allow_?session|allow_?project|remember|persist)/iu;
+
 function resolveResourceProposalRisk(req: SharedPermissionRequest): PermissionRequest["risk"] {
 	const ctx = req.resourceProposalContext;
-	const pType = typeof ctx?.proposalType === "string" ? ctx.proposalType : "";
-	const targetId = typeof ctx?.targetId === "string" ? ctx.targetId.trim() : "";
-	const prefixRe = PROPOSAL_PREFIX_BY_TYPE[pType];
-	const allowedEffects = PROPOSAL_EFFECTS_BY_TYPE[pType];
-	if (req.kind !== "other" || !ctx || !prefixRe || !allowedEffects) return "high";
+	if (req.kind !== "other" || !isPlainRecord(ctx)) return "high";
+	const pType = typeof ctx.proposalType === "string" ? ctx.proposalType : "";
+	const targetId = typeof ctx.targetId === "string" ? ctx.targetId.trim() : "";
+	const prefixRe = Object.hasOwn(PROPOSAL_PREFIX_BY_TYPE, pType) ? PROPOSAL_PREFIX_BY_TYPE[pType] : undefined;
+	const allowedEffects = Object.hasOwn(PROPOSAL_EFFECTS_BY_TYPE, pType)
+		? PROPOSAL_EFFECTS_BY_TYPE[pType]
+		: undefined;
+	if (!prefixRe || !allowedEffects) return "high";
+	const badSeg = targetId.split(/[:/]/u).some((s) => !s || s === "." || s.startsWith("-"));
 	if (
 		!targetId ||
 		targetId.length > 200 ||
+		badSeg ||
 		!PROPOSAL_SAFE_TARGET_RE.test(targetId) ||
 		PROPOSAL_UNSAFE_TARGET_RE.test(targetId) ||
 		!prefixRe.test(targetId)
 	) {
 		return "high";
 	}
-	if (typeof ctx.securityBadge === "string" && PROPOSAL_UNSAFE_BADGE_RE.test(ctx.securityBadge)) {
-		return "high";
-	}
-	if (Array.isArray(req.options)) {
+	const badge = typeof ctx.securityBadge === "string" ? ctx.securityBadge.trim() : "";
+	if (!badge || PROPOSAL_UNSAFE_BADGE_RE.test(badge)) return "high";
+	if (req.options !== undefined) {
+		if (!Array.isArray(req.options)) return "high";
 		for (const opt of req.options) {
+			if (!isPlainRecord(opt) || typeof opt.effect !== "string") return "high";
+			if (typeof opt.id === "string" && PROPOSAL_ESCALATED_OPT_ID_RE.test(opt.id)) return "high";
 			if (opt.effect === "deny" || opt.effect === "resource_dismiss_session") continue;
 			if (!allowedEffects.has(opt.effect)) return "high";
 		}

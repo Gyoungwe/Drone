@@ -36,6 +36,12 @@ function assertProjectTrusted(deps: ApplyProposalDeps, scope: PluginScope): void
 	}
 }
 
+function assertNotAborted(signal: AbortSignal | undefined, targetId: string): void {
+	if (signal?.aborted) {
+		throw new NshHostError("CANCELLED", `Proposal "${targetId}" was cancelled before disk commit.`);
+	}
+}
+
 async function installResolvedSource(
 	tx: PluginInstallTransactionManager,
 	resolved: Awaited<ReturnType<typeof resolvePluginSource>>,
@@ -96,6 +102,7 @@ async function applyPack(
 		},
 		{ allowOfflineDegrade: false },
 	);
+	assertNotAborted(deps.signal, target.targetId);
 	const res = await installResolvedSource(tx, resolved, scope, scope === "project" ? deps.cwd : undefined);
 	return packReceipt("plugins.install", res);
 }
@@ -201,6 +208,7 @@ async function applyLocalAg(
 	const resolved = await resolvePluginSource(deps.nshCtx, target.localAg.dirPath, undefined, {
 		upstreamFetchOpts: deps.fetchOpts,
 	});
+	assertNotAborted(deps.signal, target.targetId);
 	const res = await installResolvedSource(
 		new PluginInstallTransactionManager(deps.agentDir),
 		resolved,
@@ -227,6 +235,7 @@ async function applyUpdatePlugin(
 		},
 		{ allowOfflineDegrade: false, targetCommit: target.latestCommit },
 	);
+	assertNotAborted(deps.signal, target.targetId);
 	const res = await installResolvedSource(
 		tx,
 		resolved,

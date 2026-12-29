@@ -117,6 +117,9 @@ async function resolveSafeTargetPath(
 		return { finalPath: resolve(parentDir, safeName), parentDir };
 	}
 	const trimmed = assertValidPathText(outputPath, "outputPath");
+	if (process.platform !== "win32" && trimmed.includes("\\")) {
+		throw new NshHostError("INVALID_PATH", "Export outputPath must not contain backslashes on POSIX");
+	}
 	const candidate = isAbsolute(trimmed) ? resolve(trimmed) : resolve(canonicalProj, trimmed);
 	const baseName = basename(candidate);
 	if (!baseName || baseName === "." || baseName === ".." || WINDOWS_RESERVED_RE.test(baseName)) {
@@ -132,6 +135,14 @@ async function resolveSafeTargetPath(
 	const rel = relative(matchingRoot, candidate);
 	if (!rel || rel.startsWith("..") || isAbsolute(rel)) {
 		throw new NshHostError("FORBIDDEN", "Export outputPath escapes authorized workspace roots");
+	}
+	if (trimmed.split(/[\\/]/u).some((seg) => seg === "..")) {
+		throw new NshHostError("INVALID_PATH", "Export outputPath must not contain path traversal segments");
+	}
+	for (const seg of rel.split(/[\\/]/u)) {
+		if (!seg || WINDOWS_RESERVED_RE.test(seg) || /[\s.]$/u.test(seg)) {
+			throw new NshHostError("INVALID_PATH", "Export outputPath contains an invalid or reserved segment");
+		}
 	}
 	return { finalPath: candidate, parentDir: dirname(candidate) };
 }

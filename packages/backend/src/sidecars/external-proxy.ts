@@ -38,7 +38,6 @@ async function readBoundedResponse(upRes: Response, maxBytes: number): Promise<B
 async function fetchUpstreamBounded(
 	targetUrl: URL,
 	init: RequestInit,
-	req: IncomingMessage,
 	res: ServerResponse,
 	timeoutMs: number,
 ): Promise<{ readonly upRes: Response; readonly body: Buffer }> {
@@ -49,7 +48,7 @@ async function fetchUpstreamBounded(
 	);
 	timer.unref?.();
 	const onClose = () => !res.writableEnded && ctrl.abort(new Error("client_disconnected"));
-	req.once("close", onClose);
+	res.once("close", onClose);
 	try {
 		const upRes = await fetch(targetUrl, { ...init, signal: ctrl.signal });
 		return { upRes, body: await readBoundedResponse(upRes, MAX_UP_BYTES) };
@@ -59,7 +58,7 @@ async function fetchUpstreamBounded(
 		throw new NshHostError("UPSTREAM_ERROR", err instanceof Error ? err.message : "Upstream sidecar failed");
 	} finally {
 		clearTimeout(timer);
-		req.off("close", onClose);
+		res.off("close", onClose);
 	}
 }
 
@@ -97,7 +96,6 @@ export async function proxyExternalSidecarRequest(
 	const { upRes, body } = await fetchUpstreamBounded(
 		targetUrl,
 		{ method: m, headers, redirect: "manual", body: bodyInit },
-		req,
 		res,
 		opts.timeoutMs ?? DEFAULT_PROXY_TIMEOUT_MS,
 	);

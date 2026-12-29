@@ -100,11 +100,18 @@ function targetFingerprintMatches(
 			a.localAg.dirPath === b.localAg.dirPath && approvalBindingsEqual(a.approvalBinding, b.approvalBinding);
 		return { ok: same, drift: !same };
 	}
-	if (
-		(a.kind === "update_plugin" && b.kind === "update_plugin") ||
-		(a.kind === "update_skill" && b.kind === "update_skill")
-	) {
-		const same = a.latestCommit === b.latestCommit;
+	if (a.kind === "update_plugin" && b.kind === "update_plugin") {
+		const same =
+			a.latestCommit === b.latestCommit &&
+			a.record.installId === b.record.installId &&
+			a.record.scope === b.record.scope &&
+			(a.record.projectCwd ?? "") === (b.record.projectCwd ?? "") &&
+			a.record.activeRevision === b.record.activeRevision &&
+			a.record.manifest.version === b.record.manifest.version;
+		return { ok: same, drift: !same };
+	}
+	if (a.kind === "update_skill" && b.kind === "update_skill") {
+		const same = a.slug === b.slug && a.repo === b.repo && a.latestCommit === b.latestCommit;
 		return { ok: same, drift: !same };
 	}
 	if (a.kind === "dedup" && b.kind === "dedup") {
@@ -285,6 +292,9 @@ export async function applyApprovedResourceProposal(
 	try {
 		mutation = await executeVerifiedMutation(verified, scope, deps);
 	} catch (err) {
+		if (err instanceof NshHostError && err.code === "CANCELLED") {
+			return makeFailure(verified, "CANCELLED", err.message, { cancelled: true });
+		}
 		if (err instanceof NshHostError && err.code === "APPROVAL_BINDING_DRIFT") {
 			return makeFailure(verified, "APPROVAL_BINDING_DRIFT", err.message, { requiresRePreview: true });
 		}

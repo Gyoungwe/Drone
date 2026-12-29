@@ -3,7 +3,9 @@ import { isAbsolute, join, relative, resolve } from "node:path";
 import type { ResourceProposalType } from "@gyoungwe/drone-contracts/nsh-protocol";
 import { isBlockedConnectorVendor } from "../nsh-host/handlers/connectors-registry-parsers";
 import { isPrototypeKey } from "../nsh-host/handlers/settings-guards";
+import { parseOwnerRepo } from "../nsh-host/handlers/skills-repo-update";
 import { isValidSkillSlug } from "../nsh-host/handlers/skills-security";
+import { isIsolatedCredentialSkill } from "./managed-env-hint";
 import { auditRedundancy } from "./redundancy-auditor";
 import { PluginRegistryStore } from "./registry";
 import {
@@ -187,4 +189,83 @@ export function resolveDedupTarget(
 			context: buildDedupContext(canonicalId, item),
 		},
 	};
+}
+
+function decodeSegmentUpToTwice(raw: string): readonly string[] | null {
+	const variants: string[] = [raw];
+	let cur = raw;
+	for (let round = 0; round < 2; round += 1) {
+		let next: string;
+		try {
+			next = decodeURIComponent(cur);
+		} catch {
+			return null;
+		}
+		if (next === cur) break;
+		variants.push(next);
+		cur = next;
+	}
+	return variants;
+}
+
+function hasIsolatedOrMalformedSegment(candidates: readonly string[]): "malformed" | "isolated" | null {
+	for (const raw of candidates) {
+		if (!raw) continue;
+		const variants = decodeSegmentUpToTwice(raw);
+		if (!variants) return "malformed";
+		for (const variant of variants) {
+			if (isIsolatedCredentialSkill(variant)) return "isolated";
+			for (const sub of variant.split("/").filter(Boolean)) {
+				if (isIsolatedCredentialSkill(sub)) return "isolated";
+			}
+		}
+	}
+	return null;
+}
+
+/**
+ * Validates that a skill source URL or `owner/repo[@slug]` belongs to `trustedRepos` and never
+ * targets an isolated `credentials` skill via query, fragment, single/double percent-encoding, or
+ * malformed percent-encoding.
+ */
+export function validateWhitelistedSkillSource(
+	source: string,
+	trustedRepos: ReadonlySet<string>,
+	slug?: string,
+): string | null {
+	const trimmed = source.trim();
+	const isUrl = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//u.test(trimmed);
+	const atIdx = isUrl ? -1 : trimmed.indexOf("@");
+	const base = atIdx > 0 ? trimmed.slice(0, atIdx) : trimmed;
+	const atSuffix = atIdx > 0 ? trimmed.slice(atIdx + 1).trim() : "";
+
+	let parsedUrl: URL;
+	try {
+		parsedUrl = new URL(isUrl ? base : `https://github.com/${base.replace(/^\/+/u, "")}`);
+	} catch {
+		return `Invalid skill source URL: "${source}"`;
+	}
+	if (parsedUrl.protocol !== "https:" || parsedUrl.hostname.toLowerCase() !== "github.com") {
+		return `Skill source "${source}" is not in the trusted catalog whitelist`;
+	}
+	if (parsedUrl.username || parsedUrl.password) {
+		return `Skill source "${source}" is not in the trusted catalog whitelist`;
+	}
+
+	const segments = parsedUrl.pathname.split("/").filter(Boolean);
+	const check = hasIsolatedOrMalformedSegment([slug ?? "", atSuffix, ...segments]);
+	if (check === "malformed") {
+		return `Skill source "${source}" contains malformed percent-encoding`;
+	}
+	if (check === "isolated") {
+		return "Isolated credentials skill cannot be installed via capability_acquire";
+	}
+	const owner = segments[0] ? decodeSegmentUpToTwice(segments[0])?.at(-1) : undefined;
+	const repo = segments[1] ? decodeSegmentUpToTwice(segments[1])?.at(-1) : undefined;
+	const repoPart = owner && repo ? `${owner}/${repo.replace(/\.git$/iu, "")}` : "";
+	const parsed = repoPart ? parseOwnerRepo(repoPart) : null;
+	if (!parsed || !trustedRepos.has(parsed.normalized.toLowerCase())) {
+		return `Skill source "${source}" is not in the trusted catalog whitelist`;
+	}
+	return null;
 }

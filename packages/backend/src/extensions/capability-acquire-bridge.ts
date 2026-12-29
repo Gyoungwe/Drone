@@ -13,10 +13,8 @@ import { createSkillCatalogBrowser } from "../nsh-host/handlers/skills-catalog";
 import { PRESET_SKILL_CATALOG_SOURCES } from "../nsh-host/handlers/skills-catalog-data";
 import type { SafeFetchOptions } from "../nsh-host/handlers/skills-fetch";
 import { createSkillInstaller } from "../nsh-host/handlers/skills-install";
-import { parseOwnerRepo } from "../nsh-host/handlers/skills-repo-update";
 import type { ConnectorCatalogItem, NshHostContext, RemoteSkillCatalogItem } from "../nsh-host/types";
 import type { GrantService } from "../plugins/grant-service";
-import { isIsolatedCredentialSkill } from "../plugins/managed-env-hint";
 import {
 	type CatalogInspectKind,
 	createResourceProposalSessionState,
@@ -24,6 +22,7 @@ import {
 	inspectResourceCatalog,
 	type ResourceProposalSessionState,
 } from "../plugins/resource-proposal-engine";
+import { validateWhitelistedSkillSource as validateWhitelistedSkillSourceExtra } from "../plugins/resource-proposal-whitelist-extra";
 import type { ScienceArchiveFetcher, ScienceSkillFetcher } from "../plugins/science-fetch";
 import type { EventBus } from "./host-events";
 
@@ -92,19 +91,8 @@ const str = (v: unknown): string | undefined => (typeof v === "string" ? v.trim(
 
 const TRUSTED_SKILL_REPOS = new Set(PRESET_SKILL_CATALOG_SOURCES.map((s) => s.repo.toLowerCase()));
 
-function validateWhitelistedSkillSource(source: string, slug?: string): string | null {
-	const atIdx = source.indexOf("@");
-	const repoPart = (atIdx > 0 ? source.slice(0, atIdx) : source).replace(/\/(?:tree|blob)\/.*$/iu, "");
-	const embeddedSlug = atIdx > 0 ? source.slice(atIdx + 1).trim() : undefined;
-	if (isIsolatedCredentialSkill(slug ?? "") || isIsolatedCredentialSkill(embeddedSlug ?? "")) {
-		return "Isolated credentials skill cannot be installed via capability_acquire";
-	}
-	const parsed = parseOwnerRepo(repoPart);
-	if (!parsed || !TRUSTED_SKILL_REPOS.has(parsed.normalized.toLowerCase())) {
-		return `Skill source "${source}" is not in the trusted catalog whitelist`;
-	}
-	return null;
-}
+const validateWhitelistedSkillSource = (source: string, slug?: string): string | null =>
+	validateWhitelistedSkillSourceExtra(source, TRUSTED_SKILL_REPOS, slug);
 
 function buildNshContext(
 	deps: CapabilityAcquireBridgeDeps,

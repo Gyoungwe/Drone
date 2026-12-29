@@ -286,7 +286,7 @@ export class ExternalSidecarRunner {
 				}
 				return;
 			}
-			if (pid > 0) trySig(-pid, sig);
+			if (pid > 0 && !trySig(-pid, sig)) trySig(pid, sig);
 		};
 		const anyAlive = () =>
 			(!this.exited && child.exitCode === null) ||
@@ -295,6 +295,7 @@ export class ExternalSidecarRunner {
 			killChild("SIGTERM");
 			await new Promise<void>((done) => {
 				const t = setTimeout(done, graceMs);
+				t.unref?.();
 				if (!this.exited && child.exitCode === null) {
 					child.once("exit", () => {
 						clearTimeout(t);
