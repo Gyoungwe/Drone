@@ -164,10 +164,12 @@ function scanSkills(
 		if (st?.isSymbolicLink()) add(out, "system_symlink_protected", name);
 		if (!st?.isDirectory() || st.isSymbolicLink()) continue;
 		allTop.add(name);
-		const inReg = Boolean(Object.hasOwn(owners, `skill:${name}`) && owners[`skill:${name}`]?.managedByDrone);
+		const ownerRec = Object.hasOwn(owners, `skill:${name}`) ? owners[`skill:${name}`] : undefined;
+		const explicitUser = ownerRec?.managedByDrone === false;
+		const inReg = Boolean(ownerRec?.managedByDrone);
 		const hasLock = stat(join(full, DRONE_SOURCE_LOCK_FILENAME))?.isFile();
 		const hasPack = stat(join(full, ".drone-pack.json"))?.isFile();
-		if (!inReg && !hasLock && !hasPack) {
+		if (explicitUser || (!inReg && !hasLock && !hasPack)) {
 			add(out, "user_authored_protected", name, full, undefined, measure(full)[0] > threshold);
 			continue;
 		}

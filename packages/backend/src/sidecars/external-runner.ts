@@ -1,17 +1,27 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { lstat, readFile, realpath } from "node:fs/promises";
+import { constants } from "node:fs";
+import { lstat, open, realpath } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { hasControlChar } from "@gyoungwe/drone-contracts";
 import type { PluginViewerKind } from "@gyoungwe/drone-contracts/nsh-protocol";
 import * as sg from "../nsh-host/handlers/settings-guards";
 import { NshHostError } from "../nsh-host/types";
 import { buildSecurityHeaders } from "./asset-policy";
 import { rewriteAndAssertExternalSidecarHtml } from "./html-rewriter";
 import { timingSafeEqualUtf8 } from "./session-ticket";
+import { parseSafeJson } from "./viewers/citations-file-loader";
 
-const MAX_UP_BYTES = 10 * 1024 * 1024;
+const [MAX_UP_BYTES, MAX_INFO_BYTES] = [10 * 1024 * 1024, 16 * 1024];
 const SAFE_ENV = "PATH,HOME,TMPDIR,TEMP,TMP,NODE_ENV,LANG,LC_ALL".split(",");
+const ALLOWED_CMDS = new Set(["node", "node.exe", "python", "python3", "python.exe", "uv", "uv.exe"]);
+const SAFE_NODE_FLAGS = new Set(["--no-warnings"]);
+const SAFE_PYTHON_FLAGS = new Set(["-u", "-B"]);
+const TRUSTED_BIN_PREFIXES =
+	process.platform === "win32"
+		? ["C:\\Program Files", "C:\\Program Files (x86)", "C:\\Windows\\System32", dirname(process.execPath)]
+		: ["/usr/bin", "/usr/local/bin", "/opt/homebrew/bin", "/opt/local/bin", dirname(process.execPath)];
 const STRIP_RAW =
 	"host,cookie,authorization,forwarded,connection,keep-alive,transfer-encoding,content-length,x-drone-csrf,x-drone-instance,x-sidecar-token";
 const STRIP_HDRS = new Set(STRIP_RAW.split(","));
@@ -39,8 +49,15 @@ export type ExternalSidecarRegistration = {
 };
 
 export async function validateExternalSidecarEntrypoint(pkgRoot: string, relEntry: string): Promise<string> {
-	if (!pkgRoot?.trim() || !relEntry?.trim())
-		throw new NshHostError("INVALID_PATH", "Root and entrypoint required");
+	const badChars = (s: string) => s.includes("\0") || hasControlChar(s, { includeLineSeparators: true });
+	if (
+		!pkgRoot?.trim() ||
+		!relEntry?.trim() ||
+		badChars(pkgRoot) ||
+		badChars(relEntry) ||
+		isAbsolute(relEntry)
+	)
+		throw new NshHostError("INVALID_PATH", "Root and relative entrypoint required");
 	const rRoot = resolve(pkgRoot);
 	await sg.assertNoSymlinkAncestors(rRoot);
 	const cRoot = await realpath(rRoot);
@@ -51,8 +68,68 @@ export async function validateExternalSidecarEntrypoint(pkgRoot: string, relEntr
 	if (!st?.isFile() || st.isSymbolicLink())
 		throw new NshHostError("INVALID_PATH", "Entrypoint must be a file");
 	const cEntry = await realpath(cand);
-	if (!sg.isWithinDirectory(cEntry, cRoot)) throw new NshHostError("FORBIDDEN", "Entrypoint escapes root");
+	if (!sg.isWithinDirectory(cEntry, cRoot) || cEntry === cRoot)
+		throw new NshHostError("FORBIDDEN", "Entrypoint escapes root");
 	return cEntry;
+}
+
+function validateExternalArgs(base: string, rawArgs: readonly string[] | undefined): readonly string[] {
+	const args = rawArgs ?? [];
+	for (const a of args) {
+		if (!a || a.includes("\0") || hasControlChar(a, { includeLineSeparators: true })) {
+			throw new NshHostError("FORBIDDEN", `Disallowed external sidecar argument: ${a}`);
+		}
+	}
+	if (base === "uv" || base === "uv.exe") {
+		const validPrefix =
+			args.length >= 3 &&
+			args[0] === "run" &&
+			args[1] === "--no-project" &&
+			(args[2] === "python" || args[2] === "python3");
+		if (!validPrefix || args.slice(3).some((a) => !SAFE_PYTHON_FLAGS.has(a))) {
+			throw new NshHostError("FORBIDDEN", `Disallowed external sidecar argument: ${args.join(" ")}`);
+		}
+		return args;
+	}
+	const safeFlags =
+		base === "python" || base === "python3" || base === "python.exe" ? SAFE_PYTHON_FLAGS : SAFE_NODE_FLAGS;
+	for (const a of args) {
+		if (!safeFlags.has(a)) {
+			throw new NshHostError("FORBIDDEN", `Disallowed external sidecar argument: ${a}`);
+		}
+	}
+	return args;
+}
+
+async function validateExternalCommand(
+	rawCmd: string | undefined,
+	rawArgs: readonly string[] | undefined,
+): Promise<{ readonly cmd: string; readonly args: readonly string[] }> {
+	const cmd = rawCmd?.trim() || process.execPath;
+	if (cmd.includes("\0") || hasControlChar(cmd, { includeLineSeparators: true })) {
+		throw new NshHostError("FORBIDDEN", "Invalid external sidecar command");
+	}
+	const base = basename(cmd).toLowerCase();
+	if (cmd !== process.execPath) {
+		if (!ALLOWED_CMDS.has(base)) {
+			throw new NshHostError("FORBIDDEN", `Disallowed external sidecar command: ${base}`);
+		}
+		if (cmd.includes("/") || cmd.includes("\\")) {
+			if (!isAbsolute(cmd)) {
+				throw new NshHostError("FORBIDDEN", `Disallowed external sidecar command path: ${cmd}`);
+			}
+			await sg.assertNoSymlinkAncestors(cmd);
+			const st = await lstat(cmd).catch(() => null);
+			if (!st?.isFile() || st.isSymbolicLink())
+				throw new NshHostError("FORBIDDEN", "External command must be a regular executable file");
+			const realCmd = await realpath(cmd);
+			const inTrusted = TRUSTED_BIN_PREFIXES.some((dir) => sg.isWithinDirectory(realCmd, resolve(dir)));
+			if (!inTrusted) {
+				throw new NshHostError("FORBIDDEN", `Disallowed external sidecar command path: ${cmd}`);
+			}
+		}
+	}
+	return { cmd, args: validateExternalArgs(base, rawArgs) };
 }
 
 export const buildExternalSidecarEnv = (o: {
@@ -66,12 +143,32 @@ export const buildExternalSidecarEnv = (o: {
 	ANTIGRAVITY_CONVERSATION_ID: o.conversationId,
 });
 
+async function readSmallNoFollowUtf8(filePath: string, maxBytes: number): Promise<string> {
+	const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+	const fh = await open(filePath, flags);
+	try {
+		const st = await fh.stat();
+		if (!st.isFile() || st.size > maxBytes)
+			throw new NshHostError("SECURITY_ERROR", "External server_info invalid or too large");
+		const buf = Buffer.allocUnsafe(Math.max(1, st.size + 1));
+		let total = 0;
+		while (total <= maxBytes) {
+			const { bytesRead } = await fh.read(buf, total, buf.length - total, total);
+			if (bytesRead === 0) return buf.subarray(0, total).toString("utf8");
+			total += bytesRead;
+		}
+		throw new NshHostError("SECURITY_ERROR", "External server_info exceeds limit");
+	} finally {
+		await fh.close();
+	}
+}
+
 export async function readAndValidateExternalServerInfo(
 	infoPath: string,
 	expectedToken: string,
 ): Promise<ExternalSidecarServerInfo> {
 	await sg.assertNoSymlinkAncestors(infoPath);
-	const raw: unknown = JSON.parse(await readFile(infoPath, "utf8"));
+	const raw: unknown = parseSafeJson(await readSmallNoFollowUtf8(infoPath, MAX_INFO_BYTES), "server_info");
 	const p = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : null;
 	const [port, pid] = [typeof p?.port === "number" ? p.port : 0, typeof p?.pid === "number" ? p.pid : 0];
 	const token = typeof p?.token === "string" ? p.token : "";
@@ -92,12 +189,13 @@ const buildChildEnv = (spec: ExternalSidecarEnvSpec): NodeJS.ProcessEnv => ({
 	...Object.fromEntries(SAFE_ENV.flatMap((k) => (process.env[k] !== undefined ? [[k, process.env[k]]] : []))),
 	...spec,
 });
-const trySig = (pid: number, sig: NodeJS.Signals) => {
-	if (!Number.isInteger(pid) || pid === 0 || Math.abs(pid) === process.pid) return;
+const trySig = (pid: number, sig: NodeJS.Signals | 0): boolean => {
+	if (!Number.isInteger(pid) || pid === 0 || Math.abs(pid) === process.pid) return false;
 	try {
 		process.kill(pid, sig);
+		return true;
 	} catch {
-		return;
+		return false;
 	}
 };
 
@@ -116,9 +214,12 @@ export class ExternalSidecarRunner {
 	}
 	async start(): Promise<ExternalSidecarServerInfo> {
 		if (this.info && !this.exited) return this.info;
-		const entry = await validateExternalSidecarEntrypoint(this.reg.packageRoot, this.reg.entrypoint);
+		const [entry, { cmd, args }] = await Promise.all([
+			validateExternalSidecarEntrypoint(this.reg.packageRoot, this.reg.entrypoint),
+			validateExternalCommand(this.reg.command, this.reg.args),
+		]);
 		const env = buildExternalSidecarEnv({ dataDir: this.dataDir, conversationId: this.cid });
-		const child = spawn(this.reg.command?.trim() || process.execPath, [...(this.reg.args ?? []), entry], {
+		const child = spawn(cmd, [...args, entry], {
 			cwd: resolve(this.reg.packageRoot),
 			env: buildChildEnv(env),
 			stdio: ["ignore", "pipe", "pipe"],
@@ -159,28 +260,71 @@ export class ExternalSidecarRunner {
 		throw new NshHostError("TIMEOUT", `External sidecar timed out after ${ms}ms`);
 	}
 	async stop(graceMs = 1_500): Promise<void> {
-		const [child, repPid] = [this.child, this.info?.pid ?? 0];
+		const child = this.child;
 		[this.info, this.child] = [null, null];
 		if (!child) return;
 		const pid = child.pid ?? 0;
-		const killAll = (sig: NodeJS.Signals) => {
-			if (process.platform !== "win32" && pid > 0) trySig(-pid, sig);
-			trySig(pid, sig);
-			if (repPid > 0 && repPid !== pid) trySig(repPid, sig);
+		const killChild = (sig: NodeJS.Signals) => {
+			if (process.platform === "win32") {
+				if (sig === "SIGKILL" && pid > 0) {
+					const tk = spawn("taskkill", ["/F", "/T", "/PID", String(pid)], {
+						stdio: "ignore",
+						windowsHide: true,
+					});
+					tk.on("error", () => undefined);
+				} else {
+					try {
+						child.kill(sig);
+					} catch {
+						// process already exited
+					}
+				}
+				return;
+			}
+			if (pid > 0) trySig(-pid, sig);
 		};
-		if (!this.exited && child.exitCode === null) {
-			killAll("SIGTERM");
+		const anyAlive = () =>
+			(!this.exited && child.exitCode === null) ||
+			(process.platform !== "win32" && pid > 0 && trySig(-pid, 0));
+		if (anyAlive()) {
+			killChild("SIGTERM");
 			await new Promise<void>((done) => {
 				const t = setTimeout(done, graceMs);
-				child.once("exit", () => {
-					clearTimeout(t);
-					done();
-				});
+				if (!this.exited && child.exitCode === null) {
+					child.once("exit", () => {
+						clearTimeout(t);
+						done();
+					});
+				}
 			});
-			if (!this.exited && child.exitCode === null) killAll("SIGKILL");
+			if (anyAlive()) killChild("SIGKILL");
 		}
 		child.stdout?.destroy();
 		child.stderr?.destroy();
+	}
+}
+
+async function readBoundedResponse(upRes: Response, maxBytes: number): Promise<Buffer> {
+	const cl = Number(upRes.headers.get("content-length"));
+	if (Number.isFinite(cl) && cl > maxBytes)
+		throw new NshHostError("PAYLOAD_TOO_LARGE", "Upstream response >10 MiB");
+	if (!upRes.body) return Buffer.alloc(0);
+	const reader = upRes.body.getReader();
+	const chunks: Buffer[] = [];
+	let total = 0;
+	try {
+		for (;;) {
+			const { done, value } = await reader.read();
+			if (done) return Buffer.concat(chunks, total);
+			total += value.byteLength;
+			if (total > maxBytes) {
+				await reader.cancel().catch(() => undefined);
+				throw new NshHostError("PAYLOAD_TOO_LARGE", "Upstream response >10 MiB");
+			}
+			chunks.push(Buffer.from(value));
+		}
+	} finally {
+		reader.releaseLock();
 	}
 }
 
@@ -190,6 +334,18 @@ export async function proxyExternalSidecarRequest(
 	res: ServerResponse,
 	opts: { readonly nonce: string; readonly csrfToken: string; readonly rawBody?: Buffer },
 ): Promise<void> {
+	const reqPath = req.url ?? "/";
+	if (
+		!reqPath.startsWith("/") ||
+		reqPath.startsWith("//") ||
+		hasControlChar(reqPath, { includeLineSeparators: true })
+	) {
+		throw new NshHostError("INVALID_PATH", "Invalid upstream request path");
+	}
+	const targetUrl = new URL(reqPath, `http://127.0.0.1:${up.port}`);
+	if (targetUrl.hostname !== "127.0.0.1" || targetUrl.port !== String(up.port)) {
+		throw new NshHostError("FORBIDDEN", "Upstream request target escapes loopback sidecar");
+	}
 	const headers: Record<string, string> = { "x-sidecar-token": up.token };
 	for (const [k, v] of Object.entries(req.headers)) {
 		const l = k.toLowerCase();
@@ -198,13 +354,12 @@ export async function proxyExternalSidecarRequest(
 	const m = (req.method ?? "GET").toUpperCase();
 	const bodyInit =
 		opts.rawBody?.length && m !== "GET" && m !== "HEAD" ? new Uint8Array(opts.rawBody) : undefined;
-	const url = `http://127.0.0.1:${up.port}${req.url ?? "/"}`;
-	const upRes = await fetch(url, { method: m, headers, redirect: "manual", body: bodyInit });
-	const body = Buffer.from(await upRes.arrayBuffer());
-	if (body.length > MAX_UP_BYTES) throw new NshHostError("PAYLOAD_TOO_LARGE", "Upstream response >10 MiB");
-	const ct = upRes.headers.get("content-type") ?? "application/octet-stream";
+	const upRes = await fetch(targetUrl, { method: m, headers, redirect: "manual", body: bodyInit });
+	const body = await readBoundedResponse(upRes, MAX_UP_BYTES);
+	const rawCt = (upRes.headers.get("content-type") ?? "application/octet-stream").trim();
+	const ct = hasControlChar(rawCt, { includeLineSeparators: true }) ? "application/octet-stream" : rawCt;
 	const sec = buildSecurityHeaders({ nonce: opts.nonce });
-	if (/^text\/html(?:\s*;|$)/iu.test(ct.trim())) {
+	if (/^(?:text\/html|application\/xhtml\+xml)(?:\s*;|$)/iu.test(ct)) {
 		const rw = rewriteAndAssertExternalSidecarHtml(body.toString("utf8"), {
 			nonce: opts.nonce,
 			injectPreload: true,
@@ -214,6 +369,7 @@ export async function proxyExternalSidecarRequest(
 		res.end(rw.html);
 		return;
 	}
-	res.writeHead(upRes.status, { ...sec, "Content-Type": ct });
+	const extra = /^image\/svg\+xml(?:\s*;|$)/iu.test(ct) ? { "Content-Disposition": "attachment" } : {};
+	res.writeHead(upRes.status, { ...sec, "Content-Type": ct, ...extra });
 	res.end(body);
 }

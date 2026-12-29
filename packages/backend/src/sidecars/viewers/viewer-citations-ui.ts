@@ -1,4 +1,5 @@
-import { mkdir, realpath, rename, writeFile } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { lstat, mkdir, realpath, rename, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { hasControlChar } from "@gyoungwe/drone-contracts";
 import * as sg from "../../nsh-host/handlers/settings-guards";
@@ -45,7 +46,9 @@ export async function resolveCitationsPdfArtifact(
 		relPath = st.manuscriptPath ?? "";
 	} else {
 		const ref = st.references.find((r) => r.key === refId);
-		relPath = st.referencesPaths?.[refId] ?? ref?.referencePath ?? "";
+		const mapped =
+			st.referencesPaths && Object.hasOwn(st.referencesPaths, refId) ? st.referencesPaths[refId] : undefined;
+		relPath = mapped ?? ref?.referencePath ?? "";
 	}
 	if (!relPath) return { available: false, kind, refId: refId || undefined };
 	const resolved = resolveSafeViewerFileSync([projectCwd], relPath, { allowMissing: true });
@@ -78,7 +81,12 @@ export async function saveUploadedReferencePdf(
 		throw new NshHostError("INVALID_ARGS", "Invalid reference ID for PDF upload");
 	}
 	const b64 = typeof payload.dataBase64 === "string" ? payload.dataBase64.replaceAll(/\s+/gu, "") : "";
-	if (!b64) throw new NshHostError("INVALID_ARGS", "Missing PDF content");
+	if (!b64 || b64.length > Math.ceil((MAX_UPLOAD_PDF_BYTES * 4) / 3) + 4) {
+		throw new NshHostError("PAYLOAD_TOO_LARGE", "Reference PDF exceeds 10 MiB limit or is empty");
+	}
+	if (!/^[A-Za-z0-9+/]+={0,2}$/u.test(b64)) {
+		throw new NshHostError("INVALID_ARGS", "Invalid base64 PDF content");
+	}
 	const raw = Buffer.from(b64, "base64");
 	if (raw.length < 5 || raw.length > MAX_UPLOAD_PDF_BYTES) {
 		throw new NshHostError("PAYLOAD_TOO_LARGE", "Reference PDF exceeds 10 MiB limit or is empty");
@@ -96,8 +104,13 @@ export async function saveUploadedReferencePdf(
 	if (!sg.isWithinDirectory(finalPath, canonicalProj)) {
 		throw new NshHostError("FORBIDDEN", "Upload path escapes project boundary");
 	}
-	const tmpPath = `${finalPath}.${Date.now()}.tmp`;
-	await writeFile(tmpPath, raw, { mode: 0o600 });
+	await sg.assertNoSymlinkAncestors(finalPath);
+	const existing = await lstat(finalPath).catch(() => null);
+	if (existing && (existing.isSymbolicLink() || !existing.isFile())) {
+		throw new NshHostError("FORBIDDEN", "Refused symlink or non-file at reference PDF target");
+	}
+	const tmpPath = `${finalPath}.${randomBytes(8).toString("hex")}.tmp`;
+	await writeFile(tmpPath, raw, { mode: 0o600, flag: "wx" });
 	await rename(tmpPath, finalPath);
 	const attached = citations.attachReferencePdf({ refId, filePath: relPath });
 	const meta = await registry.registerFile({ projectCwd: canonicalProj, filePath: relPath });
@@ -154,12 +167,14 @@ export const CITATIONS_UI_HELPERS_JS = `
     }).then(function(r){return r.json();});
   }
   function isRefReviewed(ref){
-    var m=state&&state.reviewed&&state.reviewed.references&&state.reviewed.references[ref.key];
+    var refs=state&&state.reviewed&&state.reviewed.references;
+    var m=refs&&Object.prototype.hasOwnProperty.call(refs,ref.key)?refs[ref.key]:null;
     return Boolean(m&&(!ref.finding||m.finding===ref.finding));
   }
   function isClaimReviewed(c){
     var k=c.attributedKey||c.id;
-    var m=state&&state.reviewed&&state.reviewed.attributedClaims&&state.reviewed.attributedClaims[k];
+    var claims=state&&state.reviewed&&state.reviewed.attributedClaims;
+    var m=claims&&Object.prototype.hasOwnProperty.call(claims,k)?claims[k]:null;
     return Boolean(m&&(!c.finding||m.finding===c.finding));
   }
   function toggleReviewed(kind,key,nextVal){

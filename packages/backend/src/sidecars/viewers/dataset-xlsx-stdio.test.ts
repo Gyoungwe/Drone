@@ -120,6 +120,21 @@ it("xlsx export produces valid ZIP/OOXML structure, preserves data, and neutrali
 	expect(sheet).toContain('t="b"><v>1</v>');
 	expect(sheet).not.toContain("<f>");
 	expect(entries.get("xl/workbook.xml")).toContain('name="Audit_Sheet_1"');
+
+	// Adversarial XML 1.0 control chars, lone surrogates, reserved sheet name, zero-width formula & prototype keys
+	const advBuf = buildSafeXlsx({
+		columns: ["toString", "zw", "mq"],
+		columnLabels: {},
+		sheetName: "'History\u0000\u0007'",
+		rows: [{ zw: "\u200B=1+1", mq: '""=2+2' }],
+	});
+	const advEntries = extractZipEntries(advBuf);
+	expect(advEntries.get("xl/workbook.xml")).toContain('name="History_"');
+	expect(advEntries.get("xl/workbook.xml")).not.toContain("\u0000");
+	const advSheet = advEntries.get("xl/worksheets/sheet1.xml") ?? "";
+	expect(advSheet).not.toContain("[native code]");
+	expect(advSheet).toContain("&apos;\u200B=1+1");
+	expect(advSheet).toContain("&apos;&quot;&quot;=2+2");
 });
 
 it("respects columnOrder and hiddenColumns during engine.exportXlsx()", () => {
@@ -144,6 +159,7 @@ it("stdio bridge parses --viewer CLI args and handles Citations MCP JSON-RPC rou
 	expect(parseViewerCliArg(["--viewer=citations"])).toBe("citations");
 	expect(parseViewerCliArg(["--viewer", "dataset"])).toBe("dataset");
 	expect(() => parseViewerCliArg(["--viewer=unknown"])).toThrow(/Invalid or missing --viewer/u);
+	expect(() => parseViewerCliArg(["citations"])).toThrow(/Invalid or missing --viewer/u);
 
 	const root = makeWorkspace();
 	const supervisor = new SidecarSupervisor({ baseDataDir: path.join(root, ".sidecars") });
@@ -175,9 +191,11 @@ it("stdio bridge parses --viewer CLI args and handles Citations MCP JSON-RPC rou
 			JSON.stringify({ jsonrpc: "2.0", id: 6, method: "unknown/method" }),
 			JSON.stringify({ jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "nope" } }),
 			"{not valid json",
+			'{"__proto__":{"polluted":true},"jsonrpc":"2.0","id":8,"method":"ping"}',
+			'{"jsonrpc":"2.0","id":9}',
 		],
 	);
-	expect(citRes).toHaveLength(8);
+	expect(citRes).toHaveLength(10);
 	expect(resAt<{ serverInfo: { name: string } }>(citRes, 0).serverInfo.name).toBe("citations_viewer_mcp");
 	expect(resAt<{ tools: { name: string }[] }>(citRes, 2).tools.map((t) => t.name)).toEqual([
 		"load_audit",
@@ -189,6 +207,8 @@ it("stdio bridge parses --viewer CLI args and handles Citations MCP JSON-RPC rou
 	expect(errAt(citRes, 5).code).toBe(-32601);
 	expect(errAt(citRes, 6).code).toBe(-32602);
 	expect(errAt(citRes, 7).code).toBe(-32700);
+	expect(errAt(citRes, 8).code).toBe(-32700);
+	expect(errAt(citRes, 9).code).toBe(-32600);
 });
 
 it("handles Dataset MCP JSON-RPC round-trip over stdio via SidecarSupervisor", async () => {
@@ -245,6 +265,22 @@ it("connects via loopback SidecarSecurityProxy with ticket/CSRF/instance checks 
 			bootstrapTicket: "tkt",
 		}),
 	).toThrow(/loopback http/u);
+	expect(() =>
+		createLoopbackProxyInvoker({
+			baseUrl: "https://127.0.0.1:8080",
+			instanceId: "inst-1",
+			csrfToken: "tok",
+			bootstrapTicket: "tkt",
+		}),
+	).toThrow(/loopback http/u);
+	expect(() =>
+		createLoopbackProxyInvoker({
+			baseUrl: "http://127.0.0.1:8080",
+			instanceId: "inst-1",
+			csrfToken: "bad\r\ntok",
+			bootstrapTicket: "tkt",
+		}),
+	).toThrow(/Invalid sidecar CSRF/u);
 
 	const root = makeWorkspace();
 	const supervisor = new SidecarSupervisor({ baseDataDir: path.join(root, ".sidecars") });

@@ -1,5 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { readBoundedFileSync } from "./citations-file-loader";
 import { parsePaperIdsText } from "./dataset-file-loader";
 
 export type PipelineStageKey = "search" | "retrieve" | "extract" | "validate";
@@ -56,6 +57,16 @@ function lsSafe(dir: string): readonly string[] {
 	}
 }
 
+function lsSafeRel(root: string, segs: readonly string[]): readonly string[] {
+	let cur = path.resolve(root);
+	for (const seg of segs) {
+		cur = path.join(cur, seg);
+		const st = fs.lstatSync(cur, { throwIfNoEntry: false });
+		if (!st || st.isSymbolicLink() || !st.isDirectory()) return [];
+	}
+	return lsSafe(cur);
+}
+
 function scanSignals(roots: readonly string[]) {
 	const [ret, ext] = [new Set<string>(), new Set<string>()];
 	let diskIds: string[] = [];
@@ -65,21 +76,26 @@ function scanSignals(roots: readonly string[]) {
 		const pf = path.join(root, "paper_ids.txt");
 		const pst = fs.lstatSync(pf, { throwIfNoEntry: false });
 		if (pst?.isFile() && !pst.isSymbolicLink() && pst.size <= 10 * 1024 * 1024 && !diskIds.length) {
-			diskIds = parsePaperIdsText(fs.readFileSync(pf, "utf8"));
-			latestMs = Math.max(latestMs, pst.mtimeMs);
+			try {
+				diskIds = parsePaperIdsText(readBoundedFileSync(pf, 10 * 1024 * 1024).toString("utf8"));
+				latestMs = Math.max(latestMs, pst.mtimeMs);
+			} catch {
+				// Ignore unreadable or concurrently swapped paper_ids.txt
+			}
 		}
-		for (const rel of ["data/downloads", "data", "papers"]) {
-			for (const e of lsSafe(path.join(root, rel))) {
-				const sub = path.join(root, rel, e);
+		for (const segs of [["data", "downloads"], ["data"], ["papers"]] as const) {
+			const baseDir = path.join(root, ...segs);
+			for (const e of lsSafeRel(root, segs)) {
+				const sub = path.join(baseDir, e);
 				if (e === "downloads" || !lsSafe(sub).some((f) => EXTS.has(path.extname(f).toLowerCase()))) continue;
 				ret.add(e.toLowerCase());
 				latestMs = Math.max(latestMs, fs.lstatSync(sub, { throwIfNoEntry: false })?.mtimeMs ?? 0);
 			}
 		}
-		for (const e of lsSafe(path.join(root, "curation_outputs"))) {
+		for (const e of lsSafeRel(root, ["curation_outputs"])) {
 			const p = path.join(root, "curation_outputs", e);
-			const st = e.endsWith(".json") ? fs.statSync(p, { throwIfNoEntry: false }) : undefined;
-			if (!st?.isFile()) continue;
+			const st = e.endsWith(".json") ? fs.lstatSync(p, { throwIfNoEntry: false }) : undefined;
+			if (!st?.isFile() || st.isSymbolicLink()) continue;
 			ext.add(e.slice(0, -5).toLowerCase());
 			latestMs = Math.max(latestMs, st.mtimeMs);
 		}

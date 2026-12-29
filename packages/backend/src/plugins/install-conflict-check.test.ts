@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
@@ -113,4 +113,29 @@ it("surfaces conflictAdvisories in PluginInstallTransactionManager and protects 
 	);
 	expect(await readFile(join(skillsRoot, "custom_tool", "SKILL.md"), "utf8")).toBe("# User custom_tool\n");
 	expect(tx.store.read().componentOwners["skill:custom-tool"]?.managedByDrone).toBe(false);
+});
+
+it("detects symlinked skills as conflicts without following them and ignores empty slugs", async ({
+	onTestFinished,
+}) => {
+	const root = await mkdtemp(join(tmpdir(), "drone-conflict-sym-"));
+	const skillsRoot = join(root, "skills");
+	const extTarget = join(root, "ext-skill");
+	await mkdir(skillsRoot, { recursive: true });
+	await mkdir(extTarget, { recursive: true });
+	await symlink(
+		extTarget,
+		join(skillsRoot, "clinvar_database"),
+		process.platform === "win32" ? "junction" : undefined,
+	);
+	onTestFinished(() => rm(root, { recursive: true, force: true }));
+
+	expect(detectSkillInstallConflict({ slug: "---", skillsRoot })).toBeUndefined();
+	const adv = detectSkillInstallConflict({ slug: "clinvar-database", skillsRoot });
+	expect(adv).toMatchObject({
+		existingId: "clinvar_database",
+		existingOwner: "symlink",
+		canonicalSlug: "clinvar-database",
+		recommendedAction: "keep_authoritative",
+	});
 });

@@ -299,7 +299,7 @@ function assertPlainRecord(raw: unknown, allowedKeys: readonly string[]): Record
 }
 function parseIdList(raw: unknown, req: boolean): readonly string[] | undefined {
 	if (raw === undefined && !req) return undefined;
-	if (!Array.isArray(raw) || (req && !raw.length) || raw.some((v) => typeof v !== "string" || !v.trim()))
+	if (!Array.isArray(raw) || !raw.length || raw.some((v) => typeof v !== "string" || !v.trim()))
 		throw new NshHostError("INVALID_ARGS", "itemIds must be a non-empty string array");
 	return raw.map((v: string) => v.trim());
 }

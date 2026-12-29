@@ -163,6 +163,7 @@ it("serves verified local pdfjs-dist v6+ assets and blocks path traversal and sy
 	for (const badPath of [
 		"/_assets/pdfjs/../package.json",
 		"/_assets/pdfjs/%2e%2e%2fpackage.json",
+		"/_assets/pdfjs/%20pdf.min.mjs",
 		"/_assets/pdfjs/sub/pdf.min.mjs",
 		"/_assets/pdfjs/..%5cpdf.min.mjs",
 		"/_assets/pdfjs/unknown.mjs",
@@ -270,6 +271,25 @@ it("Citations Viewer: validates reference PDF upload magic/refId and never auto-
 
 	expect((await upload("ref2", "NOT_A_PDF")).status).toBe(400);
 	expect((await upload("../escape", "%PDF-1.7\n")).status).toBe(400);
+	// Reject prototype pollution body on /api/mutate and invalid base64 on upload
+	expect(
+		(
+			await fetch(`${session.origin}/api/mutate`, {
+				method: "POST",
+				headers: session.headers,
+				body: '{"__proto__":{"polluted":true},"action":"set_tab","tab":"CLAIMS"}',
+			})
+		).status,
+	).toBe(400);
+	expect(
+		(
+			await fetch(`${session.origin}/api/upload-reference-pdf`, {
+				method: "POST",
+				headers: session.headers,
+				body: JSON.stringify({ refId: "ref2", dataBase64: "!!!not-base64!!!" }),
+			})
+		).status,
+	).toBe(400);
 	const okUp = await upload("ref2", "%PDF-1.7\n%ok\n");
 	expect(okUp.status).toBe(200);
 	const upJson = (await okUp.json()) as { data: { trigger: string; artifactUrl: string } };
@@ -322,6 +342,8 @@ it("Dataset Viewer: inspects PDF [0,1] bbox + figure box, XML, CSV table_locator
 
 	const pdfProv = await inspect("row-1", "ic50");
 	expect(pdfProv).toMatchObject({ kind: "pdf", verified: true });
+	const protoProv = await inspect("row-1", "toString");
+	expect((protoProv as { value?: unknown }).value).toBeUndefined();
 	expect(pdfProv.boxes).toContainEqual([0.3, 0.2, 0.45, 0.24]);
 	expect(pdfProv.figureBoxes).toContainEqual([0.15, 0.4, 0.85, 0.7]);
 	expect(

@@ -2,8 +2,10 @@ import { realpathSync } from "node:fs";
 import { createInterface } from "node:readline";
 import type { Readable, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
-import { isLoopbackHttpUrl } from "../../nsh-host/handlers/settings-guards";
+import { hasControlChar } from "@gyoungwe/drone-contracts";
+import { isLoopbackHttpUrl, sanitizeSecretText } from "../../nsh-host/handlers/settings-guards";
 import type { SidecarSupervisor } from "../supervisor";
+import { parseSafeJson } from "./citations-file-loader";
 import * as mcp from "./viewer-mcp";
 
 type Rec = Record<string, unknown>;
@@ -27,7 +29,9 @@ const mkRes = (ok: boolean, data: unknown, error?: string): mcp.ViewerMcpToolRes
 	content: [{ type: "text", text: JSON.stringify(data) }],
 });
 export function parseViewerCliArg(argv: readonly string[]): StdioViewerKind {
-	const raw = argv.find((a) => a.startsWith("--viewer="))?.slice(9) ?? argv[argv.indexOf("--viewer") + 1];
+	const flagIdx = argv.indexOf("--viewer");
+	const raw =
+		argv.find((a) => a.startsWith("--viewer="))?.slice(9) ?? (flagIdx >= 0 ? argv[flagIdx + 1] : undefined);
 	if (raw === "citations" || raw === "dataset") return raw;
 	throw new Error(`Invalid or missing --viewer argument: ${raw ?? "(none)"}`);
 }
@@ -47,32 +51,50 @@ export function createSupervisorBridgeInvoker(
 }
 export function createLoopbackProxyInvoker(cfg: ProxyCfg): ViewerBridgeInvoker {
 	const url = new URL(cfg.baseUrl);
-	if (!isLoopbackHttpUrl(cfg.baseUrl, url)) throw new Error("Sidecar bridge URL must be loopback http");
+	if (url.protocol !== "http:" || url.username || url.password || !isLoopbackHttpUrl(cfg.baseUrl, url)) {
+		throw new Error("Sidecar bridge URL must be loopback http");
+	}
+	const badToken =
+		!cfg.csrfToken?.trim() ||
+		!cfg.instanceId?.trim() ||
+		hasControlChar(cfg.csrfToken, { includeLineSeparators: true }) ||
+		hasControlChar(cfg.instanceId, { includeLineSeparators: true });
+	if (badToken) throw new Error("Invalid sidecar CSRF token or instanceId");
 	const { origin } = url;
 	const base = Object.assign(
 		{ Origin: origin, "Sec-Fetch-Site": "same-origin" },
 		{ "X-Drone-CSRF": cfg.csrfToken, "X-Drone-Instance": cfg.instanceId },
 	);
 	let cookie = cfg.cookie ?? "";
+	const scrub = (msg: string) =>
+		sanitizeSecretText(msg, "Sidecar bridge request failed", [
+			cfg.csrfToken,
+			cfg.bootstrapTicket ?? "",
+			cookie,
+		]);
 	return async (tool, args) => {
-		if (!cookie) {
-			if (!cfg.bootstrapTicket) throw new Error("Missing bootstrap ticket or session cookie");
-			const headers = { ...base, "Content-Type": "application/json" };
-			const body = JSON.stringify({ ticket: cfg.bootstrapTicket, csrfToken: cfg.csrfToken });
-			const s = await fetch(`${origin}/api/session`, { method: "POST", headers, body });
-			cookie = s.ok ? ((s.headers.get("set-cookie") ?? "").split(";")[0] ?? "") : "";
-			if (!cookie) throw new Error(`Sidecar session exchange failed (${s.status})`);
+		try {
+			if (!cookie) {
+				if (!cfg.bootstrapTicket) throw new Error("Missing bootstrap ticket or session cookie");
+				const headers = { ...base, "Content-Type": "application/json" };
+				const body = JSON.stringify({ ticket: cfg.bootstrapTicket, csrfToken: cfg.csrfToken });
+				const s = await fetch(`${origin}/api/session`, { method: "POST", headers, body, redirect: "error" });
+				cookie = s.ok ? ((s.headers.get("set-cookie") ?? "").split(";")[0] ?? "") : "";
+				if (!cookie) throw new Error(`Sidecar session exchange failed (${s.status})`);
+			}
+			const rd = tool === "get_state" || tool === "get_progress";
+			const headers = rd
+				? { ...base, Cookie: cookie }
+				: { ...base, Cookie: cookie, "Content-Type": "application/json" };
+			const body = rd ? undefined : JSON.stringify({ action: tool, ...args });
+			const init = { method: rd ? "GET" : "POST", headers, body, redirect: "error" as const };
+			const r = await fetch(`${origin}${rd ? "/api/state" : "/api/mutate"}`, init);
+			const j = (await r.json().catch(() => ({ error: `HTTP ${r.status}` }))) as Rec;
+			const data = rd ? (tool === "get_progress" ? j.progress : j) : r.ok ? j.data : j;
+			return mkRes(r.ok, data, r.ok ? undefined : scrub(String(j.error ?? `HTTP ${r.status}`)));
+		} catch (err) {
+			throw new Error(scrub(err instanceof Error ? err.message : String(err)));
 		}
-		const rd = tool === "get_state" || tool === "get_progress";
-		const headers = rd
-			? { ...base, Cookie: cookie }
-			: { ...base, Cookie: cookie, "Content-Type": "application/json" };
-		const body = rd ? undefined : JSON.stringify({ action: tool, ...args });
-		const init = { method: rd ? "GET" : "POST", headers, body };
-		const r = await fetch(`${origin}${rd ? "/api/state" : "/api/mutate"}`, init);
-		const j = (await r.json()) as Rec;
-		const data = rd ? (tool === "get_progress" ? j.progress : j) : r.ok ? j.data : j;
-		return mkRes(r.ok, data, r.ok ? undefined : String(j.error ?? `HTTP ${r.status}`));
 	};
 }
 export function createViewersMcpHandler(opts: { viewer: StdioViewerKind; invoke: ViewerBridgeInvoker }) {
@@ -125,12 +147,24 @@ export function runViewersMcpStdio(opts: {
 	rl.on("line", (line) => {
 		if (!line.trim()) return;
 		chain = chain.then(async () => {
+			let parsed: unknown;
 			try {
-				const res = await handle(JSON.parse(line) as JsonRpcRequest);
-				if (res) out.write(`${JSON.stringify(res)}\n`);
+				parsed = parseSafeJson(line, "jsonrpc");
 			} catch {
 				out.write(`${JSON.stringify(rpc(null, undefined, { code: -32700, message: "Parse error" }))}\n`);
+				return;
 			}
+			if (
+				!parsed ||
+				typeof parsed !== "object" ||
+				Array.isArray(parsed) ||
+				typeof (parsed as Rec).method !== "string"
+			) {
+				out.write(`${JSON.stringify(rpc(null, undefined, { code: -32600, message: "Invalid Request" }))}\n`);
+				return;
+			}
+			const res = await handle(parsed as JsonRpcRequest);
+			if (res) out.write(`${JSON.stringify(res)}\n`);
 		});
 	});
 	return new Promise<void>((resolve) => rl.once("close", () => void chain.finally(resolve)));

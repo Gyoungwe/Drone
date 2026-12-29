@@ -22,7 +22,7 @@ const DATASET_SCRIPT_BODY = `
   var titleEl=document.getElementById('viewer-title');
   var metaEl=document.getElementById('viewer-meta');
   var state=null,activeTab='table',searchQuery='',onlyAttention=false;
-  var sortSpecs=[],hiddenCols={},colOrder=[],filterCol='',filterMode='text',filterVal='',filterMin='',filterMax='';
+  var sortSpecs=[],hiddenCols=Object.create(null),colOrder=[],filterCol='',filterMode='text',filterVal='',filterMin='',filterMax='';
   var pageSize=50,currentPage=1,showColMgr=false;
   var editingRowId='',editBaseRevision=0,draft=null,conflictMsg='',shell=null,provState=null,provMode='pdf';
   function el(tag,cls,txt){var n=document.createElement(tag);if(cls)n.className=cls;if(txt!==undefined)n.textContent=String(txt);return n;}

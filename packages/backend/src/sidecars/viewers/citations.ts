@@ -1,3 +1,4 @@
+import { isPrototypeKey } from "../../nsh-host/handlers/settings-guards";
 import type { StructuredReviewPayload } from "../preload-bridge";
 import * as fl from "./citations-file-loader";
 import * as vs from "./viewer-state";
@@ -165,7 +166,9 @@ function normInlineRefs(raw: readonly Partial<CitationReferenceItem>[] | undefin
 		const discrepancies = rawDisc.map((d: unknown) => s(d, 300)).filter(Boolean);
 		const finding = it.finding ?? fl.computeReferenceFinding({ title, doi, status: status.toUpperCase() });
 		const [authors, year] = [s(it.authors, 300) || undefined, s(it.year, 16) || undefined];
-		const b1 = { key: s(it.key, 128) || `ref-${i + 1}`, title, doi, status, discrepancies };
+		const rawKey = s(it.key, 128);
+		const key = rawKey && !isPrototypeKey(rawKey) ? rawKey : `ref-${i + 1}`;
+		const b1 = { key, title, doi, status, discrepancies };
 		return Object.assign(b1, { authors, year, finding });
 	});
 }
@@ -199,7 +202,11 @@ export class CitationsViewerEngine {
 		const artifactId = art && /^[A-Za-z0-9_.-]{1,64}$/u.test(art) && !art.includes("..") ? art : undefined;
 		const manuscriptTitle = s(payload.manuscriptTitle, 200) || undefined;
 		if (typeof payload.extractionPath === "string" && payload.extractionPath.trim()) {
-			st.artifactDir = payload.artifactDir ?? st.artifactDir;
+			const safeArtDir =
+				payload.artifactDir !== undefined
+					? fl.resolveSafeArtifactDirSync(this.scope.projectCwd, payload.artifactDir)
+					: st.artifactDir;
+			st.artifactDir = safeArtDir;
 			const sc = { projectCwd: this.scope.projectCwd, artifactDir: st.artifactDir };
 			const d = fl.loadCitationsAuditFromDisk({ ...payload, extractionPath: payload.extractionPath }, sc);
 			const m1 = { title: d.title, manuscriptName: d.manuscriptName, manuscriptTitle, artifactId };
@@ -247,10 +254,11 @@ export class CitationsViewerEngine {
 		caller?: Caller,
 	): CitationsViewerState {
 		this.check(caller, "review mark");
+		if (isPrototypeKey(input.key)) throw new Error(`Invalid review key: ${input.key}`);
 		const reviewedAt = new Date().toISOString();
 		if (input.kind === "reference") {
 			const r = this.st.references.find((x) => x.key === input.key);
-			if (!r) throw new Error(`Unknown reference key: ${input.key}`);
+			if (!r || isPrototypeKey(r.key)) throw new Error(`Unknown reference key: ${input.key}`);
 			const defF = fl.computeReferenceFinding({ title: r.title, doi: r.doi, status: r.status.toUpperCase() });
 			if (input.reviewed) this.st.reviewed.references[r.key] = { finding: r.finding ?? defF, reviewedAt };
 			else delete this.st.reviewed.references[r.key];
@@ -258,6 +266,7 @@ export class CitationsViewerEngine {
 			const c = this.st.claims.find((x) => x.attributedKey === input.key || x.id === input.key);
 			if (!c) throw new Error(`Unknown claim key: ${input.key}`);
 			const rk = c.attributedKey ?? fl.computeClaimReviewKey(c.snippet, c.claimText);
+			if (isPrototypeKey(rk)) throw new Error(`Invalid review key: ${rk}`);
 			const fb = c.referenceVerdicts
 				? fl.computeClaimFinding(c.referenceVerdicts)
 				: `${c.citationKey} ${c.verdict.toUpperCase()}`;

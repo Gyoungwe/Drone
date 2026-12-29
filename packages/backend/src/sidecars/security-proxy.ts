@@ -7,6 +7,7 @@ import { type ApprovedCdnOrigin, buildSecurityHeaders, generateCspNonce } from "
 import { type ExternalSidecarServerInfo, proxyExternalSidecarRequest } from "./external-runner";
 import * as pb from "./preload-bridge";
 import { type BootstrapTicketPayload, SessionTicketStore, timingSafeEqualUtf8 } from "./session-ticket";
+import { parseSafeJson } from "./viewers/citations-file-loader";
 import { OFFLINE_PDFJS_ROUTE_PREFIX, tryServeOfflinePdfjsRoute } from "./viewers/offline-pdfjs-assets";
 import { renderBootstrapHtml, renderViewerHtml } from "./viewers/viewer-html";
 import type { ViewerStateEvent } from "./viewers/viewer-state";
@@ -67,7 +68,7 @@ async function readJson(req: IncomingMessage, max = MAX_JSON_BYTES): Promise<Rec
 	const text = (await readBuf(req, max)).toString("utf8").trim();
 	if (!text) return {};
 	try {
-		const parsed: unknown = JSON.parse(text);
+		const parsed = parseSafeJson(text, "body");
 		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("not-obj");
 		return parsed as Record<string, unknown>;
 	} catch {

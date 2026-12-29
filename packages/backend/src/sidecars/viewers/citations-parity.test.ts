@@ -272,4 +272,42 @@ it("enforces path traversal, symlink escape, control-char, prototype-pollution, 
 		}).ok,
 	).toBe(false);
 	expect(() => readBoundedFileSync(path.join(root, "big.txt"), 64)).toThrow(/exceeds/u);
+
+	// Reject arbitrary artifactDir outside projectCwd (absolute, traversal, or symlink)
+	expect(
+		dispatchCitationsMcpTool(engine, "load_audit", {
+			extractionPath: "secret.json",
+			artifactDir: outside,
+		}).ok,
+	).toBe(false);
+	expect(
+		dispatchCitationsMcpTool(engine, "load_audit", {
+			extractionPath: "secret.json",
+			artifactDir: "linkdir",
+		}).ok,
+	).toBe(false);
+	expect(
+		dispatchCitationsMcpTool(engine, "load_audit", {
+			extractionPath: "secret.json",
+			artifactDir: "../",
+		}).ok,
+	).toBe(false);
+
+	// Permit valid in-project artifactDir and sanitize prototype-key reference IDs
+	const artDir = path.join(root, "artifacts");
+	fs.mkdirSync(artDir, { recursive: true });
+	fs.writeFileSync(
+		path.join(artDir, "in-proj.json"),
+		JSON.stringify({ references: [{ id: "toString", title: "Safe Title" }], citations: [] }),
+	);
+	expect(
+		dispatchCitationsMcpTool(engine, "load_audit", {
+			extractionPath: "in-proj.json",
+			artifactDir: artDir,
+		}).ok,
+	).toBe(true);
+	expect(engine.getState().references[0]?.key).toBe("ref-1");
+	expect(() => engine.setReviewed({ kind: "reference", key: "__proto__", reviewed: true })).toThrow(
+		/Invalid review key/u,
+	);
 });

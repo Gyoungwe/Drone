@@ -1,5 +1,6 @@
 import { isPrototypeKey } from "../../nsh-host/handlers/settings-guards";
 import type { StructuredReviewPayload } from "../preload-bridge";
+import { resolveSafeArtifactDirSync } from "./citations-file-loader";
 import * as dl from "./dataset-file-loader";
 import { buildDatasetLivePipeline, type DatasetLiveSummary } from "./dataset-live-pipeline";
 import { buildSafeXlsx } from "./dataset-xlsx-export";
@@ -226,7 +227,11 @@ export class CuratedDatasetViewerEngine {
 		if (!hasDisk && !input.rows && !input.columns && !input.runId && !input.title)
 			throw new Error("open_run requires dataFile, dataFiles, or inputsFile");
 		const now = new Date().toISOString();
-		const next = emptyRun(input.artifactDir ?? this.st.artifactDir);
+		const safeArtDir =
+			input.artifactDir !== undefined
+				? resolveSafeArtifactDirSync(this.scope.projectCwd, input.artifactDir)
+				: this.st.artifactDir;
+		const next = emptyRun(safeArtDir);
 		const dataFile = input.dataFile?.trim() || undefined;
 		const dataFiles = (input.dataFiles ?? []).map((x) => x.trim()).filter(Boolean);
 		const runId = s(input.runId, 64) || `run-${Date.now()}`;

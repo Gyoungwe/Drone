@@ -152,10 +152,68 @@ it("red-team: blocks tampered archiveId, checksum corruption, restore conflicts,
 	await writeFile(res.manifestPath, mfRaw);
 
 	// Ensure redundancy-archive.ts source never calls rm( or rm -rf
-	const source = await readFile(
-		join(process.cwd(), "packages/backend/src/plugins/redundancy-archive.ts"),
-		"utf8",
-	);
+	const source = await readFile(new URL("./redundancy-archive.ts", import.meta.url), "utf8");
 	expect(source).not.toMatch(/\brm\s*\(|rm\s+-rf/u);
 	expect(existsSync(root)).toBe(true);
+});
+
+it("red-team: blocks prefix-swapped protected IDs, control chars, non-items/overlapping manifests, and empty restore itemIds", async ({
+	onTestFinished,
+}) => {
+	const { agentDir, skillsRoot } = await setupArchiveEnv(onTestFinished);
+	await seedSkill(join(skillsRoot, "ppt-master"), { "SKILL.md": "# User\n" });
+	await seedSkill(join(skillsRoot, "alphagenome_single_variant_analysis"), {
+		"SKILL.md": "# Old\n",
+		".drone-source.json": JSON.stringify({ version: 1, sourceUrl: "https://example.org" }),
+	});
+
+	await expect(archiveRedundant(agentDir, ["skill:ppt-master"])).rejects.toMatchObject({
+		code: "PROTECTED_ITEM",
+	});
+	await expect(archiveRedundant(agentDir, ["skill:foo\nbar"])).rejects.toMatchObject({
+		code: "INVALID_PATH",
+	});
+
+	const res = await archiveRedundant(agentDir, ["skill:alphagenome_single_variant_analysis"]);
+	await expect(restoreArchive(agentDir, res.archiveId, [])).rejects.toMatchObject({ code: "INVALID_ARGS" });
+
+	const mfRaw = await readFile(res.manifestPath, "utf8");
+	const noItemsPrefix = JSON.parse(mfRaw);
+	noItemsPrefix.entries[0].archivedRelativePath = "manifest.json";
+	await writeFile(res.manifestPath, JSON.stringify(noItemsPrefix));
+	await expect(restoreArchive(agentDir, res.archiveId)).rejects.toMatchObject({ code: "INVALID_PATH" });
+
+	const overlapping = JSON.parse(mfRaw);
+	overlapping.entries.push({
+		...overlapping.entries[0],
+		id: "skill:alphagenome_single_variant_analysis/sub",
+		archivedRelativePath: "items/alphagenome_single_variant_analysis/sub",
+	});
+	await writeFile(res.manifestPath, JSON.stringify(overlapping));
+	await expect(restoreArchive(agentDir, res.archiveId)).rejects.toMatchObject({ code: "INVALID_PATH" });
+
+	const badSha = JSON.parse(mfRaw);
+	badSha.entries[0].sha256 = "not-a-sha";
+	await writeFile(res.manifestPath, JSON.stringify(badSha));
+	await expect(restoreArchive(agentDir, res.archiveId)).rejects.toMatchObject({ code: "CORRUPT_ARCHIVE" });
+	await writeFile(res.manifestPath, mfRaw);
+});
+
+it("F4: refuses archiving a legacy research pack that contains a nested protected symlink", async ({
+	onTestFinished,
+}) => {
+	const { root, agentDir, skillsRoot } = await setupArchiveEnv(onTestFinished);
+	const packDir = join(skillsRoot, "research-packs/bioskills");
+	await seedSkill(join(packDir, "clinvar-lookup"), { "SKILL.md": "# ClinVar\n" });
+	const extTarget = join(root, "protected-external");
+	await mkdir(extTarget, { recursive: true });
+	await writeFile(join(extTarget, "keep.txt"), "safe");
+	const nestedLink = join(packDir, "nested-protected-link");
+	await symlink(extTarget, nestedLink, process.platform === "win32" ? "junction" : undefined);
+
+	await expect(archiveRedundant(agentDir, ["pack:research-packs/bioskills"])).rejects.toMatchObject({
+		code: "PROTECTED_ITEM",
+	});
+	expect(existsSync(nestedLink)).toBe(true);
+	expect(existsSync(join(extTarget, "keep.txt"))).toBe(true);
 });

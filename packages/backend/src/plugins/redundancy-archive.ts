@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { lstatSync, readdirSync, readFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync } from "node:fs";
 import { copyFile, mkdir, realpath, rename, rmdir, unlink } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { atomicWriteFileSync } from "../atomic-write";
@@ -9,7 +9,10 @@ import { NshHostError } from "../nsh-host/types";
 import { auditRedundancy, type RedundancyClassification } from "./redundancy-auditor";
 
 const ID_RE = /^dedup-\d{8}-\d{6}(?:-[a-z0-9]{1,8})?$/u;
-const BAD_RE = /(?:^|\/)\.\.(?:\/|$)|\\|\0/u;
+const SHA256_RE = /^[0-9a-f]{64}$/u;
+// biome-ignore lint/suspicious/noControlCharactersInRegex: reject path traversal, backslashes, and control characters
+const BAD_RE = /(?:^|\/)\.\.(?:\/|$)|\\|[\u0000-\u001f\u007f]/u;
+const SAFE_READ_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
 const stat = (p: string) => lstatSync(p, { throwIfNoEntry: false });
 const fail = (c: string, m: string): never => {
 	throw new NshHostError(c, m);
@@ -36,15 +39,44 @@ export async function assertRealpathUnder(target: string, root: string): Promise
 	const rel = relative(rr, rt);
 	return !rel || rel.startsWith("..") || isAbsolute(rel) ? fail("INVALID_PATH", `Escapes: ${target}`) : rt;
 }
+function readRegularNoFollow(filePath: string): Buffer {
+	const fd = openSync(filePath, SAFE_READ_FLAGS);
+	try {
+		if (!fstatSync(fd).isFile()) fail("INVALID_PATH", `Refused non-regular file: ${filePath}`);
+		return readFileSync(fd);
+	} finally {
+		closeSync(fd);
+	}
+}
 function dirSha256(dir: string): string {
 	const h = createHash("sha256");
 	for (const r of readdirSync(dir, { recursive: true, encoding: "utf8" }).sort()) {
 		const [full, norm, st] = [join(dir, r), r.replaceAll("\\", "/"), lstatSync(join(dir, r))];
-		if (st.isSymbolicLink()) fail("INVALID_PATH", `Refused symlink: ${norm}`);
+		if (st.isSymbolicLink() || (!st.isDirectory() && !st.isFile()))
+			fail("INVALID_PATH", `Refused unsafe entry: ${norm}`);
 		h.update(st.isDirectory() ? `D:${norm}\n` : `F:${norm}:${st.size}\n`);
-		if (st.isFile()) h.update(readFileSync(full));
+		if (st.isFile()) h.update(readRegularNoFollow(full));
 	}
 	return h.digest("hex");
+}
+async function copyTreeNoFollow(src: string, dest: string): Promise<void> {
+	await mkdir(dest, { recursive: true, mode: 0o700 });
+	for (const n of readdirSync(src)) {
+		const [s, d, st] = [join(src, n), join(dest, n), lstatSync(join(src, n))];
+		if (st.isSymbolicLink() || (!st.isDirectory() && !st.isFile()))
+			fail("INVALID_PATH", `Refused unsafe entry: ${n}`);
+		await (st.isDirectory() ? copyTreeNoFollow(s, d) : copyFile(s, d, constants.COPYFILE_EXCL));
+	}
+}
+async function removeTreeNoFollow(dir: string): Promise<void> {
+	const rootSt = stat(dir);
+	if (!rootSt || rootSt.isSymbolicLink() || !rootSt.isDirectory()) return;
+	for (const n of readdirSync(dir)) {
+		const [p, st] = [join(dir, n), lstatSync(join(dir, n))];
+		if (st.isSymbolicLink() || !st.isDirectory()) await unlink(p);
+		else await removeTreeNoFollow(p);
+	}
+	await rmdir(dir);
 }
 async function moveDir(src: string, dest: string): Promise<void> {
 	await mkdir(dirname(dest), { recursive: true, mode: 0o700 });
@@ -52,21 +84,43 @@ async function moveDir(src: string, dest: string): Promise<void> {
 		await rename(src, dest);
 	} catch (e) {
 		if ((e as NodeJS.ErrnoException)?.code !== "EXDEV") throw e;
-		await mkdir(dest, { recursive: true, mode: 0o700 });
-		for (const n of readdirSync(src)) {
-			const [s, d, st] = [join(src, n), join(dest, n), lstatSync(join(src, n))];
-			if (st.isSymbolicLink()) fail("INVALID_PATH", `Refused symlink: ${n}`);
-			await (st.isDirectory() ? moveDir(s, d) : copyFile(s, d).then(() => unlink(s)));
+		const expectedHash = dirSha256(src);
+		try {
+			await copyTreeNoFollow(src, dest);
+			if (dirSha256(dest) !== expectedHash) fail("INTEGRITY_MISMATCH", "Cross-device copy checksum mismatch");
+		} catch (copyErr) {
+			await removeTreeNoFollow(dest).catch(() => undefined);
+			throw copyErr;
 		}
-		await rmdir(src);
+		await removeTreeNoFollow(src);
 	}
 }
-function readManifest(dir: string, id: string): Manifest | null {
+const hasOverlap = (rels: readonly string[]) =>
+	rels.some((a, i) => rels.some((b, j) => i !== j && (a === b || a.startsWith(`${b}/`))));
+function isEntryShape(e: unknown): e is ArchiveManifestEntry {
+	if (!e || typeof e !== "object" || Array.isArray(e)) return false;
+	const r = e as Record<string, unknown>;
+	if (typeof r.id !== "string" || !r.id.trim() || typeof r.archivedRelativePath !== "string") return false;
+	if (typeof r.sha256 !== "string" || !SHA256_RE.test(r.sha256)) return false;
+	return typeof r.sizeBytes === "number" && Number.isFinite(r.sizeBytes) && r.sizeBytes >= 0;
+}
+function isSafeEntryPath(e: ArchiveManifestEntry): boolean {
+	if (BAD_RE.test(e.id) || isAbsolute(e.id) || !e.archivedRelativePath.startsWith("items/")) return false;
+	return !badRel(e.archivedRelativePath) && !badRel(e.archivedRelativePath.slice(6));
+}
+function readManifest(dir: string, id: string, strictPaths = false): Manifest | null {
 	const p = join(dir, "manifest.json");
 	if (!stat(p)?.isFile() || stat(p)?.isSymbolicLink()) return null;
 	try {
-		const m = safeJsonParse<Manifest>(readFileSync(p, "utf8"));
-		return m.schemaVersion === 1 && Array.isArray(m.entries) && m.archiveId === id ? m : null;
+		const m = safeJsonParse<Manifest>(readRegularNoFollow(p).toString("utf8"));
+		if (m.schemaVersion !== 1 || !Array.isArray(m.entries) || m.archiveId !== id) return null;
+		const seenIds = new Set<string>();
+		for (const e of m.entries) {
+			if (!isEntryShape(e) || seenIds.has(e.id)) return null;
+			if (strictPaths && !isSafeEntryPath(e)) return null;
+			seenIds.add(e.id);
+		}
+		return strictPaths && hasOverlap(m.entries.map((e) => e.archivedRelativePath.slice(6))) ? null : m;
 	} catch {
 		return null;
 	}
@@ -76,20 +130,26 @@ export async function archiveRedundant(agentDir: string, itemIds: readonly strin
 	const { archivableItems, protectedItems } = auditRedundancy(agentDir);
 	const arch = new Map(archivableItems.map((i) => [i.id, i]));
 	const prot = new Set(protectedItems.flatMap((i) => [i.id, i.name, i.relativePath ?? ""]));
+	const protRels = protectedItems.map((i) => i.relativePath).filter((r): r is string => Boolean(r));
 	const selected = [...new Set(itemIds)].map((id) => {
 		if (typeof id !== "string" || !id.trim() || BAD_RE.test(id) || isAbsolute(id)) fail("INVALID_PATH", id);
-		if (prot.has(id) || id.startsWith("protected:") || id.startsWith("symlink:")) fail("PROTECTED_ITEM", id);
+		const stripped = id.replace(/^(?:skill|pack|mcp):/u, "");
+		if (prot.has(id) || prot.has(stripped) || id.startsWith("protected:") || id.startsWith("symlink:"))
+			fail("PROTECTED_ITEM", id);
 		const it = arch.get(id);
-		return it?.archivable && it.relativePath && !badRel(it.relativePath) ? it : fail("NOT_ARCHIVABLE", id);
+		if (!it?.archivable || !it.relativePath || badRel(it.relativePath)) return fail("NOT_ARCHIVABLE", id);
+		const rel = it.relativePath;
+		if (protRels.some((p) => p === rel || p.startsWith(`${rel}/`))) return fail("PROTECTED_ITEM", id);
+		return it;
 	});
 	const rels = selected.map((i) => i.relativePath ?? "");
-	if (rels.some((a) => rels.some((b) => b !== a && a.startsWith(`${b}/`)))) fail("INVALID_ARGS", "Overlap");
+	if (hasOverlap(rels)) fail("INVALID_ARGS", "Overlap");
 	const [skillsRoot, archRoot] = [resolve(agentDir, "skills"), resolve(agentDir, "drone", "archive")];
 	await mkdir(archRoot, { recursive: true, mode: 0o700 });
 	await Promise.all([assertNoSymlinkAncestors(skillsRoot), assertNoSymlinkAncestors(archRoot)]);
 	const timestamp = new Date().toISOString();
 	const base = `dedup-${timestamp.replaceAll(/[-:]/gu, "").replace("T", "-").slice(0, 15)}`;
-	const archiveId = stat(join(archRoot, base)) ? `${base}-${randomBytes(2).toString("hex")}` : base;
+	const archiveId = stat(join(archRoot, base)) ? `${base}-${randomBytes(4).toString("hex")}` : base;
 	const archiveDir = join(archRoot, archiveId);
 	const plan: Array<[(typeof selected)[0], string, string, string]> = [];
 	for (const it of selected) {
@@ -118,6 +178,12 @@ export async function archiveRedundant(agentDir: string, itemIds: readonly strin
 }
 export async function restoreArchive(agentDir: string, archiveId: string, itemIds?: readonly string[]) {
 	if (typeof archiveId !== "string" || !ID_RE.test(archiveId)) fail("INVALID_ARGS", `Bad id: ${archiveId}`);
+	if (itemIds !== undefined) {
+		if (!Array.isArray(itemIds) || !itemIds.length) fail("INVALID_ARGS", "itemIds must be non-empty");
+		for (const id of itemIds) {
+			if (typeof id !== "string" || !id.trim() || BAD_RE.test(id) || isAbsolute(id)) fail("INVALID_PATH", id);
+		}
+	}
 	const [skillsRoot, archRoot] = [resolve(agentDir, "skills"), resolve(agentDir, "drone", "archive")];
 	const archiveDir = resolve(archRoot, archiveId);
 	if (!stat(archiveDir)?.isDirectory()) fail("NOT_FOUND", `Archive not found: ${archiveId}`);
@@ -128,17 +194,34 @@ export async function restoreArchive(agentDir: string, archiveId: string, itemId
 	if (!pending.length || (filter && pending.length !== filter.size)) fail("NOT_FOUND", "Items missing");
 	await mkdir(skillsRoot, { recursive: true, mode: 0o700 });
 	await assertNoSymlinkAncestors(skillsRoot);
+	const realSkillsRoot = await realpath(skillsRoot);
+	const itemsRoot = join(archiveDir, "items");
 	const plan: Array<[string, string, string]> = [];
+	const origRels: string[] = [];
 	for (const e of pending) {
-		const origRel = e.archivedRelativePath.replace(/^items\//u, "");
-		if (badRel(e.archivedRelativePath) || badRel(origRel)) fail("INVALID_PATH", e.id);
-		const [src, dest] = [resolve(archiveDir, e.archivedRelativePath), resolve(skillsRoot, origRel)];
-		await Promise.all([assertRealpathUnder(src, archiveDir), assertNoSymlinkAncestors(dest)]);
+		if (!isSafeEntryPath(e)) fail("INVALID_PATH", e.id);
+		const origRel = e.archivedRelativePath.slice(6);
+		origRels.push(origRel);
+		const [src, dest] = [resolve(archiveDir, e.archivedRelativePath), resolve(realSkillsRoot, origRel)];
+		const relDest = relative(realSkillsRoot, dest);
+		if (!relDest || relDest.startsWith("..") || isAbsolute(relDest)) fail("INVALID_PATH", e.id);
+		if (!stat(src)?.isDirectory() || stat(src)?.isSymbolicLink()) fail("INVALID_PATH", e.id);
+		await Promise.all([assertRealpathUnder(src, itemsRoot), assertNoSymlinkAncestors(dest)]);
 		if (stat(dest)) fail("RESTORE_CONFLICT", `Target exists: ${origRel}`);
 		if (dirSha256(src) !== e.sha256) fail("INTEGRITY_MISMATCH", `Checksum mismatch: ${e.id}`);
 		plan.push([e.id, src, dest]);
 	}
-	for (const [, s, d] of plan) await moveDir(s, d);
+	if (hasOverlap(origRels)) fail("INVALID_PATH", "Overlapping archive restore targets");
+	const moved: Array<[string, string]> = [];
+	try {
+		for (const [, s, d] of plan) {
+			await moveDir(s, d);
+			moved.push([s, d]);
+		}
+	} catch (err) {
+		for (const [s, d] of moved.reverse()) await moveDir(d, s).catch(() => undefined);
+		throw err;
+	}
 	const [restoredAt, ids] = [new Date().toISOString(), new Set(plan.map((p) => p[0]))];
 	const entries = mf.entries.map((e) => (ids.has(e.id) ? { ...e, restoredAt } : e));
 	save(join(archiveDir, "manifest.json"), { ...mf, entries });
@@ -150,7 +233,7 @@ export async function listArchives(agentDir: string) {
 	if (!stat(root)?.isDirectory() || stat(root)?.isSymbolicLink()) return [];
 	const rows = [];
 	for (const n of readdirSync(root).sort().reverse()) {
-		const m = ID_RE.test(n) ? readManifest(join(root, n), n) : null;
+		const m = ID_RE.test(n) ? readManifest(join(root, n), n, true) : null;
 		if (!m) continue;
 		const remainingCount = m.entries.filter((e) => !e.restoredAt).length;
 		const totalBytes = m.entries.reduce((s, e) => s + e.sizeBytes, 0);

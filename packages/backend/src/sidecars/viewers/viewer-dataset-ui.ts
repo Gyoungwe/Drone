@@ -1,4 +1,5 @@
 import { extname } from "node:path";
+import { isPrototypeKey } from "../../nsh-host/handlers/settings-guards";
 import { NshHostError } from "../../nsh-host/types";
 import type { ArtifactAccessRegistry } from "../artifact-access";
 import { parseSafeJson, readBoundedFileSync, resolveSafeViewerFileSync } from "./citations-file-loader";
@@ -101,8 +102,12 @@ export async function inspectDatasetProvenance(
 	];
 	const row = st.rows.find((r) => r.id === rowId);
 	if (!row) throw new NshHostError("NOT_FOUND", `Dataset row not found: ${rowId}`);
+	const safeField = field && !isPrototypeKey(field) ? field : "";
 	const dp = readRawDiskProvenance(projectCwd, st.run?.activeDataFile, rowId);
-	const fp = field && dp && isObj(dp.fields) && isObj(dp.fields[field]) ? (dp.fields[field] as Rec) : null;
+	const fp =
+		safeField && dp && isObj(dp.fields) && Object.hasOwn(dp.fields, safeField) && isObj(dp.fields[safeField])
+			? (dp.fields[safeField] as Rec)
+			: null;
 	const src = fp ?? dp;
 	const str = (k: string) =>
 		typeof src?.[k] === "string" ? (src[k] as string) : typeof dp?.[k] === "string" ? (dp[k] as string) : "";
@@ -133,7 +138,11 @@ export async function inspectDatasetProvenance(
 					: "text";
 	const loaded = await loadProvenanceSource(projectCwd, registry, filePath, initKind, tbl);
 	const verified = Boolean(boxes.length || figureBoxes.length || tbl?.cell_coordinates || fp || targetText);
-	const base = { rowId, field: field || undefined, value: field ? row.values[field] : undefined };
+	const base = {
+		rowId,
+		field: safeField || undefined,
+		value: safeField && Object.hasOwn(row.values, safeField) ? row.values[safeField] : undefined,
+	};
 	const meta = { filePath: filePath || undefined, locator: row.locator, pageNumber, boxes, figureBoxes };
 	return { ...base, ...meta, targetText, tableLocator: tbl, verified, ...loaded };
 }
@@ -241,7 +250,7 @@ export const DATASET_UI_HELPERS_JS = `
   }
   function renderPapersTab(host){
     host.textContent='';
-    var map={};
+    var map=Object.create(null);
     (state.rows||[]).forEach(function(r){
       var key=r.sourceLink||String((r.values&&(r.values.paper_id||r.values.doi||r.values.source))||'未归属论文');
       if(!map[key])map[key]={key:key,count:0,sampleRowId:r.id};

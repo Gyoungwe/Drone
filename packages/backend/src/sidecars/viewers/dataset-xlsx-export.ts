@@ -1,8 +1,9 @@
 import { crc32, deflateRawSync } from "node:zlib";
 
-const FORMULA_PREFIX_RE = /^[\s]*["]?[\s]*[=+\-@\t\r]/u;
+const FORMULA_PREFIX_RE = /^[\s\u200B-\u200D\uFEFF]*(?:"[\s\u200B-\u200D\uFEFF]*)*[=+\-@\t\r]/u;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: strip illegal XML 1.0 control characters
 const INVALID_XML_CTRL_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/gu;
+const LONE_SURROGATE_RE = /(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])/gu;
 
 export interface BuildSafeXlsxInput {
 	readonly columns: readonly string[];
@@ -11,8 +12,11 @@ export interface BuildSafeXlsxInput {
 	readonly sheetName?: string;
 }
 
+const stripInvalidXmlChars = (text: string): string =>
+	text.replaceAll(INVALID_XML_CTRL_RE, "").replaceAll(LONE_SURROGATE_RE, "");
+
 export function sanitizeExcelString(value: string): string {
-	const cleaned = value.replaceAll("\r\n", "\n").replaceAll(INVALID_XML_CTRL_RE, "");
+	const cleaned = stripInvalidXmlChars(value.replaceAll("\r\n", "\n"));
 	return FORMULA_PREFIX_RE.test(value) || FORMULA_PREFIX_RE.test(cleaned) ? `'${cleaned}` : cleaned;
 }
 
@@ -43,10 +47,13 @@ function renderCellXml(colIdx: number, rowNum: number, raw: unknown): string {
 }
 
 function buildWorksheetXml(input: BuildSafeXlsxInput): string {
-	const header = input.columns.map((c, i) => renderCellXml(i, 1, input.columnLabels?.[c] ?? c)).join("");
+	const labels = input.columnLabels;
+	const header = input.columns
+		.map((c, i) => renderCellXml(i, 1, labels && Object.hasOwn(labels, c) ? labels[c] : c))
+		.join("");
 	const body = input.rows.map(
 		(row, r) =>
-			`<row r="${r + 2}">${input.columns.map((c, i) => renderCellXml(i, r + 2, row[c])).join("")}</row>`,
+			`<row r="${r + 2}">${input.columns.map((c, i) => renderCellXml(i, r + 2, Object.hasOwn(row, c) ? row[c] : undefined)).join("")}</row>`,
 	);
 	return (
 		'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
@@ -101,12 +108,13 @@ function buildZipArchive(entries: ReadonlyArray<{ readonly name: string; readonl
 
 /** Zero-dependency standards-compliant OOXML `.xlsx` writer with formula-injection neutralization. */
 export function buildSafeXlsx(input: BuildSafeXlsxInput): Buffer {
-	const sheetName = escapeXml(
-		(input.sheetName ?? "Dataset")
+	const rawName =
+		stripInvalidXmlChars(input.sheetName ?? "Dataset")
 			.replaceAll(/[[\]:*?/\\]/gu, "_")
 			.trim()
-			.slice(0, 31) || "Dataset",
-	);
+			.replaceAll(/^'+|'+$/gu, "")
+			.slice(0, 31) || "Dataset";
+	const sheetName = escapeXml(/^history$/iu.test(rawName) ? "History_" : rawName);
 	const contentTypes =
 		'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
 		'<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>' +

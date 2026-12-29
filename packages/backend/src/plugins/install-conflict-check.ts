@@ -45,6 +45,8 @@ const stat = (p: string) => lstatSync(p, { throwIfNoEntry: false });
 const ownerOf = (id: string, root: string, owners: ComponentOwnersTable) => {
 	const r = Object.hasOwn(owners, `skill:${id}`) ? owners[`skill:${id}`] : undefined;
 	if (r) return r.managedByDrone && r.owners.length ? r.owners.join(",") : "user";
+	const st = stat(join(root, id));
+	if (st?.isSymbolicLink()) return "symlink";
 	return stat(join(root, id, DRONE_SOURCE_LOCK_FILENAME))?.isFile() ? "managed_skill" : "user";
 };
 
@@ -54,7 +56,7 @@ function listExisting(root: string, owners: ComponentOwnersTable): string[] {
 		for (const n of readdirSync(root)) {
 			if (n.startsWith(".") || n === "research-packs") continue;
 			const es = stat(resolve(root, n));
-			if (es && !es.isSymbolicLink() && es.isDirectory()) ids.add(n);
+			if (es && (es.isDirectory() || es.isSymbolicLink())) ids.add(n);
 		}
 	}
 	for (const r of Object.values(owners)) if (r.kind === "skill" && r.componentId) ids.add(r.componentId);
@@ -69,6 +71,7 @@ export function detectSkillInstallConflict(opts: {
 }): SkillConflictAdvisory | undefined {
 	const owners = opts.componentOwners ?? {};
 	const canonicalSlug = canonicalizeSkillSlug(opts.slug);
+	if (!canonicalSlug) return undefined;
 	const existing = listExisting(opts.skillsRoot, owners);
 	const hit = existing.find((id) => canonicalizeSkillSlug(id) === canonicalSlug);
 	const fam = hit ? undefined : findCapabilityFamily(opts.slug);

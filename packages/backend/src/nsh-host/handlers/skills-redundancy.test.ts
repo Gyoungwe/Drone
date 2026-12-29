@@ -106,6 +106,11 @@ it("exposes skills.auditRedundancy, skills.archiveRedundant, and skills.restoreA
 	expect(reloadMcpSessions).toHaveBeenCalledTimes(1);
 	expect(existsSync(join(skillsRoot, "alphagenome_single_variant_analysis"))).toBe(false);
 
+	// Empty itemIds array on restore must be rejected rather than restoring everything
+	await expect(
+		handlers["skills.restoreArchive"]?.({ archiveId: archived.archiveId, itemIds: [] }),
+	).rejects.toMatchObject({ code: "INVALID_ARGS" });
+
 	const restored = (await handlers["skills.restoreArchive"]?.({ archiveId: archived.archiveId })) as {
 		remainingCount: number;
 	};

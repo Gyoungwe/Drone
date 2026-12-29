@@ -38,20 +38,58 @@ export function assertSafeRelativeViewerPath(rawPath: string): string {
 	if (bad || p.split("/").includes("..")) throw new Error(`Forbidden viewer path: ${rawPath}`);
 	return p;
 }
+const hasSymlinkChainSync = (start: string, stopAt?: string): boolean => {
+	for (let cur = path.resolve(start); ; cur = path.dirname(cur)) {
+		const skip = process.platform === "darwin" && DARWIN_LINKS.has(cur);
+		if (!skip && fs.lstatSync(cur, { throwIfNoEntry: false })?.isSymbolicLink()) return true;
+		if ((stopAt && cur === stopAt) || path.dirname(cur) === cur) return false;
+	}
+};
+export function resolveSafeArtifactDirSync(
+	projectCwd: string | undefined,
+	rawArtifactDir: string | undefined,
+): string | undefined {
+	if (!rawArtifactDir?.trim()) return undefined;
+	const t = rawArtifactDir.trim();
+	if (t.length > 1024 || t.includes("\0") || hasControlChar(t, { includeLineSeparators: true })) {
+		throw new Error("Invalid artifactDir");
+	}
+	if (!projectCwd?.trim()) throw new Error("projectCwd is required when specifying artifactDir");
+	const resProj = path.resolve(projectCwd);
+	if (hasSymlinkChainSync(resProj)) throw new Error("Symlink forbidden in projectCwd");
+	const canonProj = fs.realpathSync(resProj);
+	sg.assertNotProtectedDir(canonProj);
+	const cand = path.resolve(canonProj, t);
+	if (hasSymlinkChainSync(cand)) throw new Error("Symlink forbidden in artifactDir");
+	const st = fs.lstatSync(cand, { throwIfNoEntry: false });
+	if (st) {
+		if (st.isSymbolicLink() || !st.isDirectory()) throw new Error("artifactDir must be a directory");
+		const canonArt = fs.realpathSync(cand);
+		sg.assertNotProtectedDir(canonArt);
+		if (!sg.isWithinDirectory(canonArt, canonProj))
+			throw new Error("Forbidden artifactDir outside projectCwd");
+		return canonArt;
+	}
+	let anc = path.dirname(cand);
+	while (!fs.existsSync(anc) && path.dirname(anc) !== anc) anc = path.dirname(anc);
+	const canonCand = path.resolve(fs.realpathSync(anc), path.relative(anc, cand));
+	if (!sg.isWithinDirectory(canonCand, canonProj))
+		throw new Error("Forbidden artifactDir outside projectCwd");
+	return canonCand;
+}
 export function resolveSafeViewerFileSync(roots: readonly string[], rawPath: string, opts?: SafeOpts) {
 	const normalizedPath = assertSafeRelativeViewerPath(rawPath);
 	const unique = [...new Set(roots.filter((r) => r.trim().length > 0))];
 	if (!unique.length) throw new Error("Workspace root is required to load viewer files");
 	for (const rawRoot of unique) {
-		const root = fs.realpathSync(path.resolve(rawRoot));
+		const resRoot = path.resolve(rawRoot);
+		if (!fs.existsSync(resRoot)) continue;
+		if (hasSymlinkChainSync(resRoot)) throw new Error(`Symlink forbidden in root: ${rawPath}`);
+		const root = fs.realpathSync(resRoot);
 		sg.assertNotProtectedDir(root);
 		const cand = path.resolve(root, normalizedPath);
 		if (!sg.isWithinDirectory(cand, root)) throw new Error(`Viewer path escapes root: ${rawPath}`);
-		for (let cur = cand; cur !== root && path.dirname(cur) !== cur; cur = path.dirname(cur)) {
-			const skip = process.platform === "darwin" && DARWIN_LINKS.has(cur);
-			const sym = !skip && fs.lstatSync(cur, { throwIfNoEntry: false })?.isSymbolicLink();
-			if (sym) throw new Error(`Symlink forbidden: ${rawPath}`);
-		}
+		if (hasSymlinkChainSync(cand, root)) throw new Error(`Symlink forbidden: ${rawPath}`);
 		const info = fs.lstatSync(cand, { throwIfNoEntry: false });
 		if (!info) continue;
 		if (info.isSymbolicLink() || !info.isFile()) throw new Error(`Viewer target must be file: ${rawPath}`);
@@ -64,7 +102,8 @@ export function resolveSafeViewerFileSync(roots: readonly string[], rawPath: str
 	throw new Error(`Viewer file not found: ${normalizedPath}`);
 }
 export function readBoundedFileSync(canonicalPath: string, maxBytes: number): Buffer {
-	const fd = fs.openSync(canonicalPath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+	const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0);
+	const fd = fs.openSync(canonicalPath, flags);
 	try {
 		const st = fs.fstatSync(fd);
 		if (!st.isFile() || st.size > maxBytes) throw new Error(`Viewer file invalid or exceeds ${maxBytes}B`);
@@ -94,8 +133,19 @@ export const computeClaimReviewKey = (sn: string | undefined, cl: string) =>
 export const computeClaimFinding = (vs: readonly VerF[]) =>
 	vs.map((v) => `${v.refId} ${v.verdict}`).join("; ");
 const assertPdf = (p: string, tag: string) => {
-	const head = readBoundedFileSync(p, MAX_CITATION_JSON_BYTES).subarray(0, 5);
-	if (!head.equals(PDF_MAGIC)) throw new Error(`${tag} PDF invalid header`);
+	const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0);
+	const fd = fs.openSync(p, flags);
+	try {
+		const st = fs.fstatSync(fd);
+		if (!st.isFile() || st.size < 5 || st.size > MAX_CITATION_JSON_BYTES) {
+			throw new Error(`${tag} PDF invalid or exceeds size limit`);
+		}
+		const head = Buffer.allocUnsafe(5);
+		const n = fs.readSync(fd, head, 0, 5, 0);
+		if (n < 5 || !head.equals(PDF_MAGIC)) throw new Error(`${tag} PDF invalid header`);
+	} finally {
+		fs.closeSync(fd);
+	}
 };
 export function validateReferenceUploadPath(refId: string, filePath: string, scope: Scope) {
 	const cleanId = s(refId, 128);
@@ -191,15 +241,18 @@ export function loadCitationsAuditFromDisk(input: DiskAuditInput, scope: Scope) 
 	const rawRefs = Array.isArray(ext.data.references) ? ext.data.references.slice(0, 500) : [];
 	const references: C.CitationReferenceItem[] = rawRefs.map((raw, i) => {
 		const r = isObj(raw) ? raw : {};
-		const [key, title] = [s(r.id, 128) || `ref-${i + 1}`, s(r.title, 400) || "(untitled reference)"];
+		const rawKey = s(r.id, 128);
+		const key = rawKey && !sg.isPrototypeKey(rawKey) ? rawKey : `ref-${i + 1}`;
+		const title = s(r.title, 400) || "(untitled reference)";
 		const doi = s(r.doi, 128) || undefined;
 		const v = vMap.get(key);
 		const vs = String(v?.status ?? "");
 		const ag = (Object.hasOwn(VMETA, vs) ? vs : "SKIPPED") as C.AgVerificationStatus;
 		const [verificationLabel, mapped] = VMETA[ag];
 		const status = ag === "MAJOR_INCONSISTENCY" && v?.matched_fields ? ("mismatch" as const) : mapped;
-		const pr = probe(refPaths[key] ?? `${key}.pdf`);
-		const source = refPaths[key] ? ("mapped" as const) : ("default" as const);
+		const mappedPath = Object.hasOwn(refPaths, key) ? refPaths[key] : undefined;
+		const pr = probe(mappedPath ?? `${key}.pdf`);
+		const source = mappedPath ? ("mapped" as const) : ("default" as const);
 		referenceAttachments.push({ refId: key, path: pr.normalizedPath, exists: pr.exists, source });
 		const [authors, year] = [fmtAuthors(r.authors), r.year ? s(String(r.year), 16) : undefined];
 		const discrepancies = strArr(v?.discrepancies, 20, 300);

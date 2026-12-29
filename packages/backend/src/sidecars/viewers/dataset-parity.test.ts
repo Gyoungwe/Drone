@@ -278,4 +278,38 @@ it("blocks symlink escape, traversal, and prototype pollution in dataset disk fi
 	expect(dispatchDatasetMcpTool(engine, "open_run", { dataFile: "../leak.json" }).ok).toBe(false);
 	expect(dispatchDatasetMcpTool(engine, "open_run", { dataFile: "sym.json" }).ok).toBe(false);
 	expect(dispatchDatasetMcpTool(engine, "open_run", { dataFile: "proto.json" }).ok).toBe(false);
+	expect(dispatchDatasetMcpTool(engine, "open_run", { dataFile: "leak.json", artifactDir: outside }).ok).toBe(
+		false,
+	);
+
+	// Valid in-project artifactDir works even without optional scratch/ subdirectory
+	const inArt = path.join(root, "art");
+	fs.mkdirSync(inArt, { recursive: true });
+	fs.writeFileSync(path.join(inArt, "sub.json"), JSON.stringify([{ gene: "BRCA1" }]));
+	expect(dispatchDatasetMcpTool(engine, "open_run", { dataFile: "sub.json", artifactDir: inArt }).ok).toBe(
+		true,
+	);
+	expect(engine.getState().rows).toHaveLength(1);
+
+	// Live pipeline ignores symlinked data/ directory and symlinked curation_outputs/*.json
+	const pipeRoot = makeWorkspace();
+	fs.mkdirSync(path.join(outside, "downloads", "PMC9"), { recursive: true });
+	fs.writeFileSync(path.join(outside, "downloads", "PMC9", "p.pdf"), "%PDF-1.4\n");
+	fs.symlinkSync(outside, path.join(pipeRoot, "data"));
+	fs.mkdirSync(path.join(pipeRoot, "curation_outputs"), { recursive: true });
+	fs.symlinkSync(path.join(outside, "leak.json"), path.join(pipeRoot, "curation_outputs", "PMC9.json"));
+	const live = buildDatasetLivePipeline({
+		scope: { projectCwd: pipeRoot },
+		revision: 1,
+		agStatus: "running",
+		startedAt: "2026-12-29T11:55:00Z",
+		lastAgentUpdateAt: "2026-12-29T11:59:00Z",
+		paperIds: [],
+		rowCount: 0,
+		cells: [0, 0],
+		dataMtime: null,
+		nowMs: Date.parse("2026-12-29T12:00:00Z"),
+	});
+	expect(live.counts.retrievedPapers).toBe(0);
+	expect(live.counts.extractedPapers).toBe(0);
 });

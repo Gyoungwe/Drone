@@ -30,17 +30,17 @@ const assetCache = new Map<string, OfflinePdfjsAsset>();
 const pkgMetaCache = new Map<string, { readonly buildDir: string; readonly version: string }>();
 
 function assertSafeAssetName(rawName: string): string {
-	const t = rawName.trim();
 	const bad =
-		!t ||
-		t.length > 64 ||
-		/(?:\.\.|\/|\\|%|\0)/u.test(t) ||
-		hasControlChar(t, { includeLineSeparators: true });
+		!rawName ||
+		rawName !== rawName.trim() ||
+		rawName.length > 64 ||
+		/(?:\.\.|\/|\\|%|\0)/u.test(rawName) ||
+		hasControlChar(rawName, { includeLineSeparators: true });
 	if (bad) throw new NshHostError("FORBIDDEN", "Invalid offline PDF.js asset name");
-	if (!Object.hasOwn(ALLOWED_PDFJS_ASSETS, t)) {
-		throw new NshHostError("NOT_FOUND", `Unsupported offline PDF.js asset: ${t}`);
+	if (!Object.hasOwn(ALLOWED_PDFJS_ASSETS, rawName)) {
+		throw new NshHostError("NOT_FOUND", `Unsupported offline PDF.js asset: ${rawName}`);
 	}
-	return ALLOWED_PDFJS_ASSETS[t] ?? t;
+	return ALLOWED_PDFJS_ASSETS[rawName] ?? rawName;
 }
 
 async function resolvePdfjsPackageInfo(overrideBuildDir?: string) {
@@ -62,7 +62,8 @@ async function resolvePdfjsPackageInfo(overrideBuildDir?: string) {
 }
 
 async function readBoundedNoFollow(filePath: string, maxBytes: number): Promise<Buffer> {
-	const handle = await open(filePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+	const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+	const handle = await open(filePath, flags);
 	try {
 		const stat = await handle.stat();
 		if (!stat.isFile() || stat.size > maxBytes) {
