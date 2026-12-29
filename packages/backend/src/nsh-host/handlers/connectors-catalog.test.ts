@@ -95,7 +95,10 @@ it("serves 36 curated research connectors with deferred/codemode defaults and qu
 		expect(["deferred", "codemode"]).toContain(item.defaultExposure);
 		expect(item.installed).toBe(false);
 	}
-	expect(res.items.find((i) => i.id === "tooluniverse")?.defaultExposure).toBe("codemode");
+	expect(res.items.find((i) => i.id === "tooluniverse")).toMatchObject({
+		defaultExposure: "codemode",
+		optionalProviders: ["openalex", "ncbi", "semantic-scholar", "openfda"],
+	});
 	expect(res.items.find((i) => i.id === "agent-desktop")).toMatchObject({
 		accessMode: "read-write",
 		defaultExposure: "deferred",

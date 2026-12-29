@@ -213,3 +213,61 @@ it("blocks plaintext secrets in connectors-catalog-install and migrates legacy m
 	const cleaned = await readFile(mcpPath, "utf8");
 	expect(cleaned).not.toContain("legacy_zot_key_9999");
 });
+
+it("returns full cross-project non-secret grant summaries when cwd is omitted or includeOtherProjects is true", async ({
+	onTestFinished,
+}) => {
+	const { root, agentDir, cwd: projectA, ctx } = await createCtx();
+	onTestFinished(() => rm(root, { recursive: true, force: true }));
+	const projectB = join(root, "project-b");
+	await mkdir(projectB, { recursive: true });
+	const deps = createDefaultPluginAccountsDeps(agentDir);
+	const acct = createPluginAccountHandlers(ctx, deps);
+
+	const oaSecret = "oa_proj_a_only_secret_111111";
+	const ncbiSecret = "ncbi_proj_b_only_secret_222222";
+	await acct["accounts.connect"]?.({
+		provider: "openalex",
+		label: "OpenAlex A",
+		method: "api_key",
+		secret: oaSecret,
+		consumerKind: "plugin",
+		consumerId: "builtin:literature",
+		scope: "project",
+		projectCwd: projectA,
+	});
+	await acct["accounts.connect"]?.({
+		provider: "ncbi",
+		label: "NCBI B",
+		method: "api_key",
+		secret: ncbiSecret,
+		consumerKind: "plugin",
+		consumerId: "builtin:literature",
+		scope: "project",
+		projectCwd: projectB,
+	});
+
+	// Scoped list for projectB excludes projectA grant
+	const scopedB = (await acct["accounts.list"]?.({ cwd: projectB })) as AccountsListResult;
+	expect(scopedB.grants.map((g) => g.provider)).toEqual(["ncbi"]);
+
+	// Omitting cwd returns all grants with scope + projectCwd and zero secrets
+	const allNoCwd = (await acct["accounts.list"]?.({})) as AccountsListResult;
+	expect(allNoCwd.grants.map((g) => g.provider).sort()).toEqual(["ncbi", "openalex"]);
+	expect(allNoCwd.grants.find((g) => g.provider === "openalex")).toMatchObject({
+		scope: "project",
+		projectCwd: projectA,
+	});
+	expect(JSON.stringify(allNoCwd)).not.toContain(oaSecret);
+	expect(JSON.stringify(allNoCwd)).not.toContain(ncbiSecret);
+
+	// Passing cwd + includeOtherProjects: true also returns full cross-project non-secret grant summaries
+	const allFlag = (await acct["accounts.list"]?.({
+		cwd: projectB,
+		includeOtherProjects: true,
+	})) as AccountsListResult;
+	expect(allFlag.grants.map((g) => g.provider).sort()).toEqual(["ncbi", "openalex"]);
+	expect(allFlag.grants.find((g) => g.provider === "openalex")?.projectCwd).toBe(projectA);
+	expect(JSON.stringify(allFlag)).not.toContain(oaSecret);
+	expect(JSON.stringify(allFlag)).not.toContain(ncbiSecret);
+});

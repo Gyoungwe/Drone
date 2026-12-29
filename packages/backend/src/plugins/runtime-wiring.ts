@@ -1,11 +1,13 @@
 import type { GrantSummaryDto } from "@gyoungwe/drone-contracts/nsh-protocol";
 import type { AccountStore, ResolvedAccountSecret } from "../extensions/account-store";
+import { areSameProjectPathsSync } from "../project/project-path";
 import type { HostMcpTransportPool, McpTransportAuthDecision } from "../session-engine/mcp-transport-pool";
 import type { McpServerEntry } from "../session-engine/sdk";
 import type { GrantService } from "./grant-service";
+import { clearKnownAccountProviders, recordKnownAccountProviders } from "./managed-env-hint";
 import { canonicalizeProviderId } from "./provider-registry";
 import { PluginRegistryStore } from "./registry";
-import { buildSanitizedChildEnv, SecretInjector } from "./secret-injector";
+import { buildSanitizedChildEnv, type InjectionResult, SecretInjector } from "./secret-injector";
 import { SecretRedactor } from "./stream-redactor";
 
 export interface PluginSecurityRuntimeOptions {
@@ -27,7 +29,7 @@ export interface PluginSecurityRuntime {
 	dispose(): void;
 }
 
-interface ConsumerCandidate {
+export interface ConsumerCandidate {
 	readonly consumerId: string;
 	readonly provider?: string;
 }
@@ -87,22 +89,46 @@ function pickHighestPriorityGrant(grants: readonly GrantSummaryDto[]): GrantSumm
 	);
 }
 
-function selectRelevantGrant(
+export function selectRelevantGrantsByProvider(
+	grants: readonly GrantSummaryDto[],
+	candidates: readonly ConsumerCandidate[],
+	cwd: string,
+): readonly GrantSummaryDto[] {
+	const matching = grants.filter((g) => {
+		if (g.scope === "project" && (!g.projectCwd || !areSameProjectPathsSync(g.projectCwd, cwd))) {
+			return false;
+		}
+		const normProvider = canonicalizeProviderId(g.provider);
+		return candidates.some(
+			(c) => c.consumerId === g.consumerId && (!c.provider || normProvider === c.provider),
+		);
+	});
+	if (matching.length === 0) return [];
+	const byProvider = new Map<string, GrantSummaryDto[]>();
+	for (const g of matching) {
+		const provider = canonicalizeProviderId(g.provider);
+		const list = byProvider.get(provider);
+		if (list) list.push(g);
+		else byProvider.set(provider, [g]);
+	}
+	const selected: GrantSummaryDto[] = [];
+	for (const provider of [...byProvider.keys()].sort()) {
+		const group = byProvider.get(provider) ?? [];
+		const projectGrants = group.filter(
+			(g) => g.scope === "project" && Boolean(g.projectCwd && areSameProjectPathsSync(g.projectCwd, cwd)),
+		);
+		const winner = pickHighestPriorityGrant(projectGrants.length > 0 ? projectGrants : group);
+		if (winner) selected.push(winner);
+	}
+	return selected;
+}
+
+export function selectRelevantGrant(
 	grants: readonly GrantSummaryDto[],
 	candidates: readonly ConsumerCandidate[],
 	cwd: string,
 ): GrantSummaryDto | undefined {
-	const matching = grants.filter((g) => {
-		if (g.scope === "project" && g.projectCwd && g.projectCwd !== cwd) return false;
-		return candidates.some(
-			(c) =>
-				c.consumerId === g.consumerId && (!c.provider || canonicalizeProviderId(g.provider) === c.provider),
-		);
-	});
-	if (matching.length === 0) return undefined;
-	const projectGrants = matching.filter((g) => g.scope === "project" && g.projectCwd === cwd);
-	if (projectGrants.length > 0) return pickHighestPriorityGrant(projectGrants);
-	return pickHighestPriorityGrant(matching);
+	return pickHighestPriorityGrant(selectRelevantGrantsByProvider(grants, candidates, cwd));
 }
 
 function collectRedactionSecrets(secret: ResolvedAccountSecret["secret"]): string[] {
@@ -128,33 +154,44 @@ function mergeInjectedHeaders(
 	return { ...out, ...injected };
 }
 
-function applyGrantToEntry(
+function applyGrantsToEntry(
 	entry: McpServerEntry,
-	grant: GrantSummaryDto,
-	secret: ResolvedAccountSecret,
+	grantsWithSecrets: ReadonlyArray<{
+		readonly grant: GrantSummaryDto;
+		readonly secret: ResolvedAccountSecret;
+	}>,
 	injector: SecretInjector,
 ): McpTransportAuthDecision {
 	const cfg = entry.config;
 	const targetUrl = "url" in cfg && cfg.url ? cfg.url : undefined;
-	const injected = injector.buildInjectionFromResolved(grant, secret, {
-		...(targetUrl ? { targetUrl } : {}),
-	});
-	if (!injected.allowed) {
-		return { allowed: false, reason: injected.reason, injectedCount: 0 };
+	const mergedEnv: Record<string, string> = {};
+	let mergedHeaders: Record<string, string> = {};
+	const results: InjectionResult[] = [];
+	for (const { grant, secret } of grantsWithSecrets) {
+		const injected = injector.buildInjectionFromResolved(grant, secret, {
+			...(targetUrl ? { targetUrl } : {}),
+		});
+		if (!injected.allowed) {
+			for (const prev of results) prev.release();
+			return { allowed: false, reason: injected.reason, injectedCount: 0 };
+		}
+		results.push(injected);
+		Object.assign(mergedEnv, injected.env);
+		mergedHeaders = mergeInjectedHeaders(mergedHeaders, injected.headers);
 	}
 	if ("url" in cfg && cfg.url) {
 		const nextEntry: McpServerEntry = {
 			...entry,
-			config: { ...cfg, headers: mergeInjectedHeaders(cfg.headers, injected.headers) },
+			config: { ...cfg, headers: mergeInjectedHeaders(cfg.headers, mergedHeaders) },
 		};
-		return { allowed: true, entry: nextEntry, injectedCount: injected.injectedCount };
+		return { allowed: true, entry: nextEntry, injectedCount: Object.keys(mergedHeaders).length };
 	}
 	const baseEnv = "env" in cfg ? (cfg.env ?? {}) : {};
 	const nextEntry: McpServerEntry =
 		"command" in cfg
-			? { ...entry, config: { ...cfg, env: buildSanitizedChildEnv(baseEnv, injected.env) } }
+			? { ...entry, config: { ...cfg, env: buildSanitizedChildEnv(baseEnv, mergedEnv) } }
 			: entry;
-	return { allowed: true, entry: nextEntry, injectedCount: injected.injectedCount };
+	return { allowed: true, entry: nextEntry, injectedCount: Object.keys(mergedEnv).length };
 }
 
 function createAuthorizeTransportHook(deps: {
@@ -168,23 +205,31 @@ function createAuthorizeTransportHook(deps: {
 	return ({ serverName, entry, cwd }: { serverName: string; entry: McpServerEntry; cwd: string }) => {
 		const candidates = resolveCandidatesForServer(deps.registry, serverName);
 		const { grants } = deps.grantService.listGrants({ projectCwd: cwd });
-		const grant = selectRelevantGrant(grants, candidates, cwd);
-		if (!grant) return { allowed: true };
-		if (grant.status !== "active") {
-			return { allowed: false, reason: grant.status, injectedCount: 0 };
+		const selected = selectRelevantGrantsByProvider(grants, candidates, cwd);
+		if (selected.length === 0) return { allowed: true };
+		const drifted = selected.find((g) => g.status === "paused_domain_drift");
+		if (drifted) return { allowed: false, reason: drifted.status, injectedCount: 0 };
+		const activeGrants = selected.filter((g) => g.status === "active");
+		if (activeGrants.length === 0) {
+			return { allowed: false, reason: selected[0]?.status ?? "revoked", injectedCount: 0 };
 		}
-		let secret = deps.secretCache.get(grant.accountId);
-		if (!secret) {
-			const loaded = deps.accountStore.resolveSecretSync(grant.accountId);
-			if (loaded) {
-				deps.cacheResolvedAccount(grant.accountId, loaded);
-				secret = loaded;
+		const resolvedPairs: Array<{ readonly grant: GrantSummaryDto; readonly secret: ResolvedAccountSecret }> =
+			[];
+		for (const grant of activeGrants) {
+			let secret = deps.secretCache.get(grant.accountId);
+			if (!secret) {
+				const loaded = deps.accountStore.resolveSecretSync(grant.accountId);
+				if (loaded) {
+					deps.cacheResolvedAccount(grant.accountId, loaded);
+					secret = loaded;
+				}
 			}
+			if (!secret) {
+				return { allowed: false, reason: "account_secret_not_warmed", injectedCount: 0 };
+			}
+			resolvedPairs.push({ grant, secret });
 		}
-		if (!secret) {
-			return { allowed: false, reason: "account_secret_not_warmed", injectedCount: 0 };
-		}
-		return applyGrantToEntry(entry, grant, secret, deps.injector);
+		return applyGrantsToEntry(entry, resolvedPairs, deps.injector);
 	};
 }
 
@@ -242,6 +287,15 @@ export function wirePluginSecurityRuntime(opts: PluginSecurityRuntimeOptions): P
 		const { grants } = opts.grantService.listGrants();
 		const activeIds = new Set(grants.filter((g) => g.status === "active").map((g) => g.accountId));
 		await Promise.all([...activeIds].map((id) => warmAccount(id).catch(() => undefined)));
+		if (opts.agentDir) {
+			const listed = await opts.accountStore.listAccounts().catch(() => undefined);
+			if (listed) {
+				recordKnownAccountProviders(
+					opts.agentDir,
+					listed.accounts.map((a) => a.provider),
+				);
+			}
+		}
 	};
 
 	opts.pool.setRedactor(redactor);
@@ -283,6 +337,7 @@ export function wirePluginSecurityRuntime(opts: PluginSecurityRuntimeOptions): P
 			opts.pool.setAuthorizeTransport(undefined);
 			opts.pool.setRedactor(undefined);
 			for (const accountId of [...secretCache.keys()]) purgeAccount(accountId);
+			if (opts.agentDir) clearKnownAccountProviders(opts.agentDir);
 		},
 	};
 }
