@@ -3,8 +3,10 @@ import {
 	type AssetPolicyViolation,
 	auditHtmlAssetPolicy,
 	decodeHtmlEntities,
+	findHtmlTagEnd,
 	isExternalOrUnsafeUrl,
 	normalizeUrlForClassification,
+	replaceHtmlOpenTags,
 	stripAsciiControlChars,
 	stripDisallowedPreconnects,
 } from "./asset-policy";
@@ -17,8 +19,10 @@ const PDFJS_M_RE =
 	/(?:https?:\/\/|(?<![:\w])\/\/)[^"'`\s<>]*pdfjs-dist(?:@[^/"'`\s<>]+)?\/[^"'`\s<>]*pdf(?:\.min)?\.m?js(?:\?[^"'`\s<>]*)?/giu;
 const PDFJS_VULN_RE = /(?:https?:\/\/|(?<![:\w])\/\/)[^"'`\s<>]*pdfjs-dist@3\.4\.120[^"'`\s<>]*/giu;
 const BARE_VULN_RE = /pdfjs-dist@3\.4\.120/giu;
-const LINK_TAG_RE = /<link\b[^>]*>/giu;
-const SCRIPT_TAG_RE = /<script\b([^>]*)>([\s\S]*?)<\/script\s*>/giu;
+const LINK_OPEN_RE = /<(link)\b/giu;
+const SCRIPT_OPEN_RE = /<script\b/giu;
+const SCRIPT_CLOSE_RE = /<\/script\s*>/giu;
+const SCRIPT_OR_STYLE_OPEN_RE = /<(script|style)\b/giu;
 const HREF_ATTR_GLOBAL_RE = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>"'`]+))/giu;
 const SRC_ATTR_GLOBAL_RE = /\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>"'`]+))/giu;
 const HAS_HREF_ATTR_RE = /\bhref\s*=/iu;
@@ -97,11 +101,37 @@ function rewriteImportMapJson(rawJson: string): { readonly json: string; readonl
 	return { json: JSON.stringify({ imports: clean }), stripped };
 }
 
+function replaceScriptElements(
+	html: string,
+	replacer: (full: string, attrs: string, body: string) => string,
+): string {
+	let out = "";
+	let pos = 0;
+	for (;;) {
+		SCRIPT_OPEN_RE.lastIndex = pos;
+		const m = SCRIPT_OPEN_RE.exec(html);
+		if (!m) return out + html.slice(pos);
+		const tagEnd = findHtmlTagEnd(html, SCRIPT_OPEN_RE.lastIndex);
+		if (tagEnd === -1) return out + html.slice(pos);
+		SCRIPT_CLOSE_RE.lastIndex = tagEnd + 1;
+		const close = SCRIPT_CLOSE_RE.exec(html);
+		if (!close) return out + html.slice(pos);
+		out += html.slice(pos, m.index);
+		const end = close.index + close[0].length;
+		out += replacer(
+			html.slice(m.index, end),
+			html.slice(SCRIPT_OPEN_RE.lastIndex, tagEnd),
+			html.slice(tagEnd + 1, close.index),
+		);
+		pos = end;
+	}
+}
+
 function applyNonceAndPreload(html: string, opts: RewriteExternalHtmlOptions): string {
 	let out = html;
 	if (opts.nonce) {
 		const sn = escAttr(opts.nonce);
-		out = out.replaceAll(/<(script|style)\b([^>]*)>/giu, (full, tag: string, attrs: string) => {
+		out = replaceHtmlOpenTags(out, SCRIPT_OR_STYLE_OPEN_RE, (full, tag, attrs) => {
 			if (/\bnonce\s*=/iu.test(attrs)) return full;
 			if (tag.toLowerCase() === "script" && !canStampScriptNonce(attrs)) return full;
 			return `<${tag} nonce="${sn}"${attrs}>`;
@@ -144,16 +174,16 @@ export function rewriteExternalSidecarHtml(
 	html = repPdf(html, PDFJS_M_RE, OFFLINE_PDFJS_SCRIPT_URL);
 	html = repPdf(html, PDFJS_VULN_RE, OFFLINE_PDFJS_SCRIPT_URL);
 	html = repPdf(html, BARE_VULN_RE, "pdfjs-offline");
-	html = html.replaceAll(LINK_TAG_RE, (tag) => {
-		if (!HAS_HREF_ATTR_RE.test(tag)) return tag;
-		const hrefs = extractAttrMatches(tag, HREF_ATTR_GLOBAL_RE);
+	html = replaceHtmlOpenTags(html, LINK_OPEN_RE, (tag, _name, attrs) => {
+		if (!HAS_HREF_ATTR_RE.test(attrs)) return tag;
+		const hrefs = extractAttrMatches(attrs, HREF_ATTR_GLOBAL_RE);
 		if (hrefs.length === 0 || hrefs.some((h) => isExternalOrUnsafeUrl(h, { allowSafeDataOrBlob: true }))) {
 			strippedTagCount += 1;
 			return "";
 		}
 		return tag;
 	});
-	html = html.replaceAll(SCRIPT_TAG_RE, (full, attrs: string, body: string) => {
+	html = replaceScriptElements(html, (full, attrs, body) => {
 		if (IMPORTMAP_ATTR_RE.test(attrs)) {
 			const res = rewriteImportMapJson(body);
 			strippedTagCount += res.stripped;

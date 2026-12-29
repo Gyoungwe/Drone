@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
-import { auditHtmlAssetPolicy } from "./asset-policy";
+import { auditHtmlAssetPolicy, stripDisallowedPreconnects } from "./asset-policy";
 import {
 	ExternalSidecarRunner,
 	readAndValidateExternalServerInfo,
@@ -302,6 +302,17 @@ it("F1: blocks WHATWG URL/entity/control-char/backslash bypasses, never nonces e
 	expect(
 		rewriteExternalSidecarHtml('<script src="https:evil.example/x.js">', { nonce: "N0NCE" }).html,
 	).not.toContain('nonce="N0NCE"');
+	const quotedHtml = `<link title=">" rel=preconnect href="https://evil.example"><script title=">" src="https:evil.example/x.js"></script><script data=a'b src="https:evil.example/y.js"></script><script title=">" src="/ok.js"></script>`;
+	const qRes = rewriteAndAssertExternalSidecarHtml(quotedHtml, { nonce: "N0NCE" });
+	expect(qRes.html).not.toContain("evil.example");
+	expect(qRes.html).toContain('<script nonce="N0NCE" title=">" src="/ok.js"></script>');
+	expect(stripDisallowedPreconnects('<link title=">" rel=preconnect href="https://evil.example">')).toBe("");
+	expect(
+		rewriteExternalSidecarHtml('<script title=">" src="https:evil.example/x.js">', { nonce: "N0NCE" }).html,
+	).not.toContain('nonce="N0NCE"');
+	const t0 = Date.now();
+	rewriteExternalSidecarHtml(`<script title="${"a".repeat(50_000)}`, { nonce: "N0NCE" });
+	expect(Date.now() - t0).toBeLessThan(200);
 	expect(auditHtmlAssetPolicy("<p>pdfjs-dist&#64;3.4.120</p>").map((v) => v.code)).toContain(
 		"VULNERABLE_PDFJS",
 	);

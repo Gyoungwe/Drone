@@ -230,9 +230,53 @@ export function auditHtmlAssetPolicy(html: string): AssetPolicyViolation[] {
 	return violations;
 }
 
+/** Find the closing `>` of an HTML opening tag, honoring HTML5 quoted attribute values (strictly O(n)). */
+export function findHtmlTagEnd(html: string, from: number): number {
+	let quote: string | null = null;
+	let expectVal = false;
+	for (let i = from; i < html.length; i += 1) {
+		const ch = html[i];
+		if (quote) {
+			if (ch === quote) quote = null;
+		} else if (expectVal && (ch === '"' || ch === "'")) {
+			quote = ch;
+			expectVal = false;
+		} else if (ch === ">") {
+			return i;
+		} else if (ch === "=") {
+			expectVal = true;
+		} else if (ch !== " " && ch !== "\t" && ch !== "\n" && ch !== "\r" && ch !== "\f") {
+			expectVal = false;
+		}
+	}
+	return -1;
+}
+
+/** Replace matching HTML opening tags using quote-aware O(n) scanning (immune to quoted `>` and ReDoS). */
+export function replaceHtmlOpenTags(
+	html: string,
+	openRe: RegExp,
+	replacer: (fullTag: string, tagName: string, attrs: string) => string,
+): string {
+	let out = "";
+	let pos = 0;
+	for (;;) {
+		openRe.lastIndex = pos;
+		const m = openRe.exec(html);
+		if (!m) return out + html.slice(pos);
+		const tagEnd = findHtmlTagEnd(html, openRe.lastIndex);
+		if (tagEnd === -1) return out + html.slice(pos);
+		out += html.slice(pos, m.index);
+		const fullTag = html.slice(m.index, tagEnd + 1);
+		const attrs = html.slice(openRe.lastIndex, tagEnd);
+		out += replacer(fullTag, m[1] ?? "", attrs);
+		pos = tagEnd + 1;
+	}
+}
+
 /** Strip disallowed preconnect/dns-prefetch tags (e.g. fonts.gstatic.com or any external origin) from HTML. */
 export function stripDisallowedPreconnects(html: string): string {
-	return html.replaceAll(/<link\b[^>]*>/giu, (tag) => {
+	return replaceHtmlOpenTags(html, /<(link)\b/giu, (tag) => {
 		const normTag = stripAsciiControlChars(decodeHtmlEntities(tag)).replaceAll("\\", "/");
 		const isPreconnect =
 			/\brel\s*=\s*(?:"[^"]*\b(?:preconnect|dns-prefetch)\b[^"]*"|'[^']*\b(?:preconnect|dns-prefetch)\b[^']*'|(?:preconnect|dns-prefetch)\b)/iu.test(
