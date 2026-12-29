@@ -12,7 +12,9 @@ import { isPrototypeKey } from "../nsh-host/handlers/settings-guards";
 import { safeJsonParse } from "../nsh-host/handlers/skills-fetch";
 import { isExecutableScriptPath } from "../nsh-host/handlers/skills-security";
 import { NshHostError } from "../nsh-host/types";
+import { isIsolatedCredentialSkill } from "./managed-env-hint";
 import { normalizeSuggestedPrompts } from "./science-prompts";
+import { assertSafeTreeRelativePath, detectLicenseFromTree } from "./source-tree";
 
 export type ManifestFormat = "antigravity" | "claude" | "drone_builtin";
 export interface ManifestSkillEntry {
@@ -38,6 +40,8 @@ export interface ManifestSidecarEntry {
 	readonly command: string;
 	readonly args: readonly string[];
 	readonly sandbox?: string;
+	readonly uiPath?: string;
+	readonly entrypoint?: string;
 	readonly sourcePath: string;
 }
 export interface DronePluginManifest {
@@ -64,47 +68,58 @@ export interface DronePluginManifest {
 	readonly risks: readonly PluginPreviewRiskDto[];
 	readonly subPackages?: ReadonlyArray<{ readonly id: string; readonly name: string }>;
 }
-export interface ManifestTreeFile {
-	readonly relativePath: string;
-	readonly content: Buffer;
-}
+export type ManifestTreeFile = { readonly relativePath: string; readonly content: Buffer };
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
 	Boolean(v) && typeof v === "object" && !Array.isArray(v);
+const str = (v: unknown): string | undefined => (typeof v === "string" && v.trim() ? v.trim() : undefined);
+const SIDECAR_VIEW_ALIASES: Readonly<Record<string, PluginViewerKind>> = {
+	citations_viewer: "citations",
+	citations_viewer_mcp: "citations",
+	curated_dataset_viewer: "dataset",
+	dataset_viewer: "dataset",
+};
+const VALID_DELIVERIES = new Set<string>(["bearer", "env", "header", "email_param"]);
 
 function parseJsonFile(files: Map<string, ManifestTreeFile>, path: string): Record<string, unknown> | null {
 	const file = files.get(path);
 	if (!file) return null;
+	let parsed: unknown;
 	try {
-		const parsed = safeJsonParse(file.content.toString("utf8"));
-		if (!isRecord(parsed)) throw new NshHostError("INVALID_MANIFEST", `Expected JSON object in ${path}`);
-		return parsed;
-	} catch (err) {
-		if (err instanceof NshHostError) throw err;
+		parsed = safeJsonParse(file.content.toString("utf8"));
+	} catch {
 		throw new NshHostError("INVALID_MANIFEST", `Malformed JSON in ${path}`);
 	}
+	if (!isRecord(parsed)) throw new NshHostError("INVALID_MANIFEST", `Expected JSON object in ${path}`);
+	return parsed;
 }
 
 function assertNoConflict(seen: Map<string, string>, kind: string, id: string, sourcePath: string): void {
 	const key = id.trim().toLowerCase();
-	if (!key || isPrototypeKey(key)) {
+	if (!key || isPrototypeKey(key))
 		throw new NshHostError("INVALID_MANIFEST", `Invalid ${kind} identifier "${id}" in ${sourcePath}`);
-	}
 	const prev = seen.get(key);
-	if (prev) {
+	if (prev)
 		throw new NshHostError(
 			"COMPONENT_CONFLICT",
 			`Duplicate ${kind} "${id}" conflicts between ${prev} and ${sourcePath}`,
 		);
-	}
 	seen.set(key, sourcePath);
 }
 
 function parseLocalized(raw: unknown, fallback: string): PluginLocalizedText {
-	if (Array.isArray(raw) && raw.length >= 2 && typeof raw[0] === "string" && typeof raw[1] === "string") {
+	if (Array.isArray(raw) && typeof raw[0] === "string" && typeof raw[1] === "string") {
 		return [raw[0].trim() || fallback, raw[1].trim() || fallback];
 	}
-	return typeof raw === "string" && raw.trim() ? [raw.trim(), raw.trim()] : [fallback, fallback];
+	const text = str(raw) ?? fallback;
+	return [text, text];
+}
+
+function parseHttpsUrl(raw: unknown): string | undefined {
+	const trimmed = str(raw);
+	if (!trimmed || !/^https:\/\//iu.test(trimmed) || !URL.canParse(trimmed)) return undefined;
+	const u = new URL(trimmed);
+	return u.protocol === "https:" && !u.username && !u.password ? trimmed : undefined;
 }
 
 function parseAuthProviders(authObj: Record<string, unknown> | null): PluginProviderRequirementDto[] {
@@ -113,17 +128,32 @@ function parseAuthProviders(authObj: Record<string, unknown> | null): PluginProv
 	const out: PluginProviderRequirementDto[] = [];
 	for (const [provider, cfg] of Object.entries(table)) {
 		if (isPrototypeKey(provider) || !isRecord(cfg)) continue;
-		const domains = Array.isArray(cfg.domains)
-			? cfg.domains.filter((d): d is string => typeof d === "string" && d.trim().length > 0)
-			: [];
-		const rawKeys = Array.isArray(cfg.envKeys) ? cfg.envKeys : Array.isArray(cfg.env) ? cfg.env : [];
-		const envKeys = rawKeys.filter((k): k is string => typeof k === "string" && k.trim().length > 0);
-		const rawMethod = String(cfg.method ?? cfg.type ?? "api_key").toLowerCase();
-		const method: PluginAuthMethod =
-			rawMethod === "oauth" ? "oauth" : rawMethod === "email" ? "email" : "api_key";
-		const delivery: PluginSecretDelivery =
+		const domains = Array.isArray(cfg.domains) ? cfg.domains.filter((d): d is string => Boolean(str(d))) : [];
+		const envSrc = cfg.envKeys ?? cfg.env;
+		const rawKeys = Array.isArray(envSrc) ? envSrc : isRecord(envSrc) ? Object.keys(envSrc) : [];
+		const envKeys = rawKeys
+			.filter((k): k is string => Boolean(str(k)) && !isPrototypeKey(k))
+			.map((k) => k.trim());
+		const rawM = String(cfg.method ?? cfg.type ?? "api_key").toLowerCase();
+		const method: PluginAuthMethod = rawM === "oauth" ? "oauth" : rawM === "email" ? "email" : "api_key";
+		const rawDel = str(cfg.delivery)?.toLowerCase();
+		const defDel: PluginSecretDelivery =
 			method === "oauth" ? "bearer" : method === "email" ? "email_param" : "env";
-		out.push({ provider, domains, method, delivery, envKeys, required: cfg.required === true });
+		const delivery = rawDel && VALID_DELIVERIES.has(rawDel) ? (rawDel as PluginSecretDelivery) : defDel;
+		const keyGuideUrl = parseHttpsUrl(cfg.keyGuideUrl ?? cfg.setupUrl);
+		const note =
+			str(cfg.privacyNote) ??
+			([str(cfg.description), str(cfg.setupInstructions)].filter(Boolean).join(" ") || undefined);
+		out.push({
+			provider,
+			domains,
+			method,
+			delivery,
+			envKeys,
+			required: cfg.required === true || cfg.optional === false,
+			...(keyGuideUrl ? { keyGuideUrl } : {}),
+			...(note ? { privacyNote: note } : {}),
+		});
 	}
 	return out;
 }
@@ -142,14 +172,8 @@ function collectMcpEntries(
 		for (const [id, cfg] of Object.entries(table)) {
 			if (!isRecord(cfg)) continue;
 			assertNoConflict(seenMcp, "mcpServer", id, path);
-			const url = typeof cfg.url === "string" ? cfg.url.trim() : undefined;
-			if (url) {
-				try {
-					domains.add(new URL(url).hostname.toLowerCase());
-				} catch {
-					// Malformed URLs are handled downstream
-				}
-			}
+			const url = str(cfg.url);
+			if (url && URL.canParse(url)) domains.add(new URL(url).hostname.toLowerCase());
 			out.push({
 				id,
 				transport: url ? "streamable-http" : "stdio",
@@ -182,28 +206,41 @@ function collectSidecars(
 		const args = Array.isArray(doc.args) ? doc.args.map(String) : [];
 		const sandbox = typeof doc.sandbox === "string" ? doc.sandbox : undefined;
 		if (sandbox && sandbox !== "none" && sandbox !== "process") {
-			risks.push({
-				severity: "warn",
-				code: "SANDBOX_REQUIREMENT",
-				path,
-				message: `Sidecar requests sandbox="${sandbox}"; host must verify enforcement before launch.`,
-			});
+			const msg = `Sidecar requests sandbox="${sandbox}"; host must verify enforcement before launch.`;
+			risks.push({ severity: "warn", code: "SANDBOX_REQUIREMENT", path, message: msg });
 		}
 		for (const v of views) {
 			const vRec = isRecord(v) ? v : {};
-			const id = String(vRec.id ?? sidecarId);
+			const rawId = String(vRec.id ?? sidecarId).trim();
+			const id = SIDECAR_VIEW_ALIASES[rawId.toLowerCase()] ?? rawId;
 			assertNoConflict(seenViews, "view", id, path);
-			out.push({
-				id,
-				name: String(vRec.name ?? id),
-				command,
-				args,
+			const name = str(vRec.name ?? vRec.title ?? uiConfig?.display_name ?? doc.display_name) ?? id;
+			const rawUiPath = str(vRec.path);
+			const uiPath = rawUiPath?.startsWith("/") && !rawUiPath.includes("..") ? rawUiPath : undefined;
+			const entrypoint = str(vRec.entrypoint);
+			const opt = {
 				...(sandbox ? { sandbox } : {}),
-				sourcePath: path,
-			});
+				...(uiPath ? { uiPath } : {}),
+				...(entrypoint ? { entrypoint } : {}),
+			};
+			out.push({ id, name, command, args, ...opt, sourcePath: path });
 		}
 	}
 	return out;
+}
+
+function parseSkillLicensesMd(files: Map<string, ManifestTreeFile>): Map<string, string> {
+	const map = new Map<string, string>();
+	const doc = files.get("SKILL_LICENSES.md");
+	if (!doc) return map;
+	for (const line of doc.content.toString("utf8").split(/\r?\n/u)) {
+		const sep = line.indexOf("|");
+		if (sep <= 0) continue;
+		const key = line.slice(0, sep).trim().toLowerCase().replaceAll("-", "_");
+		const val = line.slice(sep + 1).trim();
+		if (key && key !== "skill" && !/^-+$/u.test(key) && val) map.set(key, val);
+	}
+	return map;
 }
 
 function collectSkills(
@@ -212,6 +249,7 @@ function collectSkills(
 	executableFiles: string[],
 	risks: PluginPreviewRiskDto[],
 ): ManifestSkillEntry[] {
+	const skillLicenses = parseSkillLicensesMd(files);
 	const dirs = new Map<string, { path: string; hasScripts: boolean }>();
 	for (const [path] of files) {
 		if (isExecutableScriptPath(path)) {
@@ -233,8 +271,24 @@ function collectSkills(
 	const out: ManifestSkillEntry[] = [];
 	for (const [slug, info] of dirs) {
 		if (!files.has(`skills/${slug}/SKILL.md`)) continue;
+		if (isIsolatedCredentialSkill(slug)) {
+			risks.push({
+				severity: "info",
+				code: "CREDENTIAL_SKILL_ISOLATED",
+				path: info.path,
+				message: `Skill "${slug}" is isolated and replaced by Drone host-managed credentials (no ~/.env writes).`,
+			});
+			continue;
+		}
 		assertNoConflict(seenSkills, "skill", slug, info.path);
-		out.push({ id: slug, name: slug, relativePath: `skills/${slug}`, hasScripts: info.hasScripts });
+		const license = skillLicenses.get(slug.toLowerCase().replaceAll("-", "_"));
+		out.push({
+			id: slug,
+			name: slug,
+			relativePath: `skills/${slug}`,
+			hasScripts: info.hasScripts,
+			...(license ? { license } : {}),
+		});
 	}
 	return out;
 }
@@ -245,12 +299,12 @@ function collectCommands(
 ): PluginCommandDto[] {
 	const commands: PluginCommandDto[] = [];
 	const seen = new Map<string, string>();
-	const cmdSource = format === "antigravity" ? "plugin.json" : ".claude-plugin/plugin.json";
+	const src = format === "antigravity" ? "plugin.json" : ".claude-plugin/plugin.json";
 	for (const c of Array.isArray(primary?.commands) ? primary.commands : []) {
 		if (!isRecord(c)) continue;
-		const name = String(c.name ?? "").trim();
+		const name = str(c.name);
 		if (!name) continue;
-		assertNoConflict(seen, "command", name, cmdSource);
+		assertNoConflict(seen, "command", name, src);
 		commands.push({ name, task: parseLocalized(c.task ?? c.description, name) });
 	}
 	return commands;
@@ -267,12 +321,8 @@ export function parsePluginManifestFromTree(input: {
 	const claudeMarket = parseJsonFile(fileMap, ".claude-plugin/marketplace.json");
 	const subPackages = (Array.isArray(rootPlugins?.plugins) ? rootPlugins.plugins : [])
 		.filter(isRecord)
-		.map((rec) => ({
-			id: String(rec.id ?? rec.name ?? ""),
-			name: String(rec.displayName ?? rec.name ?? rec.id ?? ""),
-		}))
+		.map((r) => ({ id: String(r.id ?? r.name ?? ""), name: String(r.displayName ?? r.name ?? r.id ?? "") }))
 		.filter((p) => p.id.length > 0);
-
 	const agyPlugin = parseJsonFile(fileMap, "plugin.json");
 	const claudePlugin = parseJsonFile(fileMap, ".claude-plugin/plugin.json");
 	const format: ManifestFormat = agyPlugin || rootPlugins ? "antigravity" : "claude";
@@ -280,8 +330,7 @@ export function parsePluginManifestFromTree(input: {
 	if (!primary && !fileMap.has(".mcp.json") && !fileMap.has("mcp_config.json")) {
 		throw new NshHostError("INVALID_MANIFEST", "No recognized plugin manifest found");
 	}
-
-	const rawName = String(primary?.name ?? input.subPackage ?? "unnamed-plugin").trim() || "unnamed-plugin";
+	const rawName = str(primary?.name ?? input.subPackage) ?? "unnamed-plugin";
 	if (isPrototypeKey(rawName.toLowerCase())) {
 		throw new NshHostError("INVALID_MANIFEST", `Invalid plugin name "${rawName}"`);
 	}
@@ -294,14 +343,13 @@ export function parsePluginManifestFromTree(input: {
 	const mcpServers = collectMcpEntries(fileMap, ["mcp_config.json", ".mcp.json"], new Map(), domains);
 	const sidecars = collectSidecars(fileMap, new Map(), risks);
 	const skills = collectSkills(fileMap, new Map(), executableFiles, risks);
-	const commands = collectCommands(primary, format);
-
 	const rawPrompts = Array.isArray(primary?.suggestedPrompts)
 		? (primary.suggestedPrompts as (string | PluginLocalizedText)[])
 		: [];
 	const { prompts, warnings } = normalizeSuggestedPrompts(rawPrompts, displayName);
 	for (const message of warnings) risks.push({ severity: "warn", code: "PROMPT_SANITIZED", message });
-
+	const rawLogo = str(primary?.logo) ?? (fileMap.has("logo.svg") ? "logo.svg" : undefined);
+	const logo = rawLogo ? trySafeLogo(rawLogo) : undefined;
 	return {
 		format,
 		sourceKind: input.sourceKind,
@@ -312,10 +360,10 @@ export function parsePluginManifestFromTree(input: {
 		category: parseLocalized(primary?.category, "科研插件"),
 		description: parseLocalized(primary?.description, rawName),
 		version: String(primary?.version ?? "0.1.0"),
-		license: String(primary?.license ?? "UNSPECIFIED"),
-		...(typeof primary?.logo === "string" ? { logo: primary.logo } : {}),
+		license: str(primary?.license) ?? detectLicenseFromTree(fileMap) ?? "UNSPECIFIED",
+		...(logo ? { logo } : {}),
 		prompts,
-		commands,
+		commands: collectCommands(primary, format),
 		skills,
 		providers,
 		mcpServers,
@@ -326,4 +374,12 @@ export function parsePluginManifestFromTree(input: {
 		risks,
 		...(subPackages.length > 0 ? { subPackages } : {}),
 	};
+}
+
+function trySafeLogo(raw: string): string | undefined {
+	try {
+		return assertSafeTreeRelativePath(raw);
+	} catch {
+		return undefined;
+	}
 }

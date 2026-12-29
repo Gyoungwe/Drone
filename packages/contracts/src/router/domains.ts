@@ -48,7 +48,7 @@ const RULES: Record<DomainId, DomainRules> = {
 	},
 	genomics: {
 		strong:
-			/系统发育|进化树|phylogen|newick|\biq-?tree\b|\braxml\b|变异(?:检测|识别|注释)|variant call|\bvcf\b|\bbam\b|表观(?:遗传|基因组)|甲基化|chip.?seq|atac.?seq|宏基因组|metagenom|microbiome|16s|基因组(?:注释|组装)|genome (?:annotation|assembly)|crispr|sgrna|primer design|引物设计/i,
+			/系统发育|进化树|phylogen|newick|\biq-?tree\b|\braxml\b|变异(?:检测|识别|注释)|variant call|\bvcf\b|\bbam\b|表观(?:遗传|基因组)|甲基化|chip.?seq|atac.?seq|宏基因组|metagenom|microbiome|16s|基因组(?:注释|组装)|genome (?:annotation|assembly)|crispr|sgrna|primer design|引物设计|alphagenome|clinvar|gnomad|\bgtex\b|eqtls?|dbsnp|encode[_-]?ccres?|\bccres?\b|jaspar|unibind|\bucsc\b|phylop|uberon|taxonomy/i,
 		weak: /基因组|genom|序列|sequenc|fasta|fastq|blast|比对|alignment|同源|homolog|进化|evolution/i,
 	},
 	"chem-protein-drug": {
@@ -63,7 +63,7 @@ const RULES: Record<DomainId, DomainRules> = {
 	},
 	"imaging-medical": {
 		strong:
-			/医学影像|medical imag|病理(?:切片|图像)|histopatholog|dicom|\bmri\b|\bct\b.{0,4}(?:扫描|scan)|显微(?:镜)?图像|microscopy|临床试验|clinical trial|电子病历|\behr\b/i,
+			/医学影像|medical imag|病理(?:切片|图像)|histopatholog|dicom|\bmri\b|\bct\b.{0,4}(?:扫描|scan)|显微(?:镜)?图像|microscopy|临床试验|clinical trial|电子病历|\behr\b|openfda|fda\s*(?:不良|召回|标签|审批)|open\s*targets|opentargets/i,
 		weak: /影像|imaging|医学|medic|临床|clinic|患者|patient|诊断|diagnos/i,
 	},
 	"physics-geo-materials": {
@@ -73,7 +73,7 @@ const RULES: Record<DomainId, DomainRules> = {
 	},
 	"data-compute": {
 		strong:
-			/\bnextflow\b|nf-core|snakemake|计算资源|\bgpu\b|\bslurm\b|集群作业|hpc|\bssh\b|远程主机|远程计算|远程运行|服务器|集群|\bdell\b|数据探索|探索性.{0,4}分析|exploratory data|数据清洗|data cleaning|polars|dask|干实验|哪台电脑跑|在哪台.{0,4}跑|落盘.{0,6}(?:跑|运行|执行)|生信计算|(?:跑|进行|做|启动|执行)(?:一遍|一次)?(?:证据)?飞轮|\bevidence[- ]?flywheel\b/i,
+			/\bnextflow\b|nf-core|snakemake|计算资源|\bgpu\b|\bslurm\b|集群作业|hpc|\bssh\b|远程主机|远程计算|远程运行|服务器|集群|\bdell\b|数据探索|探索性.{0,4}分析|exploratory data|数据清洗|data cleaning|polars|dask|干实验|哪台电脑跑|在哪台.{0,4}跑|落盘.{0,6}(?:跑|运行|执行)|生信计算|(?:跑|进行|做|启动|执行)(?:一遍|一次)?(?:证据)?飞轮|\bevidence[- ]?flywheel\b|数据策展|dataset\s*curat|extract.{0,32}dataset|结构化抽取|provenance/i,
 		weak: /管线|pipeline|workflow|数据整理|dataframe|pandas|csv|表格|spreadsheet|算力|compute/i,
 	},
 	"figures-presentation": {
@@ -83,7 +83,7 @@ const RULES: Record<DomainId, DomainRules> = {
 	},
 	"literature-web": {
 		strong:
-			/文献检索|检索.{0,24}(?:论文|文献)|(?:查找|查询|搜索|搜|找).{0,16}(?:相关)?(?:论文|文献)|literature search|search.{0,20}(?:papers|literature)|文献综述|系统综述|元分析|literature review|systematic review|meta.analysis|引用核验|参考文献|citation|bibliograph|每日文献|文献订阅|pubmed|arxiv|联网搜索|search the web|web search/i,
+			/文献检索|检索.{0,24}(?:论文|文献)|(?:查找|查询|搜索|搜|找).{0,16}(?:相关)?(?:论文|文献)|literature search|search.{0,20}(?:papers|literature)|文献综述|系统综述|元分析|literature review|systematic review|meta.analysis|引用核验|参考文献|citation|bibliograph|每日文献|文献订阅|pubmed|arxiv|联网搜索|search the web|web search|openalex|biorxiv|medrxiv|europe\s*pmc|paper[- ]?finder|fulltext|doi\s*核/i,
 		weak: /论文|文献|paper|literature|引用|网页|网站|联网|online|https?:\/\/|最新|latest/i,
 	},
 	"bio-databases": {

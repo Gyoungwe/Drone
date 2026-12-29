@@ -6,6 +6,8 @@ import { PluginRegistryStore } from "./registry";
 import {
 	assertSafeTreeRelativePath,
 	copyStaticSnapshot,
+	detectLicenseFromTree,
+	detectSpdxLicenseFromText,
 	readPluginSkillDoc,
 	readSafeSourceTree,
 	validateSourceTreeEntries,
@@ -162,4 +164,73 @@ it("blocks ancestor symlink escape in readPluginSkillDoc", async ({ onTestFinish
 	store.writeLocked({ plugins: [makeTestPluginRecord("inst-1", "evil_skill")], componentOwners: {} });
 
 	expect(() => readPluginSkillDoc(store, "local:/demo#demo", "evil_skill")).toThrow(/escapes/iu);
+});
+
+it("filters __pycache__, *.pyc, *.pyo, and .DS_Store during scan, validation, and snapshot copy while still rejecting symlinks", async ({
+	onTestFinished,
+}) => {
+	const root = await mkdtemp(join(tmpdir(), "drone-src-pycache-"));
+	onTestFinished(() => rm(root, { recursive: true, force: true }));
+	const pluginDir = join(root, "plugin");
+	await mkdir(join(pluginDir, "skills", "citation_checker", "scripts", "__pycache__"), { recursive: true });
+	await writeFile(join(pluginDir, "plugin.json"), JSON.stringify({ name: "lit" }));
+	await writeFile(join(pluginDir, ".DS_Store"), Buffer.from([0, 1, 2]));
+	await writeFile(join(pluginDir, "skills", "citation_checker", "SKILL.md"), "# Citation Checker\n");
+	await writeFile(join(pluginDir, "skills", "citation_checker", "scripts", "check.py"), "print(1)\n");
+	await writeFile(
+		join(pluginDir, "skills", "citation_checker", "scripts", "__pycache__", "check.cpython-312.pyc"),
+		Buffer.from([0xde, 0xad]),
+	);
+	await writeFile(join(pluginDir, "skills", "citation_checker", "scripts", "stale.pyo"), Buffer.from([0xbe]));
+
+	const scanned = await readSafeSourceTree(pluginDir);
+	expect(scanned.map((f) => f.relativePath).sort()).toEqual([
+		"plugin.json",
+		"skills/citation_checker/SKILL.md",
+		"skills/citation_checker/scripts/check.py",
+	]);
+
+	const snapDir = join(root, "snap");
+	await copyStaticSnapshot(
+		[
+			...scanned,
+			{
+				relativePath: "skills/citation_checker/scripts/__pycache__/x.pyc",
+				content: Buffer.from("x"),
+				sizeBytes: 1,
+				sha256: "a",
+			},
+		],
+		snapDir,
+	);
+	const snapScanned = await readSafeSourceTree(snapDir);
+	expect(snapScanned.map((f) => f.relativePath).sort()).toEqual([
+		"plugin.json",
+		"skills/citation_checker/SKILL.md",
+		"skills/citation_checker/scripts/check.py",
+	]);
+
+	const validated = validateSourceTreeEntries([
+		{ relativePath: "plugin.json", content: Buffer.from("{}") },
+		{ relativePath: "skills/s1/__pycache__/mod.pyc", content: Buffer.from("x") },
+		{ relativePath: ".DS_Store", content: Buffer.from("x") },
+	]);
+	expect(validated.map((f) => f.relativePath)).toEqual(["plugin.json"]);
+
+	const symDsStoreDir = join(root, "sym-ds");
+	await mkdir(symDsStoreDir, { recursive: true });
+	await symlink(join(pluginDir, "plugin.json"), join(symDsStoreDir, ".DS_Store"));
+	await expect(readSafeSourceTree(symDsStoreDir)).rejects.toMatchObject({ code: "INVALID_PATH" });
+});
+
+it("auto-detects SPDX licenses from LICENSE and SKILL_LICENSES.md text", () => {
+	expect(detectSpdxLicenseFromText("Apache License\nVersion 2.0, January 2004")).toBe("Apache-2.0");
+	expect(detectSpdxLicenseFromText("MIT License\nPermission is hereby granted, free of charge")).toBe("MIT");
+	expect(detectSpdxLicenseFromText("GNU GENERAL PUBLIC LICENSE\nVersion 3, 29 June 2007")).toBe("GPL-3.0");
+	expect(detectSpdxLicenseFromText("Unrecognized custom notice")).toBeNull();
+	const tree = new Map([
+		["LICENSE", { content: Buffer.from("Apache License, Version 2.0\n", "utf8") }],
+		["SKILL_LICENSES.md", { content: Buffer.from("Skill | Reference Url(s)\n", "utf8") }],
+	]);
+	expect(detectLicenseFromTree(tree)).toBe("Apache-2.0");
 });
