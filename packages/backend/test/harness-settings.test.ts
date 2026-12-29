@@ -5,8 +5,10 @@ import { channelConfigFile, evapConfigFile } from "@gyoungwe/drone-contracts";
 import { expect, it } from "vitest";
 import {
 	readChannelWatchEnabled,
+	readCompactionMaxTriggerTokens,
 	readContextManagerMode,
 	writeChannelWatchEnabled,
+	writeCompactionMaxTriggerTokens,
 	writeContextManagerMode,
 } from "../src/settings/harness";
 
@@ -18,10 +20,17 @@ it("reads legacy flags, writes private settings only, and refuses corrupted data
 		writeFileSync(shared, raw);
 		expect(readChannelWatchEnabled(dir)).toBe(false);
 		expect(readContextManagerMode(dir)).toBe("off");
+		expect(readCompactionMaxTriggerTokens(dir)).toBeNull();
 		writeChannelWatchEnabled(dir, true);
 		writeContextManagerMode(dir, "evaporation");
+		writeCompactionMaxTriggerTokens(dir, 300_000);
 		expect(readChannelWatchEnabled(dir)).toBe(true);
 		expect(readContextManagerMode(dir)).toBe("evaporation");
+		expect(readCompactionMaxTriggerTokens(dir)).toBe(300_000);
+		writeCompactionMaxTriggerTokens(dir, null);
+		expect(readCompactionMaxTriggerTokens(dir)).toBeNull();
+		expect(() => writeCompactionMaxTriggerTokens(dir, 10_000)).toThrow(RangeError);
+		expect(() => writeCompactionMaxTriggerTokens(dir, 2_500_000)).toThrow(RangeError);
 		expect(readFileSync(shared, "utf8")).toEqual(raw);
 		writeFileSync(evapConfigFile(dir), '{"tiers":{"snip":20},}');
 		writeContextManagerMode(dir, "off");

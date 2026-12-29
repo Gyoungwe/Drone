@@ -1,6 +1,8 @@
+import { MIN_COMPACTION_MAX_TRIGGER_TOKENS } from "@gyoungwe/drone-contracts";
+
 export const DEFAULT_LARGE_WINDOW_THRESHOLD = 512_000;
-export const DEFAULT_MAX_TRIGGER_TOKENS = 240_000;
-export const MIN_SOFT_CAP_TRIGGER_TOKENS = 32_000;
+export const DEFAULT_MAX_TRIGGER_TOKENS: number | null = null;
+export const MIN_SOFT_CAP_TRIGGER_TOKENS = MIN_COMPACTION_MAX_TRIGGER_TOKENS;
 export const DEFAULT_WARN_RATIO = 0.85;
 export const DEFAULT_EMERGENCY_RATIO = 1.12;
 export const COMPACTION_MAX_TRIGGER_ENV = "DRONE_COMPACTION_MAX_TRIGGER_TOKENS";
@@ -12,9 +14,9 @@ export interface CompactionSoftCapModelContext {
 }
 
 export interface CompactionSoftCapOptions {
-	/** Soft cap trigger threshold for large-window models (>= largeWindowThreshold). */
-	maxTriggerTokens?: number;
-	/** Context window threshold at or above which the performance-knee soft cap applies (default 512_000). */
+	/** Optional user/runtime soft cap trigger threshold in tokens; null/undefined disables the soft cap. */
+	maxTriggerTokens?: number | null;
+	/** Context window threshold used to classify stateless large-window models (default 512_000). */
 	largeWindowThreshold?: number;
 	/** Optional per-provider or per-model ("provider/model", "model", or "provider") soft cap overrides. */
 	providerMaxTriggerTokens?: Readonly<Record<string, number>>;
@@ -28,8 +30,12 @@ export interface ResolvedCompactionSoftCap {
 	readonly applied: boolean;
 	readonly triggerTokens: number;
 	readonly largeWindowThreshold: number;
-	readonly source: "none" | "default" | "env" | "option" | "provider";
+	readonly source: "none" | "env" | "option" | "provider";
 }
+
+const DISABLE_ENV_VALUES = new Set(["0", "off", "false", "none"]);
+
+type ParsedEnvSoftCap = { kind: "unset" } | { kind: "disable" } | { kind: "cap"; tokens: number };
 
 function parsePositiveInt(value: unknown): number | undefined {
 	if (typeof value === "number") {
@@ -37,11 +43,20 @@ function parsePositiveInt(value: unknown): number | undefined {
 	}
 	if (typeof value === "string") {
 		const trimmed = value.trim();
-		if (!/^\d+$/.test(trimmed)) return undefined;
+		if (!/^[1-9]\d*$/.test(trimmed)) return undefined;
 		const parsed = Number.parseInt(trimmed, 10);
 		return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
 	}
 	return undefined;
+}
+
+function parseEnvSoftCap(raw: string | undefined): ParsedEnvSoftCap {
+	if (typeof raw !== "string") return { kind: "unset" };
+	const trimmed = raw.trim().toLowerCase();
+	if (!trimmed) return { kind: "unset" };
+	if (DISABLE_ENV_VALUES.has(trimmed)) return { kind: "disable" };
+	const parsed = parsePositiveInt(trimmed);
+	return parsed !== undefined ? { kind: "cap", tokens: parsed } : { kind: "unset" };
 }
 
 function lookupProviderSoftCap(
@@ -76,9 +91,10 @@ function clampSoftCap(rawCap: number, contextWindow: number, minReserve: number)
 }
 
 /**
- * Resolves an optional latency-knee compaction soft cap for large-window models (>= 512K by default)
- * or explicit per-provider/model/env overrides. Invalid/out-of-bounds overrides are safely rejected
- * or clamped to `[MIN_SOFT_CAP_TRIGGER_TOKENS, contextWindow - minReserve]`.
+ * Resolves an optional compaction soft cap for any context window.
+ * Disabled by default so models follow their full context window unless explicitly configured via:
+ * `DRONE_COMPACTION_MAX_TRIGGER_TOKENS` (positive int or 0/off/false/none to force-disable)
+ * > per-provider/model overrides > user/runtime `maxTriggerTokens`.
  */
 export function resolveCompactionSoftCap(
 	contextWindow: number,
@@ -88,27 +104,27 @@ export function resolveCompactionSoftCap(
 ): ResolvedCompactionSoftCap {
 	const largeWindowThreshold =
 		parsePositiveInt(options.largeWindowThreshold) ?? DEFAULT_LARGE_WINDOW_THRESHOLD;
-	const isLargeWindow = contextWindow >= largeWindowThreshold;
 	const envRecord = options.env ?? process.env;
+	const envCap = parseEnvSoftCap(envRecord[COMPACTION_MAX_TRIGGER_ENV]);
+
+	if (envCap.kind === "disable") {
+		return { applied: false, triggerTokens: rawTriggerTokens, largeWindowThreshold, source: "none" };
+	}
 
 	const providerCap = lookupProviderSoftCap(options.providerMaxTriggerTokens, options.model);
 	const optionCap = parsePositiveInt(options.maxTriggerTokens);
-	const envCap = parsePositiveInt(envRecord[COMPACTION_MAX_TRIGGER_ENV]);
 
 	let candidate: number | undefined;
 	let source: ResolvedCompactionSoftCap["source"] = "none";
-	if (providerCap !== undefined) {
+	if (envCap.kind === "cap") {
+		candidate = envCap.tokens;
+		source = "env";
+	} else if (providerCap !== undefined) {
 		candidate = providerCap;
 		source = "provider";
 	} else if (optionCap !== undefined) {
 		candidate = optionCap;
 		source = "option";
-	} else if (envCap !== undefined) {
-		candidate = envCap;
-		source = "env";
-	} else if (isLargeWindow) {
-		candidate = DEFAULT_MAX_TRIGGER_TOKENS;
-		source = "default";
 	}
 
 	if (candidate === undefined) {

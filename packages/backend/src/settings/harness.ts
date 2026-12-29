@@ -3,10 +3,13 @@ import { join } from "node:path";
 import {
 	type ContextManagerMode,
 	channelConfigFile,
+	compactionMaxTriggerTokens,
+	compactionMaxTriggerTokensPatch,
 	evapConfigFile,
 	evapMode,
 	evapModePatch,
 	legacyEvap,
+	normalizeCompactionMaxTriggerTokens,
 	parseJsonObject,
 } from "@gyoungwe/drone-contracts";
 import { JsonStore } from "../json-store";
@@ -44,6 +47,21 @@ export function writeContextManagerMode(dir: string, mode: ContextManagerMode) {
 		Object.assign(data, evapModePatch(mode));
 	});
 	if (readContextManagerMode(dir) !== mode) throw new Error("Evaporation mode mismatch");
+}
+export function readCompactionMaxTriggerTokens(dir: string): number | null {
+	return existsSync(evapConfigFile(dir))
+		? compactionMaxTriggerTokens(config(dir, "evaporation").readSync())
+		: null;
+}
+export function writeCompactionMaxTriggerTokens(dir: string, tokens: number | null) {
+	const normalized = normalizeCompactionMaxTriggerTokens(tokens);
+	if (normalized === undefined) throw new RangeError("Invalid compactionMaxTriggerTokens");
+	config(dir, "evaporation").updateSync((data) => {
+		Object.assign(data, compactionMaxTriggerTokensPatch(normalized));
+	});
+	if (readCompactionMaxTriggerTokens(dir) !== normalized) {
+		throw new Error("Compaction max trigger tokens mismatch");
+	}
 }
 export function writeChannelWatchEnabled(dir: string, enabled: boolean) {
 	config(dir, "channel").updateSync((data) => {

@@ -70,22 +70,28 @@ function makeMultiPi() {
 	return { pi, appended, evictedEvents, emit };
 }
 
-describe("P0-2: large-window compaction soft cap", () => {
-	it("caps 1M gemini-4-neon triggerTokens inside [220K, 260K] (240K default) instead of 983,040", () => {
+describe("Item #713: default full-window compaction & user-configurable soft cap", () => {
+	it("disables soft cap by default on 1M models and uses the full real context window", () => {
 		expect(DEFAULT_LARGE_WINDOW_THRESHOLD).toBe(512_000);
-		expect(DEFAULT_MAX_TRIGGER_TOKENS).toBe(240_000);
+		expect(DEFAULT_MAX_TRIGGER_TOKENS).toBeNull();
 		const budget = computePercentageCompactionBudget(1_048_576, {
 			model: { provider: "google-ai-ultra", modelId: "gemini-4-neon" },
 			env: {},
 		});
 		expect(budget.valid).toBe(true);
-		expect(budget.softCapApplied).toBe(true);
-		expect(budget.triggerTokens).toBe(240_000);
-		expect(budget.effectiveBudgetTokens).toBe(240_000);
+		expect(budget.softCapApplied).toBe(false);
+		expect(budget.triggerTokens).toBe(983_040);
+		expect(budget.reserveTokens).toBe(65_536);
+		expect(budget.effectiveBudgetTokens).toBe(1_048_576);
 		expect(budget.warnTokens).toBeLessThan(budget.triggerTokens);
 		expect(budget.triggerTokens).toBeLessThan(budget.emergencyTokens);
 		expect(budget.emergencyTokens).toBeLessThan(budget.contextWindow);
 		expect(budget.triggerTokens + budget.reserveTokens).toBe(1_048_576);
+
+		const claude1m = computePercentageCompactionBudget(1_000_000, { maxTriggerTokens: null, env: {} });
+		expect(claude1m.softCapApplied).toBe(false);
+		expect(claude1m.triggerTokens).toBe(934_464);
+		expect(claude1m.effectiveBudgetTokens).toBe(1_000_000);
 	});
 
 	it("preserves exact existing thresholds on standard 128K and 200K windows", () => {
@@ -104,36 +110,63 @@ describe("P0-2: large-window compaction soft cap", () => {
 	});
 });
 
-describe("P0-2: soft-cap overrides & sampler accuracy", () => {
-	it("supports per-provider/model and env overrides and rejects invalid or out-of-bounds values", () => {
-		const byModel = computePercentageCompactionBudget(1_048_576, {
+describe("Item #713: explicit user/provider/env soft-cap overrides & fallback", () => {
+	it("applies user-configured caps (240K/400K/120K) on any window and falls back when cap >= natural trigger", () => {
+		for (const [window, cap] of [
+			[1_048_576, 240_000],
+			[1_048_576, 400_000],
+			[200_000, 120_000],
+		] as const) {
+			const res = computePercentageCompactionBudget(window, { maxTriggerTokens: cap, env: {} });
+			expect(res.softCapApplied).toBe(true);
+			expect(res.triggerTokens).toBe(cap);
+			expect(res.effectiveBudgetTokens).toBe(cap);
+			expect(res.warnTokens).toBeLessThan(res.triggerTokens);
+			expect(res.triggerTokens).toBeLessThan(res.emergencyTokens);
+			expect(res.emergencyTokens).toBeLessThanOrEqual(window);
+		}
+		// Cap larger than natural trigger on 200K safely falls back to real window
+		const aboveNatural = computePercentageCompactionBudget(200_000, { maxTriggerTokens: 500_000, env: {} });
+		expect(aboveNatural).toMatchObject({
+			softCapApplied: false,
+			triggerTokens: 160_000,
+			effectiveBudgetTokens: 200_000,
+		});
+		// Precedence: env > provider > option
+		const envWins = computePercentageCompactionBudget(1_048_576, {
+			model: { provider: "google-ai-ultra", modelId: "gemini-4-neon" },
+			providerMaxTriggerTokens: { "google-ai-ultra/gemini-4-neon": 225_000 },
+			maxTriggerTokens: 300_000,
+			env: { [COMPACTION_MAX_TRIGGER_ENV]: "255000" },
+		});
+		expect(envWins.triggerTokens).toBe(255_000);
+		const providerWins = computePercentageCompactionBudget(1_048_576, {
 			model: { provider: "google-ai-ultra", modelId: "gemini-4-neon" },
 			providerMaxTriggerTokens: { "google-ai-ultra": 250_000, "google-ai-ultra/gemini-4-neon": 225_000 },
+			maxTriggerTokens: 300_000,
 			env: {},
 		});
-		expect(byModel.triggerTokens).toBe(225_000);
-		expect(
-			computePercentageCompactionBudget(1_048_576, { env: { [COMPACTION_MAX_TRIGGER_ENV]: "255000" } })
-				.triggerTokens,
-		).toBe(255_000);
-		const invalid = computePercentageCompactionBudget(1_048_576, {
-			maxTriggerTokens: -500,
-			providerMaxTriggerTokens: { "google-ai-ultra": Number.NaN },
-			model: { provider: "google-ai-ultra", modelId: "gemini-4-neon" },
-			env: { [COMPACTION_MAX_TRIGGER_ENV]: "not-a-number" },
-		});
-		expect(invalid.triggerTokens).toBe(240_000);
+		expect(providerWins.triggerTokens).toBe(225_000);
+		// Clamps low positive cap to MIN_SOFT_CAP_TRIGGER_TOKENS
 		expect(
 			computePercentageCompactionBudget(1_048_576, { maxTriggerTokens: 5_000, env: {} }).triggerTokens,
 		).toBe(MIN_SOFT_CAP_TRIGGER_TOKENS);
-		expect(
-			computePercentageCompactionBudget(1_048_576, { maxTriggerTokens: 2_000_000, env: {} }).triggerTokens,
-		).toBeLessThanOrEqual(1_048_576 - 8_192);
 	});
 });
 
-describe("P0-2: adversarial soft-cap inputs & invariant", () => {
-	it("ignores fractional/non-finite overrides and enforces warn < trigger < emergency", () => {
+describe("Item #713: env disable flags, adversarial inputs & invariants", () => {
+	it("supports 0/off/false/none env disable and ignores invalid overrides", () => {
+		for (const offVal of ["0", "off", "OFF", "false", "False", "none", " NONE "]) {
+			const res = computePercentageCompactionBudget(1_048_576, {
+				maxTriggerTokens: 240_000,
+				providerMaxTriggerTokens: { "google-ai-ultra": 220_000 },
+				model: { provider: "google-ai-ultra", modelId: "gemini-4-neon" },
+				env: { [COMPACTION_MAX_TRIGGER_ENV]: offVal },
+			});
+			expect(res.softCapApplied).toBe(false);
+			expect(res.triggerTokens).toBe(983_040);
+			expect(res.effectiveBudgetTokens).toBe(1_048_576);
+		}
 		for (const badCap of [
 			0,
 			-1,
@@ -144,16 +177,22 @@ describe("P0-2: adversarial soft-cap inputs & invariant", () => {
 			Number.NEGATIVE_INFINITY,
 		]) {
 			const res = computePercentageCompactionBudget(1_048_576, { maxTriggerTokens: badCap, env: {} });
-			expect(res.triggerTokens).toBe(240_000);
+			expect(res.softCapApplied).toBe(false);
+			expect(res.triggerTokens).toBe(983_040);
 			expect(res.warnTokens).toBeLessThan(res.triggerTokens);
 			expect(res.triggerTokens).toBeLessThan(res.emergencyTokens);
 		}
-		for (const badEnv of ["0", "-100", "0.5", "240000.5", "Infinity", "-Infinity", "NaN", "1e6", ""]) {
+		for (const badEnv of ["-100", "0.5", "240000.5", "abc", "Infinity", "-Infinity", "NaN", "1e6", ""]) {
 			const res = computePercentageCompactionBudget(1_048_576, {
+				maxTriggerTokens: 300_000,
 				env: { [COMPACTION_MAX_TRIGGER_ENV]: badEnv },
 			});
-			expect(res.triggerTokens).toBe(240_000);
+			expect(res.softCapApplied).toBe(true);
+			expect(res.triggerTokens).toBe(300_000);
 		}
+	});
+
+	it("enforces strict warn < trigger < emergency < contextWindow invariants on extreme bounds", () => {
 		for (const b of [
 			computePercentageCompactionBudget(1_048_576, { minReserveTokens: 1_048_575, env: {} }),
 			computePercentageCompactionBudget(100, { triggerRatio: 0.999, env: {} }),
@@ -170,20 +209,53 @@ describe("P0-2: adversarial soft-cap inputs & invariant", () => {
 			expect(computePercentageCompactionBudget(tooTiny, { env: {} }).valid).toBe(false);
 		}
 	});
+});
 
-	it("reports 100% compact warningLevel at 240K on 1M model instead of misleading 24% normal", () => {
-		const healthy = sampleContextBudget(makeGeminiCtx(120_000), { mode: "off" });
-		expect(healthy.usageRatio).toBeCloseTo(0.5);
-		expect(healthy.warningLevel).toBe("normal");
-		const atKnee = sampleContextBudget(makeGeminiCtx(240_000), { mode: "off" });
-		expect(atKnee.effectiveBudget).toBe(240_000);
-		expect(atKnee.usageRatio).toBeCloseTo(1.0);
-		expect(atKnee.warningLevel).toBe("compact");
-		expect(sampleContextBudget(makeGeminiCtx(280_000), { mode: "off" }).warningLevel).toBe("emergency");
-		expect(resolveCoordinatedThresholds(atKnee, DEFAULT_EVAP_CONFIG)).toMatchObject({
-			compactionTriggerTokens: 240_000,
-			softCapApplied: true,
+describe("Item #713: sampler accuracy & live soft-cap switching", () => {
+	it("reports real 1M budget by default and applies explicit 240K soft cap when configured", () => {
+		const defaultSnap = sampleContextBudget(makeGeminiCtx(240_000), { mode: "off", budget: { env: {} } });
+		expect(defaultSnap.softCapApplied).toBe(false);
+		expect(defaultSnap.effectiveBudget).toBe(1_048_576);
+		expect(defaultSnap.warningLevel).toBe("normal");
+
+		const cappedSnap = sampleContextBudget(makeGeminiCtx(240_000), {
+			mode: "off",
+			budget: { maxTriggerTokens: 240_000, env: {} },
 		});
+		expect(cappedSnap.softCapApplied).toBe(true);
+		expect(cappedSnap.effectiveBudget).toBe(240_000);
+		expect(cappedSnap.usageRatio).toBeCloseTo(1.0);
+		expect(cappedSnap.warningLevel).toBe("compact");
+		expect(
+			sampleContextBudget(makeGeminiCtx(280_000), {
+				mode: "off",
+				budget: { maxTriggerTokens: 240_000, env: {} },
+			}).warningLevel,
+		).toBe("emergency");
+		expect(
+			resolveCoordinatedThresholds(cappedSnap, DEFAULT_EVAP_CONFIG, { maxTriggerTokens: 240_000, env: {} }),
+		).toMatchObject({ compactionTriggerTokens: 240_000, softCapApplied: true });
+	});
+
+	it("switches live between null -> 240K -> null on compaction guard without restart", async () => {
+		let userCap: number | null = null;
+		const compact = vi.fn();
+		const { pi, emit } = makeMultiPi();
+		registerCompactionGuard(pi, { getMaxTriggerTokens: () => userCap, budget: { env: {} } });
+		const ctx245k = makeGeminiCtx(245_000, compact);
+		await emit("session_start", {}, ctx245k);
+		await emit("agent_settled", { aborted: false }, ctx245k);
+		expect(compact).toHaveBeenCalledTimes(0);
+
+		userCap = 240_000;
+		await emit("agent_start", {}, ctx245k);
+		await emit("agent_settled", { aborted: false }, ctx245k);
+		expect(compact).toHaveBeenCalledTimes(1);
+
+		userCap = null;
+		await emit("agent_start", {}, ctx245k);
+		await emit("agent_settled", { aborted: false }, ctx245k);
+		expect(compact).toHaveBeenCalledTimes(1);
 	});
 });
 
@@ -206,7 +278,7 @@ describe("P0-2: boundary-only stale toolResult evaporation (context hook)", () =
 		expect(JSON.stringify(wire)).toBe(wireBefore);
 		expect(appended).toHaveLength(0);
 
-		const boundaryOut = await emit("context", { messages: wire }, makeGeminiCtx(245_000));
+		const boundaryOut = await emit("context", { messages: wire }, makeGeminiCtx(990_000));
 		const patched = boundaryOut.find((r) => r && typeof r === "object" && "messages" in r) as
 			| { messages: Array<{ content: Array<{ text: string }> }> }
 			| undefined;

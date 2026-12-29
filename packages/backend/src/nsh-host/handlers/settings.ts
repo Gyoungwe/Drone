@@ -1,8 +1,14 @@
 import { isAbsolute } from "node:path";
+import {
+	MAX_COMPACTION_MAX_TRIGGER_TOKENS,
+	MIN_COMPACTION_MAX_TRIGGER_TOKENS,
+	normalizeCompactionMaxTriggerTokens,
+} from "@gyoungwe/drone-contracts";
 import { readBundledExtensions } from "../../extensions/bundled";
 import { resolveAntigravityAccountEmail } from "../../session-engine/antigravity-account";
 import { hasDroneAgyLogin, normalizeAntigravityProviderId } from "../../session-engine/antigravity-cli-login";
 import { SettingsManager } from "../../session-engine/sdk";
+import { readCompactionMaxTriggerTokens, writeCompactionMaxTriggerTokens } from "../../settings/harness";
 import { getSubscriptionQuota, invalidateSubscriptionQuota } from "../../settings/subscription-quota";
 import { preferences } from "../state";
 import {
@@ -255,6 +261,7 @@ const ALLOWED_PREF_KEYS = new Set([
 	"language",
 	"defaultModel",
 	"autoCompact",
+	"compactionMaxTriggerTokens",
 	"permissionMode",
 	"botAvatarStyle",
 	"botAvatarLiveEyes",
@@ -291,6 +298,16 @@ function validateSettingsPatch(patch: Partial<DroneSettingsSnapshot>, fastBrainE
 	}
 	if (patch.autoCompact !== undefined && typeof patch.autoCompact !== "boolean")
 		throw new NshHostError("INVALID_ARGS", "Expected boolean autoCompact");
+	if (patch.compactionMaxTriggerTokens !== undefined) {
+		const normalized = normalizeCompactionMaxTriggerTokens(patch.compactionMaxTriggerTokens);
+		if (normalized === undefined) {
+			throw new NshHostError(
+				"INVALID_ARGS",
+				`compactionMaxTriggerTokens must be null, 0, or an integer in [${MIN_COMPACTION_MAX_TRIGGER_TOKENS}, ${MAX_COMPACTION_MAX_TRIGGER_TOKENS}]`,
+			);
+		}
+		patch.compactionMaxTriggerTokens = normalized;
+	}
 	if (patch.permissionMode !== undefined) {
 		if (patch.permissionMode !== "default" && patch.permissionMode !== "full")
 			throw new NshHostError("INVALID_ARGS", "Invalid permission mode");
@@ -317,6 +334,7 @@ function coreSettings(ctx: NshHostContext): Record<string, RpcHandler> {
 		return {
 			...visible,
 			autoCompact: readPiAutoCompact(ctx, visible.autoCompact),
+			compactionMaxTriggerTokens: readCompactionMaxTriggerTokens(ctx.agentDir),
 			fastBrainEnabled: fb.mode !== null,
 			...(fb.model ? { fastBrainModel: fb.model } : {}),
 			...(fb.latencyMs !== undefined ? { fastBrainLatencyMs: fb.latencyMs } : {}),
@@ -337,6 +355,9 @@ function coreSettings(ctx: NshHostContext): Record<string, RpcHandler> {
 			const { fastBrainEnabled, ...patch } = parseSettingsPatchObject(rawPatch);
 			validateSettingsPatch(patch, fastBrainEnabled);
 			if (patch.autoCompact !== undefined) writePiAutoCompact(ctx, patch.autoCompact);
+			if (patch.compactionMaxTriggerTokens !== undefined) {
+				writeCompactionMaxTriggerTokens(ctx.agentDir, patch.compactionMaxTriggerTokens);
+			}
 			if (patch.permissionMode !== undefined) syncRuntimePermissionMode(ctx, patch.permissionMode);
 			if (fastBrainEnabled !== undefined) {
 				await brain.setMode(fastBrainEnabled ? "local" : null);

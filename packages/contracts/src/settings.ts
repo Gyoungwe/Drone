@@ -87,11 +87,39 @@ export function legacyEvap(settings: Record<string, unknown> | null | undefined)
 	const source = settings?.contextEvaporation;
 	return record(source) ? source : {};
 }
+export const MIN_COMPACTION_MAX_TRIGGER_TOKENS = 32_000;
+export const MAX_COMPACTION_MAX_TRIGGER_TOKENS = 2_000_000;
+
 export function evapMode(source: Record<string, unknown>): ContextManagerMode {
 	return source.enabled === false ? "off" : "evaporation";
 }
 export function evapModePatch(mode: ContextManagerMode) {
 	return { enabled: mode === "evaporation" };
+}
+/**
+ * Normalize user-configured compaction trigger cap:
+ * - `null` / `undefined` / `0` -> `null` (auto: follow model's full contextWindow, no soft cap)
+ * - safe integer in `[MIN_COMPACTION_MAX_TRIGGER_TOKENS, MAX_COMPACTION_MAX_TRIGGER_TOKENS]` -> number
+ * - anything else -> `undefined` (invalid)
+ */
+export function normalizeCompactionMaxTriggerTokens(raw: unknown): number | null | undefined {
+	if (raw === null || raw === undefined || raw === 0) return null;
+	if (
+		typeof raw === "number" &&
+		Number.isSafeInteger(raw) &&
+		raw >= MIN_COMPACTION_MAX_TRIGGER_TOKENS &&
+		raw <= MAX_COMPACTION_MAX_TRIGGER_TOKENS
+	) {
+		return raw;
+	}
+	return undefined;
+}
+export function compactionMaxTriggerTokens(source: Record<string, unknown>): number | null {
+	const normalized = normalizeCompactionMaxTriggerTokens(source.compactionMaxTriggerTokens);
+	return normalized === undefined ? null : normalized;
+}
+export function compactionMaxTriggerTokensPatch(tokens: number | null) {
+	return { compactionMaxTriggerTokens: tokens };
 }
 function numOr(value: unknown, fallback: number): number {
 	return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : fallback;

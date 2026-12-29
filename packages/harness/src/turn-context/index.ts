@@ -1,6 +1,10 @@
 import type { ContextEvent, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { estimateSyncTokens, sanitizeMemoryText, TURN_META_ENTRY } from "@gyoungwe/drone-contracts";
-import { getBudgetCoordinator, sampleContextBudget } from "../context-budget/sampler.ts";
+import {
+	getBudgetCoordinator,
+	mergeBudgetMaxTrigger,
+	sampleContextBudget,
+} from "../context-budget/sampler.ts";
 import { normalizeProjectPath } from "../router/recall-memory-provider.ts";
 
 export interface TurnMeta {
@@ -32,6 +36,7 @@ export interface TurnContextOptions {
 	timeZone?: () => string | undefined;
 	getMode?: () => string | undefined;
 	getProjectCwd?: () => string | undefined;
+	getMaxTriggerTokens?: () => number | null | undefined;
 }
 
 /** Local date (YYYY-MM-DD) and timezone; avoids UTC day-boundary drift. */
@@ -148,6 +153,7 @@ function buildContextMessages(
 			mode: evapSession?.mode ?? "off",
 			evapBudgetTokens: evapSession?.config.budgetTokens,
 			recentEvapSavedTokens: savings?.savedEstTokens,
+			budget: mergeBudgetMaxTrigger(undefined, options.getMaxTriggerTokens),
 		});
 		const rawCwd = (ctx as { cwd?: string }).cwd ?? options.getProjectCwd?.() ?? "";
 		const sessionCwd = rawCwd ? normalizeProjectPath(rawCwd) : "";

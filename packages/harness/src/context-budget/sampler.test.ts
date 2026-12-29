@@ -87,31 +87,36 @@ describe("sampleContextBudget & resolveCoordinatedThresholds", () => {
 		);
 	});
 
-	it("applies 240K performance-knee soft cap on 1M models in both evaporation and off modes", () => {
+	it("uses full 1M context window by default and honors explicit user soft cap when configured", () => {
 		const ctx = makeMockCtx({ contextWindow: 1_000_000, tokens: 230_000, modelId: "claude-1m" });
-		const evapSnap = sampleContextBudget(ctx, {
+		const defaultEvap = sampleContextBudget(ctx, {
 			mode: "evaporation",
 			evapBudgetTokens: DEFAULT_EVAP_CONFIG.budgetTokens,
+			budget: { env: {} },
 		});
-		expect(evapSnap.rawContextWindow).toBe(1_000_000);
-		expect(evapSnap.softCapApplied).toBe(true);
-		expect(evapSnap.effectiveWindowTokens).toBe(240_000);
-		expect(evapSnap.effectiveBudget).toBe(240_000);
-		expect(evapSnap.triggerTokens).toBe(240_000);
-		expect(evapSnap.usageRatio).toBeCloseTo(230_000 / 240_000);
-		expect(evapSnap.warningLevel).toBe("warn");
-		const evapThresholds = resolveCoordinatedThresholds(evapSnap, DEFAULT_EVAP_CONFIG);
+		expect(defaultEvap.rawContextWindow).toBe(1_000_000);
+		expect(defaultEvap.softCapApplied).toBe(false);
+		expect(defaultEvap.effectiveWindowTokens).toBe(1_000_000);
+		expect(defaultEvap.effectiveBudget).toBe(1_000_000);
+		expect(defaultEvap.triggerTokens).toBe(934_464);
+		expect(defaultEvap.warningLevel).toBe("normal");
+
+		const cappedEvap = sampleContextBudget(ctx, {
+			mode: "evaporation",
+			evapBudgetTokens: DEFAULT_EVAP_CONFIG.budgetTokens,
+			budget: { maxTriggerTokens: 240_000, env: {} },
+		});
+		expect(cappedEvap.softCapApplied).toBe(true);
+		expect(cappedEvap.effectiveWindowTokens).toBe(240_000);
+		expect(cappedEvap.usageRatio).toBeCloseTo(230_000 / 240_000);
+		expect(cappedEvap.warningLevel).toBe("warn");
+		const evapThresholds = resolveCoordinatedThresholds(cappedEvap, DEFAULT_EVAP_CONFIG, {
+			maxTriggerTokens: 240_000,
+			env: {},
+		});
 		expect(evapThresholds.softCapApplied).toBe(true);
 		expect(evapThresholds.compactionTriggerTokens).toBe(240_000);
 		expect(evapThresholds.reserveTokens).toBe(760_000);
-
-		const offSnap = sampleContextBudget(ctx, { mode: "off" });
-		expect(offSnap.effectiveWindowTokens).toBe(240_000);
-		expect(resolveCoordinatedThresholds(offSnap, DEFAULT_EVAP_CONFIG)).toMatchObject({
-			compactionTriggerTokens: 240_000,
-			reserveTokens: 760_000,
-			softCapApplied: true,
-		});
 	});
 });
 
@@ -209,13 +214,19 @@ describe("SharedBudgetCoordinator cross-module coordination (evaporation + compa
 });
 
 describe("SharedBudgetCoordinator cross-module coordination (turn-context & isolation)", () => {
-	it("shares 1M effectiveWindowTokens with turn-context and cleans up coordinator on session_shutdown", async () => {
+	it("shares 1M effectiveWindowTokens with turn-context (full by default, live toggleable soft cap) and cleans up on session_shutdown", async () => {
+		let userCap: number | null = null;
 		const host = createMultiHandlerPi();
 		registerTurnContext(host.pi, {
 			now: () => new Date("2026-12-15T08:00:00Z"),
 			timeZone: () => "UTC",
+			getMaxTriggerTokens: () => userCap,
 		});
-		registerEvapExtension(host.pi, { isEnabled: () => true, getConfig: () => DEFAULT_EVAP_CONFIG });
+		registerEvapExtension(host.pi, {
+			isEnabled: () => true,
+			getConfig: () => DEFAULT_EVAP_CONFIG,
+			getMaxTriggerTokens: () => userCap,
+		});
 
 		const ctx1m = makeMockCtx({
 			contextWindow: 1_000_000,
@@ -225,13 +236,27 @@ describe("SharedBudgetCoordinator cross-module coordination (turn-context & isol
 		});
 		await host.emit("session_start", {}, ctx1m);
 
-		const results = await host.emit("context", { messages: [] }, ctx1m);
-		const turnRes = results.find((r): r is { messages: Array<{ customType?: string; content?: string }> } =>
-			Boolean(r && typeof r === "object" && "messages" in r),
-		);
-		const note = turnRes?.messages.find((m) => m.customType === TURN_CONTEXT_CUSTOM_TYPE)?.content ?? "";
-		expect(note).toContain("of 240000 tokens");
-		expect(note).toContain("soft cap of 1000000");
+		const readNote = async () => {
+			const results = await host.emit("context", { messages: [] }, ctx1m);
+			const turnRes = results.find((r): r is { messages: Array<{ customType?: string; content?: string }> } =>
+				Boolean(r && typeof r === "object" && "messages" in r),
+			);
+			return turnRes?.messages.find((m) => m.customType === TURN_CONTEXT_CUSTOM_TYPE)?.content ?? "";
+		};
+
+		const defaultNote = await readNote();
+		expect(defaultNote).toContain("of 1000000 tokens");
+		expect(defaultNote).not.toContain("soft cap of");
+
+		userCap = 240_000;
+		const cappedNote = await readNote();
+		expect(cappedNote).toContain("of 240000 tokens");
+		expect(cappedNote).toContain("soft cap of 1000000");
+
+		userCap = null;
+		const restoredNote = await readNote();
+		expect(restoredNote).toContain("of 1000000 tokens");
+		expect(restoredNote).not.toContain("soft cap of");
 
 		getBudgetCoordinator(host.pi).recordEvapBatch("sess-1m", 10_000, 1);
 		await host.emit("session_shutdown", {}, ctx1m);

@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { type ExtensionAPI, getAgentDir } from "@earendil-works/pi-coding-agent";
 import { registerCandidateAdopt } from "./bots/index.ts";
 import { registerCapabilityAcquire } from "./capability-acquire/index.ts";
 import { registerChannelExtension } from "./channel/index.ts";
@@ -9,7 +9,7 @@ import { registerCompactionGuard } from "./compaction/index.ts";
 import { registerCustomOverride } from "./custom-override/index.ts";
 import { registerDeliverFiles } from "./deliver-files/index.ts";
 import { ensureHarnessAgentsDir, getEntryGuards, PERM_PROBE_CHANNEL } from "./entry-guards.ts";
-import { registerEvapExtension } from "./evaporation/index.ts";
+import { readCompactionMaxTriggerTokens, registerEvapExtension } from "./evaporation/index.ts";
 import {
 	registerBiosafetyRefusalDetector,
 	registerCostCircuitBreaker,
@@ -65,10 +65,11 @@ export default function droneHarness(pi: ExtensionAPI): void {
 		registerMemoryRecallProvider(pi, { globalMemoryDir: resolveDefaultGlobalMemoryDir() });
 		registerSlidesEditTool(pi);
 	}
+	const getMaxTriggerTokens = () => readCompactionMaxTriggerTokens(getAgentDir());
 	if (units.context) {
 		registerPromptExtension(pi, { familyPrompt: units.familyPrompt });
-		registerTurnContext(pi);
-		registerCompactionGuard(pi);
+		registerTurnContext(pi, { getMaxTriggerTokens });
+		registerCompactionGuard(pi, { getMaxTriggerTokens });
 	}
 	if (units.guard) {
 		registerGuardExtension(pi);
@@ -84,7 +85,7 @@ export default function droneHarness(pi: ExtensionAPI): void {
 	if (units.recall) registerRecallTool(pi);
 	if (units.cloudflare) registerCloudflareAsk(pi);
 	if (units.channel) registerChannelExtension(pi);
-	if (units.evap) registerEvapExtension(pi);
+	if (units.evap) registerEvapExtension(pi, { getMaxTriggerTokens });
 	ensureHarnessAgentsDir(pi);
 	registerCandidateAdopt(pi);
 	// Security invariant: permissions guard is always registered and never disabled via DRONE_HARNESS_DISABLE.
