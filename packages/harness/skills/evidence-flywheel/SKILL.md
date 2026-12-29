@@ -1,6 +1,8 @@
 ---
 name: evidence-flywheel
 description: 可复现分析的四步证据飞轮标准工作方案：冻结分析计划、确定性执行与证据胶囊捕获、基于路径参数的独立只读重放核验、复现通过后蒸馏可复用技能。
+metadata:
+  domain: data-compute
 ---
 
 # Evidence Flywheel SOP

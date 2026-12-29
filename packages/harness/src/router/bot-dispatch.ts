@@ -75,7 +75,7 @@ export function isExplicitReviewRequest(prompt: string): boolean {
 }
 
 const EXPLICIT_REVIEW_SUGGESTION =
-	'Explicit review requested: `subagent` is already active (do not call `tool_search` for `subagent`). Dispatch the read-only `review` bot directly via `subagent` (`bot: "review"`, `playbook: "result-review"` or `"plan-conformance"`, `review_files` listing the frozen plan/scripts/outputs, `waitMode: "async"`).';
+	'Explicit review requested: `subagent` is already active (do not call `tool_search` for `subagent`). Dispatch the read-only `review` bot directly via `subagent` (`bot: "review"`, `playbook: "result-review"`, `review_files` listing the frozen plan/scripts/outputs, `waitMode: "async"`).';
 
 /**
  * Returns a direct one-step advisory action when the user explicitly requests review in a

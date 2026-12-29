@@ -7,7 +7,7 @@ memory: global
 memory-access: { project: read, global: readwrite }
 permission: ask
 calls: "*"
-tools: [read, grep, find, ls, contact_supervisor, bot_report, subagent, memory_save, knowledge_search, knowledge_read, knowledge_status, knowledge_wiki, knowledge_topic, knowledge_explainer]
+tools: [read, grep, find, ls, bot_report, memory_save, knowledge_search, knowledge_read, knowledge_status]
 skills: [knowledge-search-check, knowledge-wiki-proposal, knowledge-explainer]
 schedule: []
 enabled: true

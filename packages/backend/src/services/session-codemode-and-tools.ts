@@ -21,8 +21,8 @@ export const MAIN_SESSION_RETIRED_TOOLS: readonly string[] = [
 	"task_evidence_restore",
 ];
 
-/** Low-frequency management/replay tools demoted from `direct` to `deferred` on turn 1 of main sessions. */
-const MAIN_SESSION_DEFERRED_TOOLS: ReadonlySet<string> = new Set([
+/** Low-frequency management/replay and async bot-control tools demoted from `direct` to `deferred` on turn 1 of main sessions. */
+export const MAIN_SESSION_DEFERRED_TOOLS: ReadonlySet<string> = new Set([
 	"item_open",
 	"item_update",
 	"item_note",
@@ -31,12 +31,18 @@ const MAIN_SESSION_DEFERRED_TOOLS: ReadonlySet<string> = new Set([
 	"item_show",
 	"bot_wait",
 	"bot_propose",
+	"bot_send",
+	"bot_reply",
+	"subagent_control",
 	"handoff_candidates",
 	"workbench_status",
 	"compute_rerun",
 	"compute_sandbox_run",
 	"capability_acquire",
 ]);
+
+/** Child-session-only `direct` tools that must not be promoted or demoted into main-session `tool_search`. */
+export const MAIN_SESSION_CHILD_ONLY_DIRECT_TOOLS: ReadonlySet<string> = new Set(["bot_report"]);
 
 /** Default tool modifiers for main sessions: enables `tool_search`, `codemode`, and `grep`/`find`/`ls`. */
 export const MAIN_SESSION_DEFAULT_TOOL_MODIFIERS: readonly string[] = [
@@ -64,17 +70,51 @@ export const MAIN_CORE_HARNESS_TOOLS: readonly string[] = [
 	"drone_calendar",
 ];
 
+const MAIN_SESSION_RETIRED_SET: ReadonlySet<string> = new Set(MAIN_SESSION_RETIRED_TOOLS);
+
+/**
+ * Tools permitted to keep `exposure: "direct"` in main sessions (`main.md` `tools:` ∪ `MAIN_CORE_HARNESS_TOOLS`).
+ * Any other `direct` (or omitted-exposure) tool is auto-demoted to `deferred` so `applyMainBotInitialTools`
+ * can never create an unsearchable physical deadlock.
+ */
+const MAIN_SESSION_DIRECT_KEEP_TOOLS: ReadonlySet<string> = new Set([
+	"read",
+	"bash",
+	"edit",
+	"write",
+	"grep",
+	"find",
+	"ls",
+	"show_image",
+	...MAIN_CORE_HARNESS_TOOLS,
+]);
+
 const DEFAULT_PI_PREAMBLE =
 	"You are Drone's research assistant: plan, fetch real data, analyze reproducibly, verify, and deliver; use domain tools and specialist bots when they fit, and bash/scripts when custom analysis is needed.";
 
+function shouldDemoteMainSessionDirectTool(name: string, autoDemoteUnlistedDirect: boolean): boolean {
+	if (MAIN_SESSION_DEFERRED_TOOLS.has(name)) return true;
+	if (!autoDemoteUnlistedDirect) return false;
+	return (
+		!MAIN_SESSION_DIRECT_KEEP_TOOLS.has(name) &&
+		!MAIN_SESSION_RETIRED_SET.has(name) &&
+		!MAIN_SESSION_CHILD_ONLY_DIRECT_TOOLS.has(name)
+	);
+}
+
 /**
- * Demote low-frequency management/replay tools to `exposure: "deferred"` so they do not consume
- * first-turn direct slots in main sessions while remaining discoverable via `tool_search` and `codemode`.
+ * Demote non-allowlisted `direct` tools (and explicit `MAIN_SESSION_DEFERRED_TOOLS`) to `exposure: "deferred"`
+ * so they do not consume first-turn direct slots or become physically deadlocked when `applyMainBotInitialTools`
+ * filters active tools, while remaining discoverable via `tool_search` and `codemode`.
  */
-export function demoteMainSessionToolsOverride(result: LoadExtensionsResult): LoadExtensionsResult {
+export function demoteMainSessionToolsOverride(
+	result: LoadExtensionsResult,
+	options?: { readonly autoDemoteUnlistedDirect?: boolean },
+): LoadExtensionsResult {
+	const autoDemoteUnlistedDirect = options?.autoDemoteUnlistedDirect ?? true;
 	for (const ext of result.extensions) {
 		for (const [name, registered] of ext.tools.entries()) {
-			if (!MAIN_SESSION_DEFERRED_TOOLS.has(name)) continue;
+			if (!shouldDemoteMainSessionDirectTool(name, autoDemoteUnlistedDirect)) continue;
 			const exposure = registered.definition.exposure;
 			if (exposure === undefined || exposure === "direct") {
 				registered.definition = { ...registered.definition, exposure: "deferred" };
@@ -82,6 +122,12 @@ export function demoteMainSessionToolsOverride(result: LoadExtensionsResult): Lo
 		}
 	}
 	return result;
+}
+
+export function createMainSessionToolsOverride(
+	autoDemoteUnlistedDirect: boolean,
+): (result: LoadExtensionsResult) => LoadExtensionsResult {
+	return (result) => demoteMainSessionToolsOverride(result, { autoDemoteUnlistedDirect });
 }
 
 function buildRulesWithoutDocs(

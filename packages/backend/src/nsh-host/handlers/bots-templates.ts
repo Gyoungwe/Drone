@@ -71,7 +71,6 @@ const READ_ONLY_REVIEW_TOOLS = new Set([
 	"grep",
 	"find",
 	"ls",
-	"contact_supervisor",
 	"bot_report",
 	"evidence_validate_manifest",
 	"evidence_validate_capsule",
@@ -82,6 +81,8 @@ const READ_ONLY_REVIEW_TOOLS = new Set([
 	"show_image",
 	"provenance_graph_query",
 	"experiment_ledger_read",
+	"research_ledger_read",
+	"slide_inspect",
 ]);
 
 export function isVerifiedReadOnlyReviewBot(bot: BotDetail): boolean {

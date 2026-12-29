@@ -1,6 +1,8 @@
 ---
 name: result-review
 description: 审核 bot 的四步独立硬核验与多模态审图规程：核对冻结方案、证据胶囊与重放、跨权威库交叉印证、核查零假引文与统计严谨性，全项过关才签发 pass。
+metadata:
+  domain: writing-review
 ---
 
 # Result review

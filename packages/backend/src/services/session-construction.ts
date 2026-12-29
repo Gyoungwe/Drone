@@ -42,7 +42,7 @@ import type { ApprovalService } from "./approvals";
 import { buildMainCalendarExtension } from "./session-calendar";
 import {
 	applyMainBotInitialTools,
-	demoteMainSessionToolsOverride,
+	createMainSessionToolsOverride,
 	MAIN_SESSION_DEFAULT_TOOL_MODIFIERS,
 	MAIN_SESSION_RETIRED_TOOLS,
 	mainSessionCoreExtensions,
@@ -205,7 +205,7 @@ export class SessionConstructionService {
 				...prepared,
 				...(skillsPolicy ? { skillsOverride: skillsPolicy.apply } : {}),
 				...(!readOnly && !this.host.options.tools
-					? { extensionsOverride: demoteMainSessionToolsOverride }
+					? { extensionsOverride: createMainSessionToolsOverride(Boolean(this.host.options.bundledBots)) }
 					: {}),
 			});
 			eventBus = loaded.eventBus;

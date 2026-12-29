@@ -1,6 +1,8 @@
 ---
 name: literature-close-reading
 description: 文献 bot 的「单篇精读」工作方案（只读）：带回执地读一篇论文（本地 PDF 或经 literature_search / fetch_content 获取的在线来源），整理研究问题、主张、方法与局限，研究笔记与 Zotero 条目只作候选交回。
+metadata:
+  domain: literature-web
 ---
 
 # Close reading

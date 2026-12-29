@@ -1,6 +1,8 @@
 ---
 name: main-candidates
 description: 主 bot 的「收候选」工作方案：bot 回报里带候选（研究笔记、Wiki 修改建议、Zotero 条目）时，逐条给用户看，用户在确认窗里同意后由对应采纳器写入或提交待审；不同意就不写。采纳与否记进交接。
+metadata:
+  domain: knowledge-base
 ---
 
 # Candidates from a bot
