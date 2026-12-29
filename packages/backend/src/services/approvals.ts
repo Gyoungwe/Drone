@@ -219,7 +219,9 @@ export class ApprovalService {
 						...(built?.scenario ? { scenario: built.scenario } : {}),
 					}
 				: undefined;
-			return this.settleGate(gate, requestId, gateAnswer, request.title, effectiveMeta);
+			return this.settleGate(gate, requestId, gateAnswer, request.title, effectiveMeta, {
+				requestedAnswer: answer,
+			});
 		}
 		return undefined;
 	}
@@ -257,14 +259,9 @@ export class ApprovalService {
 						...(built.scenario ? { scenario: built.scenario } : {}),
 					}
 				: undefined;
-			const sessionId = this.settleGate(
-				gate,
-				requestId,
-				decision.answer,
-				request.title,
-				effectiveMeta,
-				decision.memoryPattern,
-			);
+			const sessionId = this.settleGate(gate, requestId, decision.answer, request.title, effectiveMeta, {
+				memoryPattern: decision.memoryPattern,
+			});
 			return { ok: true, sessionId, decision };
 		}
 		return { ok: false, code: "NOT_FOUND", error: "Approval expired" };
@@ -291,7 +288,7 @@ export class ApprovalService {
 		answer: PermissionAnswer,
 		title: string,
 		meta: PermissionRequestMeta | undefined,
-		memoryPattern?: string,
+		extra?: { memoryPattern?: string; requestedAnswer?: PermissionAnswer },
 	): string {
 		const before = gate.listPending().map((pending) => pending.id);
 		gate.respond(requestId, answer);
@@ -301,14 +298,14 @@ export class ApprovalService {
 			this.contextual.delete(id);
 			this.dispatchResolved({ sessionId, requestId: id, answered: true, answer });
 		}
-		if (answer === "allowAlways") {
+		if ((extra?.requestedAnswer ?? answer) === "allowAlways") {
 			this.options.onDecision?.({
 				sessionId,
 				requestId,
 				answer,
 				title,
 				meta,
-				...(memoryPattern ? { memoryPattern } : {}),
+				...(extra?.memoryPattern ? { memoryPattern: extra.memoryPattern } : {}),
 			});
 		}
 		return sessionId;
