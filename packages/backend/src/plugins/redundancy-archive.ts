@@ -228,8 +228,8 @@ function readManifest(dir: string, id: string, strictPaths = false, skillsRoot?:
 		return null;
 	}
 }
-function selectArchivableItems(agentDir: string, itemIds: readonly string[]) {
-	const { archivableItems, protectedItems } = auditRedundancy(agentDir);
+function selectArchivableItems(agentDir: string, itemIds: readonly string[], cwd?: string) {
+	const { archivableItems, protectedItems } = auditRedundancy(agentDir, cwd ? { cwd } : {});
 	const arch = new Map(archivableItems.map((i) => [i.id, i]));
 	const prot = new Set(protectedItems.flatMap((i) => [i.id, i.name, i.relativePath ?? ""]));
 	const protRels = protectedItems.map((i) => i.relativePath).filter((r): r is string => Boolean(r));
@@ -245,12 +245,16 @@ function selectArchivableItems(agentDir: string, itemIds: readonly string[]) {
 		return it;
 	});
 }
-export async function archiveRedundant(agentDir: string, itemIds: readonly string[]) {
+export async function archiveRedundant(
+	agentDir: string,
+	itemIds: readonly string[],
+	opts?: { readonly cwd?: string },
+) {
 	if (!Array.isArray(itemIds) || !itemIds.length) fail("INVALID_ARGS", "itemIds required");
 	const [skillsRoot, archRoot] = [resolve(agentDir, "skills"), resolve(agentDir, "drone", "archive")];
 	await mkdir(archRoot, { recursive: true, mode: 0o700 });
 	return withArchiveLock(archRoot, async () => {
-		const selected = selectArchivableItems(agentDir, itemIds);
+		const selected = selectArchivableItems(agentDir, itemIds, opts?.cwd);
 		if (hasOverlap(selected.map((i) => i.relativePath ?? ""))) fail("INVALID_ARGS", "Overlap");
 		await Promise.all([assertNoSymlinkAncestors(skillsRoot), assertNoSymlinkAncestors(archRoot)]);
 		const timestamp = new Date().toISOString();
@@ -369,15 +373,13 @@ export async function restoreArchive(agentDir: string, archiveId: string, itemId
 		} catch (err) {
 			if (err instanceof NshHostError && err.code === "PARTIAL_RESTORE") throw err;
 			const rollbackErrors: string[] = [];
-			for (const [s, d] of moved.reverse()) {
+			for (const [s, d] of moved.reverse())
 				await moveDir(d, s).catch((re) => rollbackErrors.push(`${d}: ${String(re)}`));
-			}
-			if (rollbackErrors.length > 0) {
+			if (rollbackErrors.length > 0)
 				fail(
 					"RESTORE_ROLLBACK_FAILED",
 					`Restore failed and rollback incomplete: ${rollbackErrors.join("; ")}`,
 				);
-			}
 			throw err;
 		}
 	});

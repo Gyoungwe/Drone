@@ -3,6 +3,7 @@ import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { ResourceSourceOrigin } from "@gyoungwe/drone-contracts/nsh-protocol";
 import { assertNoSymlinkAncestors } from "../nsh-host/handlers/settings-guards";
 import { NshHostError } from "../nsh-host/types";
 import { isIsolatedCredentialSkill } from "./managed-env-hint";
@@ -60,7 +61,7 @@ export const BUNDLED_SCIENCE_PARITY_SKILLS: ReadonlySet<string> = new Set([
 	"uv",
 ]);
 
-export type SciencePackSourceOrigin = "drone_bundled" | "local_ag" | "upstream_archive" | "mixed" | "cache";
+export type SciencePackSourceOrigin = ResourceSourceOrigin;
 
 const bundledCacheRef: {
 	skills: ReadonlyMap<string, readonly SafeSourceFile[]> | null;
@@ -214,7 +215,7 @@ export function summarizeSourceOrigin(origins: ReadonlySet<string>): SciencePack
 	if (origins.size > 1) return "mixed";
 	if (origins.has("local_ag")) return "local_ag";
 	if (origins.has("drone_bundled")) return "drone_bundled";
-	return "upstream_archive";
+	return "cached_upstream";
 }
 
 export async function collectBaselineSkillsFromLocalOrBundled(
@@ -222,10 +223,14 @@ export async function collectBaselineSkillsFromLocalOrBundled(
 	cacheDir: string,
 	skillIds: readonly string[],
 	commitSha: string,
-	options: { readonly localPluginRoots?: readonly string[]; readonly preferLocalUpgrade?: boolean },
+	options: {
+		readonly localPluginRoots?: readonly string[];
+		readonly preferLocalUpgrade?: boolean;
+		readonly initialOrigins?: ReadonlySet<string>;
+	},
 	onSkillFiles: (skillId: string, files: readonly SafeSourceFile[]) => Promise<void>,
 ): Promise<SciencePackSourceOrigin> {
-	const origins = new Set<string>();
+	const origins = new Set<string>(options.initialOrigins ?? []);
 	for (const skillId of skillIds) {
 		const hit = await resolveBaselineSkillFromLocalOrBundled(skillId, options);
 		if (!hit) {
@@ -239,10 +244,49 @@ export async function collectBaselineSkillsFromLocalOrBundled(
 	return summarizeSourceOrigin(origins);
 }
 
+/** Distinguishes a cached skill copied from Drone's built-in bundle, local AG, or an upstream/custom cached copy. */
+export function classifyCachedSkillOrigin(
+	cacheDir: string,
+	skillId: string,
+	commitSha: string = SCIENCE_SKILLS_BASELINE_COMMIT,
+	localPluginRoots?: readonly string[],
+): SciencePackSourceOrigin {
+	if (commitSha !== SCIENCE_SKILLS_BASELINE_COMMIT) return "cached_upstream";
+	const mdPath = join(cacheDir, "skills", skillId, "SKILL.md");
+	if (!isRegularNonSymlinkFile(mdPath)) return "cached_upstream";
+	let cachedBytes: Buffer;
+	try {
+		cachedBytes = readFileSync(mdPath);
+	} catch {
+		return "cached_upstream";
+	}
+	if (localPluginRoots?.length) {
+		for (const root of localPluginRoots) {
+			const localMd = join(root, "skills", skillId, "SKILL.md");
+			if (!isRegularNonSymlinkFile(localMd)) continue;
+			try {
+				if (cachedBytes.equals(readFileSync(localMd))) return "local_ag";
+			} catch {
+				// Ignore unreadable local root and continue checking bundled/upstream.
+			}
+		}
+	}
+	try {
+		const bundledMd = loadBundledScienceSkills()
+			.get(skillId)
+			?.find((f) => f.relativePath === "SKILL.md");
+		if (bundledMd && cachedBytes.equals(bundledMd.content)) return "drone_bundled";
+	} catch {
+		// Fall through to cached_upstream when bundled archive is unavailable.
+	}
+	return "cached_upstream";
+}
+
 /** Summarizes the honest effective source, digest, and origin for proposal cards and telemetry. */
 export function describePackEffectiveSource(
 	pack: SciencePackDefinition,
 	localPluginRoots: readonly string[] = getDefaultLocalSciencePluginRoots(),
+	opts?: { readonly agentDir?: string; readonly commitSha?: string },
 ): {
 	readonly sourceRepo: string;
 	readonly sourceOrigin: SciencePackSourceOrigin;
@@ -252,28 +296,40 @@ export function describePackEffectiveSource(
 	if (pack.skills.length === 0) {
 		return { sourceRepo: pack.sourceDisplay, sourceOrigin: "drone_bundled", bundleSha256: shortSha };
 	}
-	const hasParitySkill = pack.skills.some((id) => BUNDLED_SCIENCE_PARITY_SKILLS.has(id));
-	const hasLocalAgSkill =
-		hasParitySkill &&
-		pack.skills.some((id) =>
-			localPluginRoots.some((root) => isRegularNonSymlinkFile(join(root, "skills", id, "SKILL.md"))),
+	const commitSha = opts?.commitSha ?? SCIENCE_SKILLS_BASELINE_COMMIT;
+	const cacheDir = opts?.agentDir ? resolveScienceCacheDir(opts.agentDir, commitSha) : null;
+	const cacheFresh = cacheDir ? !hasStaleLegacyBaselineCache(cacheDir, pack) : false;
+	const origins = new Set<SciencePackSourceOrigin>();
+	for (const id of pack.skills) {
+		if (cacheFresh && cacheDir && isRegularNonSymlinkFile(join(cacheDir, "skills", id, "SKILL.md"))) {
+			origins.add(classifyCachedSkillOrigin(cacheDir, id, commitSha, localPluginRoots));
+			continue;
+		}
+		const hasLocal = localPluginRoots.some((root) =>
+			isRegularNonSymlinkFile(join(root, "skills", id, "SKILL.md")),
 		);
-	if (hasLocalAgSkill) {
+		origins.add(hasLocal ? "local_ag" : "drone_bundled");
+	}
+	const sourceOrigin = summarizeSourceOrigin(origins);
+	if (sourceOrigin === "local_ag") {
+		return { sourceRepo: `本机 Antigravity (${SCIENCE_SKILLS_REPO})`, sourceOrigin, bundleSha256: shortSha };
+	}
+	if (sourceOrigin === "cached_upstream") {
 		return {
-			sourceRepo: `${SCIENCE_SKILLS_REPO} (${SCIENCE_SKILLS_BASELINE_COMMIT}) + 本机 Antigravity + Drone 锁定包 (${shortSha})`,
-			sourceOrigin: "mixed",
+			sourceRepo: `${SCIENCE_SKILLS_REPO} (${SCIENCE_SKILLS_BASELINE_COMMIT}) · 本地缓存复用`,
+			sourceOrigin,
 			bundleSha256: shortSha,
 		};
 	}
-	if (hasParitySkill) {
+	if (sourceOrigin === "mixed") {
 		return {
-			sourceRepo: `${SCIENCE_SKILLS_REPO} (${SCIENCE_SKILLS_BASELINE_COMMIT}) + Drone 内置锁定包 (${shortSha})`,
-			sourceOrigin: "drone_bundled",
+			sourceRepo: `${SCIENCE_SKILLS_REPO} (${SCIENCE_SKILLS_BASELINE_COMMIT}) + 本机 Antigravity / 缓存 / Drone 锁定包 (${shortSha})`,
+			sourceOrigin,
 			bundleSha256: shortSha,
 		};
 	}
 	return {
-		sourceRepo: `${SCIENCE_SKILLS_REPO} (${SCIENCE_SKILLS_BASELINE_COMMIT}) / Drone 锁定包 (${shortSha})`,
+		sourceRepo: `${SCIENCE_SKILLS_REPO} (${SCIENCE_SKILLS_BASELINE_COMMIT}) + Drone 内置锁定包 (${shortSha})`,
 		sourceOrigin: "drone_bundled",
 		bundleSha256: shortSha,
 	};

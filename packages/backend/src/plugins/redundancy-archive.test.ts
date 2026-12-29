@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -30,6 +31,17 @@ async function setupArchiveEnv(onTestFinished: (fn: () => Promise<void> | void) 
 	return { root, agentDir, skillsRoot };
 }
 
+function makeSourceLock(files: Record<string, string>): string {
+	return JSON.stringify({
+		version: 1,
+		sourceUrl: "https://example.org",
+		files: Object.entries(files).map(([path, body]) => ({
+			path,
+			sha256: createHash("sha256").update(body).digest("hex"),
+		})),
+	});
+}
+
 async function seedSkill(dir: string, files: Record<string, string>) {
 	await mkdir(dir, { recursive: true });
 	for (const [rel, body] of Object.entries(files)) {
@@ -49,9 +61,13 @@ it("atomically archives redundant skills with manifest.json and restores them 10
 		"scripts/run.py": "print('v1')\n",
 		".drone-source.json": JSON.stringify({ version: 1, sourceUrl: "https://example.org" }),
 	});
-	await seedSkill(join(skillsRoot, "research-packs/bioskills/clinvar-lookup"), {
+	const clinvarFiles = {
 		"SKILL.md": "---\nname: clinvar-lookup\n---\n# ClinVar\n",
 		"references/guide.md": "Guide content\n",
+	};
+	await seedSkill(join(skillsRoot, "research-packs/bioskills/clinvar-lookup"), {
+		...clinvarFiles,
+		".drone-source.json": makeSourceLock(clinvarFiles),
 	});
 
 	const archived = await archiveRedundant(agentDir, [
@@ -98,7 +114,10 @@ it("red-team: refuses archiving user-authored skills, symlinks, MCP advisories, 
 	const { root, agentDir, skillsRoot } = await setupArchiveEnv(onTestFinished);
 	await seedEnabledGenomics(agentDir);
 	await seedSkill(join(skillsRoot, "ppt-master"), { "SKILL.md": "# User custom\n" });
-	await seedSkill(join(skillsRoot, "research-packs/bioskills/clinvar-lookup"), { "SKILL.md": "# Dup\n" });
+	await seedSkill(join(skillsRoot, "research-packs/bioskills/clinvar-lookup"), {
+		"SKILL.md": "# Dup\n",
+		".drone-source.json": makeSourceLock({ "SKILL.md": "# Dup\n" }),
+	});
 	await writeFile(join(agentDir, "mcp.json"), JSON.stringify({ mcpServers: { pubmed: { command: "npx" } } }));
 
 	const ext = join(root, "outside");

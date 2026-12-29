@@ -67,6 +67,42 @@ export type ResourceProposalType =
 	| "update_upstream"
 	| "dedup_archive";
 
+export type ResourceSourceOrigin = "drone_bundled" | "local_ag" | "cached_upstream" | "mixed";
+
+export interface ResourceProposalFailedItemDto {
+	readonly name: string;
+	readonly error: string;
+}
+
+export interface ResourceProposalApplyReceipt {
+	readonly requestId?: string;
+	readonly sessionId?: string;
+	readonly proposalId?: string;
+	readonly targetId: string;
+	readonly proposalType: ResourceProposalType;
+	readonly applied: boolean;
+	readonly effectiveScope?: "global" | "project";
+	readonly reloaded: boolean;
+	readonly pendingReload: boolean;
+	readonly matchedSessions?: number;
+	readonly reloadError?: string;
+	readonly errorCode?: string;
+	readonly message?: string;
+	readonly cancelled?: boolean;
+	readonly requiresRePreview?: boolean;
+	readonly sourceOrigin?: ResourceSourceOrigin;
+	readonly bundleSha256?: string;
+	readonly failedItems?: readonly ResourceProposalFailedItemDto[];
+}
+
+export interface ResourceProposalReceiptEvent {
+	readonly type: "resource_proposal_receipt";
+	readonly sessionId: string;
+	readonly requestId?: string;
+	readonly receipt: ResourceProposalApplyReceipt;
+	readonly at: number;
+}
+
 export interface PermissionResourceProposalContext {
 	readonly resourceKind?: string;
 	readonly targetPath?: string;
@@ -76,6 +112,8 @@ export interface PermissionResourceProposalContext {
 	readonly targetId?: string;
 	readonly title?: string;
 	readonly sourceRepo?: string;
+	readonly sourceOrigin?: ResourceSourceOrigin;
+	readonly currentlyDisabledGlobally?: boolean;
 	readonly license?: string;
 	readonly itemCountSummary?: string;
 	readonly runtimeBadge?: string;

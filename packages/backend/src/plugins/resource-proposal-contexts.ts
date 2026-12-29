@@ -181,19 +181,25 @@ export function buildPackContext(
 	proposalType: "install_missing" | "enable_existing",
 	rt: BioContextRuntimeAvailability,
 	extra?: {
+		readonly agentDir?: string;
 		readonly localPluginRoots?: readonly string[];
+		readonly currentlyDisabledGlobally?: boolean;
 		readonly metadata?: Readonly<Record<string, string>>;
 	},
 ): PermissionResourceProposalContext {
 	const views = pack.views.length ? ` + ${pack.views.length} 视图` : "";
 	const mcps = pack.mcpServers.length ? ` + ${pack.mcpServers.length} MCP` : "";
-	const effective = describePackEffectiveSource(pack, extra?.localPluginRoots);
+	const effective = describePackEffectiveSource(pack, extra?.localPluginRoots, {
+		agentDir: extra?.agentDir,
+	});
 	return {
 		resourceKind: "pack",
 		proposalType,
 		targetId: `pack:builtin:${pack.packId}`,
 		title: pack.name[0],
 		sourceRepo: effective.sourceRepo,
+		sourceOrigin: effective.sourceOrigin,
+		...(extra?.currentlyDisabledGlobally ? { currentlyDisabledGlobally: true } : {}),
 		license: normalizeProposalLicense(pack.license),
 		itemCountSummary: `含 ${pack.skills.length} 项技能${mcps}${views}`,
 		runtimeBadge: rt.uv ? "uv（已就绪）" : "需安装 uv",
@@ -203,6 +209,7 @@ export function buildPackContext(
 			sourceOrigin: effective.sourceOrigin,
 			bundleSha256: effective.bundleSha256,
 			upstreamCommit: SCIENCE_SKILLS_BASELINE_COMMIT,
+			...(extra?.currentlyDisabledGlobally ? { currentlyDisabledGlobally: "true" } : {}),
 			...(extra?.metadata ?? {}),
 		},
 	};
@@ -290,6 +297,7 @@ export function buildLocalAgContext(
 		targetId,
 		title: info.displayName,
 		sourceRepo: `.gemini/config/plugins/${info.pluginId}`,
+		sourceOrigin: "local_ag",
 		license: normalizeProposalLicense(info.license),
 		itemCountSummary: `含 ${info.skillCount} 项技能${mcps}（v${info.version}）`,
 		runtimeBadge: rt.uv ? "uv（已就绪）" : "需安装 uv",

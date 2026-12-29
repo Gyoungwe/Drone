@@ -200,15 +200,16 @@ export const DATASET_UI_HELPERS_JS = `
     }).then(function(r){return r.json();});
   }
   function downloadXlsx(){
+    if(window.__droneSidecarBridge&&typeof window.__droneSidecarBridge.postToHost==='function'){
+      window.__droneSidecarBridge.postToHost({type:'sidecar:export_xlsx',instanceId:INSTANCE_ID});
+      return;
+    }
     fetch('/api/export.xlsx',{credentials:'same-origin',headers:{'X-Drone-Instance':INSTANCE_ID}})
       .then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.blob();})
       .then(function(blob){
         var url=URL.createObjectURL(blob);
         var a=document.createElement('a');a.href=url;a.download='curated-dataset.xlsx';
         document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(url);},1000);
-        if(window.__droneSidecarBridge&&window.__droneSidecarBridge.postToHost){
-          window.__droneSidecarBridge.postToHost({type:'sidecar:export_xlsx',instanceId:INSTANCE_ID});
-        }
       }).catch(function(e){conflictMsg='导出 Excel 失败：'+String(e&&e.message||e);renderBanner();});
   }
   function renderXmlHighlighted(pre,src){

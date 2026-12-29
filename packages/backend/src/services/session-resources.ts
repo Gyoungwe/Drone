@@ -365,9 +365,11 @@ export class SessionResourceService {
 		const target = cwd ? resolve(cwd) : undefined;
 		let reloaded = 0;
 		let deferred = 0;
+		let matchedSessions = 0;
 		const failed: Array<{ sessionId: string; error: string }> = [];
 		for (const entry of this.host.registry.list()) {
 			if (target && resolve(entry.cwd) !== target) continue;
+			matchedSessions += 1;
 			const { sessionId } = entry.session;
 			if ((this.loadedGenerations.get(sessionId) ?? 0) >= generation) continue;
 			if (entry.session.isStreaming || entry.session.isCompacting) {
@@ -389,6 +391,6 @@ export class SessionResourceService {
 					error: this.lastReloadErrors.get(sessionId) ?? "MCP session reload failed",
 				});
 		}
-		return { reloaded, deferred, failed };
+		return { reloaded, deferred, failed, matchedSessions };
 	}
 }

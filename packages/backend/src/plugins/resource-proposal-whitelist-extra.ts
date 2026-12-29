@@ -149,13 +149,14 @@ export function resolveDedupTarget(
 	agentDir: string,
 	proposalType: ResourceProposalType,
 	targetId: string,
+	cwd?: string,
 ): WhitelistResult {
 	if (proposalType !== "dedup_archive") return reject("Dedup target requires dedup_archive proposalType");
 	const key = targetId.slice("dedup:".length);
 	const keyLower = key.toLowerCase();
 	if (keyLower.startsWith("protected:") || keyLower.startsWith("symlink:"))
 		return reject(`Protected target refused: ${key}`);
-	const report = auditRedundancy(agentDir);
+	const report = auditRedundancy(agentDir, { ...(cwd ? { cwd } : {}) });
 	if (
 		report.protectedItems.some(
 			(p) =>

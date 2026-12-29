@@ -1,4 +1,5 @@
 import type { SkillCatalogEntry } from "./host-types.ts";
+import type { McpReloadReceipt } from "./types-mcp.ts";
 
 export type SkillCatalogSourceId =
 	| "k-dense-scientific"
@@ -260,6 +261,8 @@ export interface SkillsUpdateResult {
 	readonly updated: readonly string[];
 	readonly skipped: readonly string[];
 	readonly failed: ReadonlyArray<{ readonly name: string; readonly error: string }>;
+	readonly reloadReceipt?: McpReloadReceipt;
+	readonly reloadError?: string;
 }
 
 export interface NshSkillsRpcMethods {

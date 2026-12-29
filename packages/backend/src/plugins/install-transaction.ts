@@ -14,6 +14,11 @@ import {
 	reconcileComponentOwners,
 } from "./component-owners";
 import { detectPluginInstallConflicts, type SkillConflictAdvisory } from "./install-conflict-check";
+import {
+	executeTogglePluginLocked,
+	type TogglePluginInput,
+	type TogglePluginOutcome,
+} from "./install-transaction-toggle";
 import type { DronePluginManifest } from "./manifest";
 import {
 	computePreviewDigest,
@@ -23,15 +28,10 @@ import {
 	syncPluginMcpServersOnInstall,
 } from "./plugin-mcp-sync";
 import { type InstalledPluginRecord, PluginRegistryStore, type PluginUpstreamMeta } from "./registry";
-import {
-	projectManagedSkills,
-	removeProjectedSkills,
-	resolveSkillsProjectionRoot,
-	syncToggledSkillProjections,
-} from "./science-fetch";
+import { projectManagedSkills, removeProjectedSkills, resolveSkillsProjectionRoot } from "./science-fetch";
 import { copyStaticSnapshot, type SafeSourceFile } from "./source-tree";
 
-export { computePreviewDigest, deriveInstallId };
+export { computePreviewDigest, deriveInstallId, type TogglePluginInput, type TogglePluginOutcome };
 
 export interface TransactionJournalEntry {
 	readonly txId: string;
@@ -43,6 +43,13 @@ export interface TransactionJournalEntry {
 	readonly createdAt: string;
 }
 
+export interface ExpectedExistingPlugin {
+	readonly activeRevision: string;
+	readonly version: string;
+	readonly scope: PluginScope;
+	readonly projectCwd?: string;
+}
+
 export interface InstallTransactionInput {
 	readonly manifest: DronePluginManifest;
 	readonly files: readonly SafeSourceFile[];
@@ -50,6 +57,7 @@ export interface InstallTransactionInput {
 	readonly projectCwd?: string;
 	readonly expectedPreviewDigest: string;
 	readonly installId?: string;
+	readonly expectedExisting?: ExpectedExistingPlugin;
 	readonly upstream?: PluginUpstreamMeta;
 	readonly preExistingUserComponents?: ReadonlySet<ComponentKey>;
 }
@@ -68,17 +76,31 @@ export interface RemoveTransactionOutcome {
 	readonly registryRevision: number;
 }
 
-const toggleSetItem = (list: readonly string[], item: string, include: boolean): string[] => {
-	const set = new Set(list);
-	if (include) set.add(item);
-	else set.delete(item);
-	return [...set].sort();
-};
 const collectManifestComponentKeys = (m: DronePluginManifest): ComponentKey[] => [
 	...m.skills.map((s) => makeComponentKey("skill", s.id)),
 	...m.mcpServers.map((s) => makeComponentKey("mcp", s.id)),
 	...m.sidecars.map((v) => makeComponentKey("view", v.id)),
 ];
+
+function assertExpectedExistingLocked(
+	existing: InstalledPluginRecord | undefined,
+	input: InstallTransactionInput,
+): void {
+	const exp = input.expectedExisting;
+	if (!exp) return;
+	if (
+		!existing ||
+		existing.activeRevision !== exp.activeRevision ||
+		existing.manifest.version !== exp.version ||
+		existing.scope !== exp.scope ||
+		(existing.projectCwd ?? "") !== (exp.projectCwd ?? "")
+	) {
+		throw new NshHostError(
+			"APPROVAL_BINDING_DRIFT",
+			`Plugin "${input.manifest.pluginKey}" changed before commit; please re-preview.`,
+		);
+	}
+}
 
 export class PluginInstallTransactionManager {
 	readonly agentDir: string;
@@ -245,6 +267,66 @@ export class PluginInstallTransactionManager {
 		return { ...result, revisionDir, ...(advisories.length ? { conflictAdvisories: advisories } : {}) };
 	}
 
+	private async executeInstallLocked(
+		input: InstallTransactionInput,
+		actualDigest: string,
+		hooks?: { readonly beforeCommit?: () => Promise<void> | void },
+	): Promise<InstallTransactionOutcome> {
+		const current = this.store.read();
+		const existing = input.installId
+			? current.plugins.find((p) => p.installId === input.installId)
+			: current.plugins.find(
+					(p) =>
+						p.pluginKey === input.manifest.pluginKey &&
+						p.scope === input.scope &&
+						(p.projectCwd ?? "") === (input.projectCwd ?? ""),
+				);
+		assertExpectedExistingLocked(existing, input);
+		const installId =
+			existing?.installId ??
+			input.installId ??
+			deriveInstallId(input.manifest.pluginKey, input.scope, input.projectCwd);
+		const revisionDigest = actualDigest.slice(0, 16);
+		const txId = randomUUID();
+		const stagingDir = join(this.stagingRoot, txId);
+		const revisionsRoot = join(this.store.rootDir, installId, "revisions");
+		const targetRevisionDir = join(revisionsRoot, revisionDigest);
+		const journalEntry: TransactionJournalEntry = {
+			txId,
+			installId,
+			revisionDigest,
+			stagingDir,
+			targetRevisionDir,
+			status: "staging",
+			createdAt: new Date().toISOString(),
+		};
+		const journalPath = this.writeJournal(journalEntry);
+		let movedToTarget = false;
+		try {
+			await this.stageRevisionDir(stagingDir, revisionsRoot, targetRevisionDir, input);
+			movedToTarget = true;
+			await hooks?.beforeCommit?.();
+			const outcome = await this.commitWithProjection(
+				current,
+				existing,
+				installId,
+				revisionDigest,
+				targetRevisionDir,
+				input,
+			);
+			await rm(journalPath, { force: true }).catch(() => undefined);
+			return outcome;
+		} catch (err) {
+			await rm(stagingDir, { recursive: true, force: true }).catch(() => undefined);
+			if (movedToTarget && (!existing || existing.activeRevision !== revisionDigest)) {
+				await rm(targetRevisionDir, { recursive: true, force: true }).catch(() => undefined);
+			}
+			this.writeJournal({ ...journalEntry, status: "rolled_back" });
+			await rm(journalPath, { force: true }).catch(() => undefined);
+			throw err;
+		}
+	}
+
 	async install(
 		input: InstallTransactionInput,
 		hooks?: { readonly beforeCommit?: () => Promise<void> | void },
@@ -261,60 +343,7 @@ export class PluginInstallTransactionManager {
 				"Plugin source or manifest changed since preview; please re-preview before installing.",
 			);
 		}
-		return this.store.withLock(async () => {
-			const current = this.store.read();
-			const existing = input.installId
-				? current.plugins.find((p) => p.installId === input.installId)
-				: current.plugins.find(
-						(p) =>
-							p.pluginKey === input.manifest.pluginKey &&
-							p.scope === input.scope &&
-							(p.projectCwd ?? "") === (input.projectCwd ?? ""),
-					);
-			const installId =
-				existing?.installId ??
-				input.installId ??
-				deriveInstallId(input.manifest.pluginKey, input.scope, input.projectCwd);
-			const revisionDigest = actualDigest.slice(0, 16);
-			const txId = randomUUID();
-			const stagingDir = join(this.stagingRoot, txId);
-			const revisionsRoot = join(this.store.rootDir, installId, "revisions");
-			const targetRevisionDir = join(revisionsRoot, revisionDigest);
-			const journalEntry: TransactionJournalEntry = {
-				txId,
-				installId,
-				revisionDigest,
-				stagingDir,
-				targetRevisionDir,
-				status: "staging",
-				createdAt: new Date().toISOString(),
-			};
-			const journalPath = this.writeJournal(journalEntry);
-			let movedToTarget = false;
-			try {
-				await this.stageRevisionDir(stagingDir, revisionsRoot, targetRevisionDir, input);
-				movedToTarget = true;
-				await hooks?.beforeCommit?.();
-				const outcome = await this.commitWithProjection(
-					current,
-					existing,
-					installId,
-					revisionDigest,
-					targetRevisionDir,
-					input,
-				);
-				await rm(journalPath, { force: true }).catch(() => undefined);
-				return outcome;
-			} catch (err) {
-				await rm(stagingDir, { recursive: true, force: true }).catch(() => undefined);
-				if (movedToTarget && (!existing || existing.activeRevision !== revisionDigest)) {
-					await rm(targetRevisionDir, { recursive: true, force: true }).catch(() => undefined);
-				}
-				this.writeJournal({ ...journalEntry, status: "rolled_back" });
-				await rm(journalPath, { force: true }).catch(() => undefined);
-				throw err;
-			}
-		});
+		return this.store.withLock(() => this.executeInstallLocked(input, actualDigest, hooks));
 	}
 
 	async remove(installId: string): Promise<RemoveTransactionOutcome> {
@@ -346,54 +375,7 @@ export class PluginInstallTransactionManager {
 		});
 	}
 
-	async toggle(input: {
-		readonly installId: string;
-		readonly enabled: boolean;
-		readonly cwd?: string;
-		readonly skillId?: string;
-	}): Promise<{ readonly enabled: boolean; readonly registryRevision: number }> {
-		return this.store.withLock(async () => {
-			const current = this.store.read();
-			const target = current.plugins.find((p) => p.installId === input.installId);
-			if (!target) throw new NshHostError("NOT_FOUND", `Installed plugin not found: ${input.installId}`);
-			const now = new Date().toISOString();
-			const updated: InstalledPluginRecord = input.skillId
-				? {
-						...target,
-						disabledSkillIds: toggleSetItem(target.disabledSkillIds, input.skillId, !input.enabled),
-						updatedAt: now,
-					}
-				: input.cwd
-					? {
-							...target,
-							disabledProjects: toggleSetItem(target.disabledProjects, input.cwd, !input.enabled),
-							updatedAt: now,
-						}
-					: { ...target, enabled: input.enabled, updatedAt: now };
-			const nextPlugins = current.plugins.map((p) => (p.installId === input.installId ? updated : p));
-			const committed = this.store.writeLocked(
-				{ plugins: nextPlugins, componentOwners: current.componentOwners },
-				current.revision,
-			);
-			const affected = input.skillId
-				? [input.skillId]
-				: !input.cwd
-					? target.manifest.skills.map((s) => s.id)
-					: [];
-			if (affected.length > 0) {
-				const projectionRoot = resolveSkillsProjectionRoot(this.agentDir, target.scope, target.projectCwd);
-				const scopedPlugins = nextPlugins.filter(
-					(p) => resolveSkillsProjectionRoot(this.agentDir, p.scope, p.projectCwd) === projectionRoot,
-				);
-				await syncToggledSkillProjections({
-					projectionRoot,
-					pluginsRootDir: this.store.rootDir,
-					componentOwners: current.componentOwners,
-					allPlugins: scopedPlugins,
-					affectedSkillIds: affected,
-				});
-			}
-			return { enabled: input.enabled, registryRevision: committed.revision };
-		});
+	async toggle(input: TogglePluginInput): Promise<TogglePluginOutcome> {
+		return executeTogglePluginLocked(this.agentDir, this.store, input);
 	}
 }

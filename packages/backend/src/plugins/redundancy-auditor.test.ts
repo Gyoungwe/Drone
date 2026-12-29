@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,11 +10,13 @@ import { getSciencePack } from "./science-packs";
 
 async function writeSkill(dir: string, name: string, body = "# Skill\n", withLock = false) {
 	await mkdir(dir, { recursive: true });
-	await writeFile(join(dir, "SKILL.md"), `---\nname: ${name}\n---\n${body}`);
+	const md = `---\nname: ${name}\n---\n${body}`;
+	await writeFile(join(dir, "SKILL.md"), md);
 	if (withLock) {
+		const sha256 = createHash("sha256").update(md).digest("hex");
 		await writeFile(
 			join(dir, ".drone-source.json"),
-			JSON.stringify({ version: 1, sourceUrl: "https://example.org" }),
+			JSON.stringify({ version: 1, sourceUrl: "https://example.org", files: [{ path: "SKILL.md", sha256 }] }),
 		);
 	}
 }
@@ -50,6 +53,7 @@ async function seedRedundantFixture(agentDir: string, skillsRoot: string) {
 		join(skillsRoot, "research-packs/scientific/skills/alphagenome"),
 		"alphagenome",
 		"B".repeat(200),
+		true,
 	);
 	await writeSkill(join(skillsRoot, "clinvar_database"), "clinvar_database", "official", false);
 	await writeSkill(join(skillsRoot, "clinvar-database"), "clinvar-database", "dup-slug", true);
@@ -57,21 +61,25 @@ async function seedRedundantFixture(agentDir: string, skillsRoot: string) {
 		join(skillsRoot, "research-packs/bioskills/clinvar-lookup"),
 		"clinvar-lookup",
 		"C".repeat(120),
+		true,
 	);
 	await writeSkill(
 		join(skillsRoot, "research-packs/bioskills/microbiome/taxonomy-assignment"),
 		"taxonomy-assignment",
 		"D".repeat(120),
+		true,
 	);
 	await writeSkill(
 		join(skillsRoot, "research-packs/scientific/skills/citation-management"),
 		"citation-management",
 		"E".repeat(100),
+		true,
 	);
 	await writeSkill(
 		join(skillsRoot, "research-packs/scientific/skills/ontology-term-resolution"),
 		"ontology-term-resolution",
 		"F".repeat(100),
+		true,
 	);
 	await writeFile(join(agentDir, ".env"), "SUPER_SECRET_KEY=do_not_read_me\n");
 	const mcpRaw = JSON.stringify({

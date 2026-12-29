@@ -1,4 +1,4 @@
-import type { PluginScope } from "@gyoungwe/drone-contracts/nsh-protocol";
+import type { PluginScope, ResourceSourceOrigin } from "@gyoungwe/drone-contracts/nsh-protocol";
 import { installCatalogConnector } from "../nsh-host/handlers/connectors-catalog-install";
 import { resolvePluginSource } from "../nsh-host/handlers/plugins-source";
 import {
@@ -15,7 +15,11 @@ import {
 	trustedProjectMcpTarget,
 	updateMcpJson,
 } from "../session-engine/mcp-json-store";
-import { computePreviewDigest, PluginInstallTransactionManager } from "./install-transaction";
+import {
+	computePreviewDigest,
+	type ExpectedExistingPlugin,
+	PluginInstallTransactionManager,
+} from "./install-transaction";
 import { archiveRedundant } from "./redundancy-archive";
 import type { ApplyProposalDeps, FailedProposalItem } from "./resource-proposal-apply";
 import { assertMcpEntryMatchesBinding, assertPackBindingCurrent } from "./resource-proposal-binding";
@@ -25,8 +29,12 @@ import { getHostPluginSecurityContext } from "./session-skill-env";
 export interface MutationOutcome {
 	readonly applied: boolean;
 	readonly receipt: Record<string, unknown>;
+	readonly effectiveScope?: PluginScope;
+	readonly effectiveProjectCwd?: string;
+	readonly sourceOrigin?: ResourceSourceOrigin;
+	readonly bundleSha256?: string;
 	readonly failedItems?: readonly FailedProposalItem[];
-	readonly failureCode?: "APPLY_FAILED" | "NO_MATCHING_ITEMS";
+	readonly failureCode?: "APPLY_FAILED" | "NO_MATCHING_ITEMS" | "ALREADY_UP_TO_DATE";
 	readonly failureMessage?: string;
 }
 
@@ -48,6 +56,7 @@ async function installResolvedSource(
 	scope: PluginScope,
 	projectCwd: string | undefined,
 	installId?: string,
+	expectedExisting?: ExpectedExistingPlugin,
 ) {
 	const digest = computePreviewDigest({
 		manifest: resolved.manifest,
@@ -62,6 +71,7 @@ async function installResolvedSource(
 		projectCwd,
 		expectedPreviewDigest: digest,
 		...(installId ? { installId } : {}),
+		...(expectedExisting ? { expectedExisting } : {}),
 		...(resolved.upstream ? { upstream: resolved.upstream } : {}),
 	});
 }
@@ -84,10 +94,20 @@ async function applyPack(
 		const res = await tx.toggle({
 			installId: target.installedRecord.installId,
 			enabled: true,
-			...(scope === "project" ? { cwd: deps.cwd } : {}),
+			...(scope === "project" ? { cwd: deps.cwd } : { clearProjectDisableCwd: deps.cwd }),
+			expectedRevision: target.approvalBinding.revision,
+			expectedVersion: target.approvalBinding.version,
+			expectedScope: target.approvalBinding.scope,
+			expectedProjectCwd: target.approvalBinding.projectCwd ?? "",
+			expectedEnabled: target.installedRecord.enabled,
+			expectedDisabledProjects: target.installedRecord.disabledProjects,
 		});
+		const effectiveScope: PluginScope = scope === "project" ? "project" : res.scope;
+		const effectiveProjectCwd = effectiveScope === "project" ? (res.projectCwd ?? deps.cwd) : undefined;
 		return {
 			applied: true,
+			effectiveScope,
+			...(effectiveProjectCwd ? { effectiveProjectCwd } : {}),
 			receipt: { action: "plugins.toggle", installId: target.installedRecord.installId, ...res },
 		};
 	}
@@ -99,12 +119,22 @@ async function applyPack(
 			sciencePackFetcher: deps.sciencePackFetcher,
 			scienceArchiveFetcher: deps.scienceArchiveFetcher,
 			upstreamFetchOpts: deps.fetchOpts,
+			localPluginRoots: deps.localPluginRoots,
 		},
 		{ allowOfflineDegrade: false },
 	);
 	assertNotAborted(deps.signal, target.targetId);
 	const res = await installResolvedSource(tx, resolved, scope, scope === "project" ? deps.cwd : undefined);
-	return packReceipt("plugins.install", res);
+	return packReceipt(
+		"plugins.install",
+		res,
+		{
+			...(resolved.sourceOrigin ? { sourceOrigin: resolved.sourceOrigin } : {}),
+			...(resolved.bundleSha256 ? { bundleSha256: resolved.bundleSha256 } : {}),
+		},
+		resolved.sourceOrigin,
+		resolved.bundleSha256,
+	);
 }
 
 async function enableExistingMcp(
@@ -185,13 +215,21 @@ function packReceipt(
 	action: string,
 	res: Awaited<ReturnType<typeof installResolvedSource>>,
 	extra?: Record<string, unknown>,
-) {
+	sourceOrigin?: ResourceSourceOrigin,
+	bundleSha256?: string,
+): MutationOutcome {
 	return {
 		applied: true as const,
+		effectiveScope: res.record.scope,
+		...(res.record.projectCwd ? { effectiveProjectCwd: res.record.projectCwd } : {}),
+		...(sourceOrigin ? { sourceOrigin } : {}),
+		...(bundleSha256 ? { bundleSha256 } : {}),
 		receipt: {
 			action,
 			installId: res.record.installId,
 			pluginKey: res.record.pluginKey,
+			scope: res.record.scope,
+			...(res.record.projectCwd ? { projectCwd: res.record.projectCwd } : {}),
 			revision: res.record.revision,
 			registryRevision: res.registryRevision,
 			...extra,
@@ -215,7 +253,8 @@ async function applyLocalAg(
 		scope,
 		scope === "project" ? deps.cwd : undefined,
 	);
-	return packReceipt("plugins.install_local_ag", res);
+	const origin: ResourceSourceOrigin = resolved.sourceOrigin ?? "local_ag";
+	return packReceipt("plugins.install_local_ag", res, { sourceOrigin: origin }, origin);
 }
 
 async function applyUpdatePlugin(
@@ -232,6 +271,7 @@ async function applyUpdatePlugin(
 			sciencePackFetcher: deps.sciencePackFetcher,
 			scienceArchiveFetcher: deps.scienceArchiveFetcher,
 			upstreamFetchOpts: deps.fetchOpts,
+			localPluginRoots: deps.localPluginRoots,
 		},
 		{ allowOfflineDegrade: false, targetCommit: target.latestCommit },
 	);
@@ -242,6 +282,12 @@ async function applyUpdatePlugin(
 		target.record.scope,
 		target.record.projectCwd,
 		target.record.installId,
+		{
+			activeRevision: target.record.activeRevision,
+			version: target.record.manifest.version,
+			scope: target.record.scope,
+			projectCwd: target.record.projectCwd,
+		},
 	);
 	const grantService = deps.grantService ?? getHostPluginSecurityContext(deps.agentDir)?.grantService;
 	const driftedGrantsFrozen = await freezeDriftedGrantsOnUpdate(
@@ -251,10 +297,18 @@ async function applyUpdatePlugin(
 		target.record.manifest,
 		resolved.manifest,
 	);
-	return packReceipt("plugins.update", res, {
-		newCommit: res.record.upstream?.commitSha ?? target.latestCommit,
-		driftedGrantsFrozen,
-	});
+	return packReceipt(
+		"plugins.update",
+		res,
+		{
+			newCommit: res.record.upstream?.commitSha ?? target.latestCommit,
+			driftedGrantsFrozen,
+			...(resolved.sourceOrigin ? { sourceOrigin: resolved.sourceOrigin } : {}),
+			...(resolved.bundleSha256 ? { bundleSha256: resolved.bundleSha256 } : {}),
+		},
+		resolved.sourceOrigin,
+		resolved.bundleSha256,
+	);
 }
 
 async function applyUpdateSkill(
@@ -282,6 +336,14 @@ async function applyUpdateSkill(
 			failureCode: "NO_MATCHING_ITEMS",
 			failureMessage: `Skill "${verified.slug}" matched no installed updatable skill.`,
 			failedItems: [{ name: verified.slug, error: "No matching installed skill found" }],
+		};
+	}
+	if (updated.length === 0 && skipped.length > 0 && failed.length === 0) {
+		return {
+			applied: false,
+			receipt,
+			failureCode: "ALREADY_UP_TO_DATE",
+			failureMessage: `Skill "${verified.slug}" is already at commit ${verified.latestCommit}.`,
 		};
 	}
 	if (failed.length > 0 && updated.length === 0) {
@@ -318,7 +380,7 @@ export async function executeVerifiedMutation(
 	if (verified.kind === "local_ag") return applyLocalAg(verified, scope, deps);
 	if (verified.kind === "update_plugin") return applyUpdatePlugin(verified, deps);
 	if (verified.kind === "update_skill") return applyUpdateSkill(verified, deps);
-	const archived = await archiveRedundant(deps.agentDir, [verified.item.id]);
+	const archived = await archiveRedundant(deps.agentDir, [verified.item.id], { cwd: deps.cwd });
 	return {
 		applied: true,
 		receipt: {
