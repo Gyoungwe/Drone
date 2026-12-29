@@ -136,22 +136,32 @@ it("2. resignGrant refuses revoked and expired grants with GRANT_INACTIVE", asyn
 	});
 });
 
-it("3. project-path resolves symlinked parent .. before lexical collapse", async ({ onTestFinished }) => {
+it("3. project-path resolves symlinked parent .. per OS realpath semantics (POSIX symlink-first, Win32 lexical)", async ({
+	onTestFinished,
+}) => {
 	const env = await setupCrossProjectEnv();
 	onTestFinished(env.cleanup);
 	const realParent = join(env.root, "real-parent");
 	const realChild = join(realParent, "child");
 	const linkDir = join(env.root, "link-child");
 	await mkdir(realChild, { recursive: true });
-	await symlink(realChild, linkDir);
+	await symlink(realChild, linkDir, process.platform === "win32" ? "junction" : undefined);
+
+	// Direct symlink/junction always resolves to realChild across all platforms
+	expect(areSameProjectPathsSync(linkDir, realChild)).toBe(true);
+	expect(await areSameProjectPaths(linkDir, realChild)).toBe(true);
 
 	const dotDot = `${linkDir}/..`;
-	expect(areSameProjectPathsSync(dotDot, env.root)).toBe(false);
-	expect(areSameProjectPathsSync(dotDot, realParent)).toBe(true);
-	expect(await areSameProjectPaths(dotDot, env.root)).toBe(false);
-	expect(await areSameProjectPaths(dotDot, realParent)).toBe(true);
+	// POSIX kernel resolves symlinks before `..` (so `/tmp/..` -> `/private`, not `/`);
+	// Win32 GetFullPathNameW collapses `..` lexically before symlinks/junctions.
+	const expectedParent = process.platform === "win32" ? env.root : realParent;
+	const otherParent = process.platform === "win32" ? realParent : env.root;
+	expect(areSameProjectPathsSync(dotDot, otherParent)).toBe(false);
+	expect(areSameProjectPathsSync(dotDot, expectedParent)).toBe(true);
+	expect(await areSameProjectPaths(dotDot, otherParent)).toBe(false);
+	expect(await areSameProjectPaths(dotDot, expectedParent)).toBe(true);
 	expect(normalizeProjectPathSync(`${dotDot}/nonexistent-sub`)).toBe(
-		normalizeProjectPathSync(join(realParent, "nonexistent-sub")),
+		normalizeProjectPathSync(join(expectedParent, "nonexistent-sub")),
 	);
 });
 
