@@ -265,7 +265,7 @@ export function replaceHtmlOpenTags(
 		const m = openRe.exec(html);
 		if (!m) return out + html.slice(pos);
 		const tagEnd = findHtmlTagEnd(html, openRe.lastIndex);
-		if (tagEnd === -1) return out + html.slice(pos);
+		if (tagEnd === -1) throw new Error("SECURITY_ERROR: Unterminated HTML tag in external sidecar document");
 		out += html.slice(pos, m.index);
 		const fullTag = html.slice(m.index, tagEnd + 1);
 		const attrs = html.slice(openRe.lastIndex, tagEnd);

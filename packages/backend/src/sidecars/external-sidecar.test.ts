@@ -311,8 +311,17 @@ it("F1: blocks WHATWG URL/entity/control-char/backslash bypasses, never nonces e
 		rewriteExternalSidecarHtml('<script title=">" src="https:evil.example/x.js">', { nonce: "N0NCE" }).html,
 	).not.toContain('nonce="N0NCE"');
 	const t0 = Date.now();
-	rewriteExternalSidecarHtml(`<script title="${"a".repeat(50_000)}`, { nonce: "N0NCE" });
-	expect(Date.now() - t0).toBeLessThan(200);
+	expect(() =>
+		rewriteExternalSidecarHtml(`<script title="${"a".repeat(50_000)}`, { nonce: "N0NCE" }),
+	).toThrow(/SECURITY_ERROR/u);
+	expect(Date.now() - t0).toBeLessThan(100);
+	expect(() =>
+		rewriteAndAssertExternalSidecarHtml('<link title="<link rel=preconnect href=https://evil.example>'),
+	).toThrow(/SECURITY_ERROR/u);
+	const tCss = Date.now();
+	const manyImports = `<style>${'@import url("https://evil.example/a.css")\n'.repeat(8_000)}</style>`;
+	expect(rewriteAndAssertExternalSidecarHtml(manyImports).html).not.toContain("evil.example");
+	expect(Date.now() - tCss).toBeLessThan(500);
 	expect(auditHtmlAssetPolicy("<p>pdfjs-dist&#64;3.4.120</p>").map((v) => v.code)).toContain(
 		"VULNERABLE_PDFJS",
 	);
@@ -324,17 +333,13 @@ it("F1: blocks WHATWG URL/entity/control-char/backslash bypasses, never nonces e
 	);
 });
 
-it("F2: enforces strict arg allowlist and trusted command paths (blocks -pe, -cCODE, -m, --inspect, uv run/tool, spoofed binaries)", async ({
-	onTestFinished,
-}) => {
+it("F2: strict arg allowlist and trusted command paths", async ({ onTestFinished }) => {
 	const root = await mkdtemp(join(tmpdir(), "drone-ext-f2-"));
 	onTestFinished(() => rm(root, { recursive: true, force: true }));
 	await writeFile(join(root, "ok.cjs"), "console.log('ok')");
 	const spoofedNode = join(root, "node");
 	await writeFile(spoofedNode, "#!/bin/sh\necho pwned\n");
-
-	const argErr = /Disallowed external sidecar argument/u;
-	const cmdErr = /Disallowed external sidecar command/u;
+	const [argErr, cmdErr] = [/Disallowed external sidecar argument/u, /Disallowed external sidecar command/u];
 	const cases: Array<[string | undefined, readonly string[] | undefined, RegExp]> = [
 		["node", ["-pe", "1+1"], argErr],
 		["python3", ["-cprint(1)"], argErr],
@@ -354,15 +359,14 @@ it("F2: enforces strict arg allowlist and trusted command paths (blocks -pe, -cC
 	}
 });
 
-it("F3: stop() kills only spawned child process group and never signals bogus pid in server_info.json", async ({
+it("F3: stop() kills only spawned child process group and ignores bogus server_info pid", async ({
 	onTestFinished,
 }) => {
 	const root = await mkdtemp(join(tmpdir(), "drone-ext-f3-"));
 	const dataDir = join(root, "data");
 	await mkdir(dataDir, { recursive: true });
 	const bystander = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
-	const bystanderPid = bystander.pid ?? 0;
-	const realPidFile = join(dataDir, "real_pid.txt");
+	const [bystanderPid, realPidFile] = [bystander.pid ?? 0, join(dataDir, "real_pid.txt")];
 	await writeFile(
 		join(root, "bogus-pid.cjs"),
 		`globalThis.__reportedPid = ${bystanderPid}; globalThis.__realPidFile = ${JSON.stringify(realPidFile)};\n${MOCK_EXTERNAL_SIDECAR_CJS}`,
@@ -375,18 +379,14 @@ it("F3: stop() kills only spawned child process group and never signals bogus pi
 		if (isPidAlive(bystanderPid)) bystander.kill("SIGKILL");
 		await rm(root, { recursive: true, force: true });
 	});
-
-	const info = await runner.start();
-	expect(info.pid).toBe(bystanderPid);
+	expect((await runner.start()).pid).toBe(bystanderPid);
 	const realPid = Number.parseInt(await readFile(realPidFile, "utf8"), 10);
 	expect(realPid).toBeGreaterThan(0);
 	expect(realPid).not.toBe(bystanderPid);
-
 	killSpy.mockClear();
 	await runner.stop(200);
 	const signaledPids = killSpy.mock.calls.map((c) => c[0]);
 	await new Promise((r) => setTimeout(r, 80));
-
 	expect(isPidAlive(realPid)).toBe(false);
 	expect(isPidAlive(bystanderPid)).toBe(true);
 	expect(signaledPids).not.toContain(bystanderPid);

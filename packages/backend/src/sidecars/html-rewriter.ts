@@ -28,8 +28,7 @@ const SRC_ATTR_GLOBAL_RE = /\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>"'`]+))/giu
 const HAS_HREF_ATTR_RE = /\bhref\s*=/iu;
 const HAS_SRC_ATTR_RE = /\bsrc\s*=/iu;
 const IMPORTMAP_ATTR_RE = /\btype\s*=\s*(?:"importmap"|'importmap'|importmap(?:\s|$))/iu;
-const CSS_IMPORT_RE =
-	/@import\s+(?:url\(\s*)?(?:"([^"]*)"|'([^']*)'|([^\s)"';<>]+))\s*\)?[^;<]*(?:;|(?=<\/style>|$))/giu;
+const CSS_IMPORT_RE = /@import\s+(?:url\(\s*)?(?:"([^"]*)"|'([^']*)'|([^\s)"';<>]+))\s*\)?[^;<]*;?/giu;
 const CSS_URL_RE = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^\s)"'<>]+))\s*\)/giu;
 const BAD_CDN_RE =
 	/(?:https?:\/*|(?<![:\w])\/\/)(?:fonts\.googleapis\.com|fonts\.gstatic\.com|cdn\.jsdelivr\.net|esm\.sh|cdn\.sheetjs\.com|unpkg\.com|cdnjs\.cloudflare\.com)\b/giu;
@@ -112,7 +111,7 @@ function replaceScriptElements(
 		const m = SCRIPT_OPEN_RE.exec(html);
 		if (!m) return out + html.slice(pos);
 		const tagEnd = findHtmlTagEnd(html, SCRIPT_OPEN_RE.lastIndex);
-		if (tagEnd === -1) return out + html.slice(pos);
+		if (tagEnd === -1) throw new Error("SECURITY_ERROR: Unterminated HTML tag in external sidecar document");
 		SCRIPT_CLOSE_RE.lastIndex = tagEnd + 1;
 		const close = SCRIPT_CLOSE_RE.exec(html);
 		if (!close) return out + html.slice(pos);
