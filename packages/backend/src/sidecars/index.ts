@@ -20,6 +20,24 @@ export {
 	stripDisallowedPreconnects,
 } from "./asset-policy";
 export {
+	type McpAppBridgeOptions,
+	McpAppBridgeSession,
+	type McpAppOpenLinkApprovalContext,
+	type McpAppToolApprovalContext,
+	type McpAppToolMeta,
+	renderMcpAppHtml,
+} from "./mcp-app-bridge";
+export {
+	type BuildMcpAppCspOptions,
+	buildMcpAppCspHeader,
+	buildMcpAppSecurityHeaders,
+	type EvaluatedMcpAppCspPolicy,
+	type EvaluateMcpAppCspInput,
+	evaluateMcpAppCspPolicy,
+	type ValidatedMcpAppOrigin,
+	validateMcpAppExternalOrigin,
+} from "./mcp-app-csp";
+export {
 	buildSidecarThemeTokens,
 	MAX_REVIEW_LOCATOR_LENGTH,
 	MAX_REVIEW_SNIPPET_LENGTH,

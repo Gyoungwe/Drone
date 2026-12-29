@@ -16,6 +16,7 @@ export * from "./types-inline-media.ts";
 export * from "./types-knowledge.ts";
 export * from "./types-local-embed.ts";
 export * from "./types-mcp.ts";
+export * from "./types-mcp-apps.ts";
 export * from "./types-plugin-accounts.ts";
 export * from "./types-plugins.ts";
 export * from "./types-research-ledger.ts";

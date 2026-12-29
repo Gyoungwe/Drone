@@ -13,6 +13,7 @@ import { createComputeRemoteHandlers } from "./handlers/compute-remote";
 import { createHarnessConfigHandlers } from "./handlers/harness-config";
 import { createKnowledgeHandlers } from "./handlers/knowledge";
 import { createLiteratureHandlers } from "./handlers/literature";
+import { createMcpAppsHandlers } from "./handlers/mcp-apps";
 import { createMemoryHandlers } from "./handlers/memory";
 import { createOpsHandlers } from "./handlers/ops";
 import { createPluginHandlers } from "./handlers/plugins";
@@ -215,6 +216,7 @@ export function createNshRouter(ctx: NshHostContext): NshRouter {
 			...createKnowledgeHandlers(ctx),
 			...createMemoryHandlers(ctx),
 			...createLiteratureHandlers(ctx),
+			...createMcpAppsHandlers(ctx),
 			...opsHandlers,
 			...createPluginHandlers(ctx, {
 				accountResolver: createPluginAccountResolver(ctx.agentDir, pluginAccountDeps),

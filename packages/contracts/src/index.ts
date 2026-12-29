@@ -54,6 +54,7 @@ export function singleReply<T>(topic: string, replies: readonly Promise<unknown>
 }
 export type { SessionActivityKind, SessionLiveActivity } from "./nsh-protocol/shared-types.ts";
 export * from "./nsh-protocol/types-harness-config.ts";
+export * from "./nsh-protocol/types-mcp-apps.ts";
 export * from "./nsh-protocol/types-rsi-audit.ts";
 export * from "./nsh-protocol/types-ui-overrides.ts";
 export * from "./nsh-protocol/types-ui-spec.ts";

@@ -29,6 +29,7 @@ import type {
 import type { ChatInlineImage } from "./types-inline-media.ts";
 import type { KnowledgeActivityEvent, NshKnowledgeRpcMethods } from "./types-knowledge.ts";
 import type { LocalEmbedProgressEvent, NshLocalEmbedRpcMethods } from "./types-local-embed.ts";
+import type { NshMcpAppsRpcMethods } from "./types-mcp-apps.ts";
 import type {
 	MemoryGroomSuggestedEvent,
 	MemoryLedgerChangedEvent,
@@ -353,6 +354,7 @@ export interface NshRpcV0403Methods
 		NshComputerUseRpcMethods,
 		NshKnowledgeRpcMethods,
 		NshLocalEmbedRpcMethods,
+		NshMcpAppsRpcMethods,
 		NshMemoryLifecycleRpcMethods,
 		NshPluginAccountsRpcMethods,
 		NshPluginsRpcMethods,
