@@ -84,6 +84,7 @@ const CITATIONS_SCRIPT_BODY = `
   function openPdfSource(kind,refId){
     apiMutate({action:'resolve_pdf',kind:kind,refId:refId}).then(function(res){
       if(res&&res.ok&&res.data&&res.data.available&&res.data.isPdf){
+        if(kind==='reference')activePage=1;
         pdfTotalPages=0;
         activePdfSource={kind:kind,refId:refId||'',artifactUrl:res.data.artifactUrl,filename:res.data.filename};
         renderRightPane(getActiveClaim());
@@ -103,7 +104,7 @@ const CITATIONS_SCRIPT_BODY = `
     return mk;
   }
   function findPdfClaimBoxes(items,vp,claim){
-    if(!claim||!Array.isArray(items)||!items.length)return [];
+    if(!claim||!Array.isArray(items)||!items.length||!vp||!(vp.width>0)||!(vp.height>0))return [];
     var flat='',spans=[];
     for(var i=0;i<items.length;i++){
       var it=items[i],s=String(it&&it.str||'').replace(/\\s+/g,' ').trim();
@@ -138,9 +139,12 @@ const CITATIONS_SCRIPT_BODY = `
       if(!Array.isArray(tr)||tr.length<6)continue;
       var h=Math.abs(sp.item.height||Math.hypot(tr[2],tr[3])||10),w=Math.abs(sp.item.width||0);
       if(w<=0)continue;
+      var c01=function(v){return Math.max(0,Math.min(1,v));};
       var r=vp.convertToViewportRectangle([tr[4],tr[5]-h*0.2,tr[4]+w,tr[5]+h*1.05]);
-      var x0=Math.max(0,Math.min(r[0],r[2])/vp.width),y0=Math.max(0,Math.min(r[1],r[3])/vp.height);
-      var x1=Math.min(1,Math.max(r[0],r[2])/vp.width),y1=Math.min(1,Math.max(r[1],r[3])/vp.height);
+      if(!Array.isArray(r)||r.length<4||!r.every(Number.isFinite))continue;
+      var x0=c01(Math.min(r[0],r[2])/vp.width),y0=c01(Math.min(r[1],r[3])/vp.height);
+      var x1=c01(Math.max(r[0],r[2])/vp.width),y1=c01(Math.max(r[1],r[3])/vp.height);
+      if(x1<=x0||y1<=y0)continue;
       var prev=rects[rects.length-1];
       if(prev&&Math.abs(prev[1]-y0)<0.015&&x0<=prev[2]+0.03){prev[2]=Math.max(prev[2],x1);prev[1]=Math.min(prev[1],y0);prev[3]=Math.max(prev[3],y1);}
       else rects.push([x0,y0,x1,y1]);
@@ -278,8 +282,9 @@ const CITATIONS_SCRIPT_BODY = `
     if(activePdfSource&&activePdfSource.artifactUrl){
       var highlightClaim=activeTab==='CLAIMS'?activeClaim:null;
       renderPdfCanvasPane(ui.right,activePdfSource.artifactUrl,activePage,highlightClaim,function(tot){
+        activePage=Math.max(1,Math.min(activePage,tot));
         pdfTotalPages=tot;
-        if(pagePill)pagePill.textContent='第 '+Math.min(activePage,tot)+' / '+tot+' 页';
+        if(pagePill)pagePill.textContent='第 '+activePage+' / '+tot+' 页';
         if(pdfPrev)pdfPrev.disabled=activePage<=1;
         if(pdfNext)pdfNext.disabled=activePage>=tot;
       });

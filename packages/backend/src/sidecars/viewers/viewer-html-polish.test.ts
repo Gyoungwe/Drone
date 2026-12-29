@@ -102,13 +102,13 @@ async function flushMicrotasks() {
 	for (let i = 0; i < 8; i++) await Promise.resolve();
 }
 
-function runInlineViewer(html: string, env: ReturnType<typeof makeFakeEnv>) {
+function runInlineViewer(html: string, env: ReturnType<typeof makeFakeEnv>, eventSourceCtor?: unknown) {
 	const script = extractInlineScript(html);
 	new Function("document", "window", "fetch", "EventSource", script)(
 		env.document,
 		env.window,
 		env.fetch,
-		undefined,
+		eventSourceCtor,
 	);
 }
 
@@ -295,4 +295,90 @@ it("Dataset HTML polish: borderless table, ghost actions, meta format, numeric a
 	expect(selected).toHaveLength(1);
 	expect(selected[0]?.textContent).toBe("0.94");
 	expect(findAll(env.root, (n) => n.className === "ds-prov-card")).toHaveLength(1);
+});
+
+it("B1 regression: resets onlyAttention filter when last attention flag is cleared on refresh", async () => {
+	const html = renderViewerHtml({
+		viewId: "dataset",
+		instanceId: "inst-b1",
+		nonce: generateCspNonce(),
+		csrfToken: "tok",
+	});
+	let cleared = false;
+	const esHandlers: Array<() => void> = [];
+	function FakeES(this: { onmessage?: () => void }) {
+		esHandlers.push(() => this.onmessage?.());
+	}
+	const env = makeFakeEnv(async () => {
+		const fx = makeDatasetFixture();
+		return {
+			...fx,
+			rows: fx.rows.map((r, i) => ({ ...r, flags: !cleared && i === 0 ? ["unit_conflict"] : [] })),
+		};
+	});
+	runInlineViewer(html, env, FakeES);
+	await flushMicrotasks();
+
+	const attnBtn = findAll(env.root, (n) => n.tag === "button" && n.textContent === "仅看冲突 / 待审")[0];
+	attnBtn?.click();
+	expect(findAll(env.root, (n) => n.tag === "tbody")[0]?.children).toHaveLength(1);
+	expect(attnBtn?.textContent).toBe("显示全部行");
+
+	cleared = true;
+	esHandlers[0]?.();
+	await flushMicrotasks();
+
+	expect(attnBtn?.style.display).toBe("none");
+	expect(attnBtn?.textContent).toBe("仅看冲突 / 待审");
+	expect(findAll(env.root, (n) => n.tag === "tbody")[0]?.children).toHaveLength(3);
+});
+
+it("B2 & B3 regression: clamps/resets PDF activePage, filters degenerate boxes, resets file input, handles FileReader error", async () => {
+	const html = renderViewerHtml({
+		viewId: "citations",
+		instanceId: "inst-b23",
+		nonce: generateCspNonce(),
+		csrfToken: "tok",
+	});
+	expect(html).toContain("if(kind==='reference')activePage=1;");
+	expect(html).toContain("activePage=Math.max(1,Math.min(activePage,tot));");
+	expect(html).toContain("inp.value='';");
+	expect(html).toContain("reader.onerror=");
+
+	const script = extractInlineScript(html);
+	const boxFns = new Function(
+		"el",
+		"state",
+		"formatRefNum",
+		`${script.slice(script.indexOf("function paintBoxes"), script.indexOf("function renderPdfCanvasPane"))}\n${script.slice(script.indexOf("function findPdfClaimBoxes"), script.indexOf("function ensureShell"))}\nreturn { paintBoxes, findPdfClaimBoxes };`,
+	)(
+		(tag: string, cls?: string) => Object.assign(makeNode(tag), { className: cls ?? "" }),
+		{ references: [] },
+		() => "[1]",
+	) as {
+		paintBoxes: (layer: FakeNode, list: unknown[]) => FakeNode | null;
+		findPdfClaimBoxes: (items: unknown[], vp: unknown, claim: unknown) => number[][];
+	};
+
+	const layer = makeNode("div");
+	boxFns.paintBoxes(layer, [
+		[-0.2, -0.1, 1.4, 1.2],
+		[0.6, 0.2, 0.4, 0.5],
+		[0.2, 0.3, 0.2, 0.6],
+		[Number.NaN, 0, 1, 1],
+		[0, 0, Number.POSITIVE_INFINITY, 1],
+	]);
+	expect(layer.children).toHaveLength(1);
+	expect(layer.children[0]?.style).toEqual({ left: "0%", top: "0%", width: "100%", height: "100%" });
+
+	const items = [{ str: "AlphaFold 3", transform: [1, 0, 0, 1, 10, 20], width: 50, height: 10 }];
+	const claim = { claimText: "AlphaFold 3" };
+	const mkVp = (w: number, rect: number[]) => ({
+		width: w,
+		height: 100,
+		convertToViewportRectangle: () => rect,
+	});
+	expect(boxFns.findPdfClaimBoxes(items, mkVp(0, [0, 0, 10, 10]), claim)).toEqual([]);
+	expect(boxFns.findPdfClaimBoxes(items, mkVp(100, [-50, 10, 150, 30]), claim)).toEqual([[0, 0.1, 1, 0.3]]);
+	expect(boxFns.findPdfClaimBoxes(items, mkVp(100, [200, 10, 250, 30]), claim)).toEqual([]);
 });

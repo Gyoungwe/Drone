@@ -365,7 +365,9 @@ const DATASET_SCRIPT_BODY = `
     var ui=ensureShell();
     ui.tabBtns.forEach(function(b){b.setAttribute('aria-selected',String(activeTab===b.dataset.tab));});
     ui.bar.style.display=activeTab==='table'?'flex':'none';
-    ui.attnBtn.style.display=(state.rows||[]).some(hasAttentionFlag)?'':'none';
+    var hasAttn=(state.rows||[]).some(hasAttentionFlag);
+    if(!hasAttn&&onlyAttention){onlyAttention=false;ui.attnBtn.className='ds-ghost-btn';ui.attnBtn.textContent='仅看冲突 / 待审';}
+    ui.attnBtn.style.display=hasAttn?'':'none';
     var files=(state.run&&state.run.dataFiles)||[];
     if(state.run&&state.run.dataFile&&!files.includes(state.run.dataFile))files=[state.run.dataFile].concat(files);
     ui.fileSel.textContent='';

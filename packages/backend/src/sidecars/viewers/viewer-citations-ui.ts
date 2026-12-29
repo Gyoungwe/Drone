@@ -208,6 +208,7 @@ export const CITATIONS_UI_HELPERS_JS = `
     if(!file)return;
     if(file.size>10*1024*1024){uploadNotice={refId:refId,error:'PDF 文件超过 10 MiB 上限'};renderDynamic();return;}
     var reader=new FileReader();
+    reader.onerror=function(){uploadNotice={refId:refId,error:'读取 PDF 文件失败'};renderDynamic();};
     reader.onload=function(){
       var bytes=new Uint8Array(reader.result);
       var magic=String.fromCharCode(bytes[0]||0,bytes[1]||0,bytes[2]||0,bytes[3]||0,bytes[4]||0);
@@ -284,7 +285,7 @@ export const CITATIONS_UI_HELPERS_JS = `
       }else if(needsRefPdfUpload(ref)){
         var inp=el('input','cit-file-hidden');inp.type='file';inp.accept='.pdf,application/pdf';inp.tabIndex=-1;inp.setAttribute('aria-hidden','true');
         inp.addEventListener('click',function(ev){ev.stopPropagation();});
-        inp.addEventListener('change',function(ev){ev.stopPropagation();if(inp.files&&inp.files[0])uploadRefPdf(ref.key,inp.files[0]);});
+        inp.addEventListener('change',function(ev){ev.stopPropagation();var f=inp.files&&inp.files[0];inp.value='';if(f)uploadRefPdf(ref.key,f);});
         var upBtn=el('button','btn-ghost cit-upload-btn','上传 PDF');upBtn.type='button';
         upBtn.addEventListener('click',function(ev){ev.stopPropagation();inp.click();});
         actions.appendChild(upBtn);actions.appendChild(inp);
@@ -293,11 +294,14 @@ export const CITATIONS_UI_HELPERS_JS = `
     });
   }
   function paintBoxes(layer,list){
-    var first=null;
-    list.forEach(function(b){
+    var first=null,c01=function(v){return Math.max(0,Math.min(1,v));};
+    (list||[]).forEach(function(b){
+      if(!Array.isArray(b)||b.length<4||!b.slice(0,4).every(Number.isFinite))return;
+      var x0=c01(b[0]),y0=c01(b[1]),x1=c01(b[2]),y1=c01(b[3]);
+      if(x1<=x0||y1<=y0)return;
       var ov=el('div','cit-bbox-box');
-      ov.style.left=(b[0]*100)+'%';ov.style.top=(b[1]*100)+'%';
-      ov.style.width=((b[2]-b[0])*100)+'%';ov.style.height=((b[3]-b[1])*100)+'%';
+      ov.style.left=(x0*100)+'%';ov.style.top=(y0*100)+'%';
+      ov.style.width=((x1-x0)*100)+'%';ov.style.height=((y1-y0)*100)+'%';
       layer.appendChild(ov);if(!first)first=ov;
     });
     return first;
