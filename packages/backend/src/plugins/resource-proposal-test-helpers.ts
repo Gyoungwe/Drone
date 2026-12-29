@@ -42,6 +42,12 @@ export async function seedLegacyAlphaGenomeSkill(agentDir: string) {
 		join(dir, ".drone-source.json"),
 		JSON.stringify({ schemaVersion: 1, sourceRepo: SCIENCE_SKILLS_REPO }),
 	);
+	const replacementDir = join(agentDir, "skills", "alphagenome_model");
+	await mkdir(replacementDir, { recursive: true });
+	await writeFile(
+		join(replacementDir, "SKILL.md"),
+		"---\nname: alphagenome-model\ndescription: Active replacement\n---\n",
+	);
 }
 
 type AcquireToolFactory = (

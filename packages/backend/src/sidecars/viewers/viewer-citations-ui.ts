@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { lstat, mkdir, realpath, rename, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { hasControlChar } from "@gyoungwe/drone-contracts";
@@ -68,6 +68,20 @@ export async function resolveCitationsPdfArtifact(
 	};
 }
 
+export function computeCitationsUploadBucket(state: {
+	readonly sessionId?: string;
+	readonly manuscriptPath?: string;
+	readonly extractionPath?: string;
+	readonly title?: string;
+}): string {
+	const sessKey = state.sessionId?.trim() || "default";
+	const docKey =
+		state.manuscriptPath?.trim() || state.extractionPath?.trim() || state.title?.trim() || "audit";
+	const sessHash = createHash("sha256").update(sessKey).digest("hex").slice(0, 8);
+	const docHash = createHash("sha256").update(docKey).digest("hex").slice(0, 8);
+	return `s-${sessHash}-m-${docHash}`;
+}
+
 export async function saveUploadedReferencePdf(
 	citations: CitationsViewerEngine,
 	registry: ArtifactAccessRegistry,
@@ -96,10 +110,11 @@ export async function saveUploadedReferencePdf(
 	}
 	const canonicalProj = await realpath(resolve(projectCwd));
 	sg.assertNotProtectedDir(canonicalProj);
-	const uploadDir = join(canonicalProj, ".drone-citations-uploads");
+	const bucket = computeCitationsUploadBucket(citations.getState());
+	const uploadDir = join(canonicalProj, ".drone-citations-uploads", bucket);
 	await mkdir(uploadDir, { recursive: true, mode: 0o700 });
 	await sg.assertNoSymlinkAncestors(uploadDir);
-	const relPath = `.drone-citations-uploads/${refId}.pdf`;
+	const relPath = `.drone-citations-uploads/${bucket}/${refId}.pdf`;
 	const finalPath = resolve(canonicalProj, relPath);
 	if (!sg.isWithinDirectory(finalPath, canonicalProj)) {
 		throw new NshHostError("FORBIDDEN", "Upload path escapes project boundary");
@@ -276,37 +291,68 @@ export const CITATIONS_UI_HELPERS_JS = `
       return lib.getDocument({url:artifactUrl,withCredentials:true}).promise;
     }).then(function(doc){
       if(seq!==pdfRenderSeq)return;
-      wrap.textContent='';
       var scale=Math.max(0.8,Math.min(2.2,fontSize/11));
-      var maxPages=Math.min(doc.numPages,40);
-      var renderNext=function(pNum){
-        if(seq!==pdfRenderSeq||pNum>maxPages)return;
-        doc.getPage(pNum).then(function(page){
-          if(seq!==pdfRenderSeq)return;
-          var vp=page.getViewport({scale:scale});
-          var box=el('div','cit-pdf-page');
-          box.dataset.page=String(pNum);
-          var canvas=document.createElement('canvas');
-          canvas.width=Math.ceil(vp.width);canvas.height=Math.ceil(vp.height);
-          box.appendChild(canvas);
-          var layer=el('div','cit-bbox-layer');
-          (bboxes||[]).forEach(function(b){
-            if(b&&(!b.page||b.page===pNum)&&Array.isArray(b.box)&&b.box.length===4){
-              var ov=el('div','cit-bbox-box');
-              ov.style.left=(b.box[0]*100)+'%';ov.style.top=(b.box[1]*100)+'%';
-              ov.style.width=((b.box[2]-b.box[0])*100)+'%';ov.style.height=((b.box[3]-b.box[1])*100)+'%';
-              layer.appendChild(ov);
-            }
+      var totalPages=doc.numPages||1;
+      var WIN=20,MAX_PIXELS=36000000;
+      var clampedTarget=Math.max(1,Math.min(totalPages,Number(targetPage)||1));
+      var renderWindow=function(focusPage){
+        if(seq!==pdfRenderSeq)return;
+        wrap.textContent='';
+        var startPage=Math.max(1,Math.min(focusPage-2,Math.max(1,totalPages-WIN+1)));
+        var endPage=Math.min(totalPages,startPage+WIN-1);
+        if(totalPages>WIN){
+          var nav=el('div','cit-actions');
+          var prevW=el('button','btn-ghost','‹ 前页段');prevW.type='button';prevW.disabled=startPage<=1;
+          prevW.addEventListener('click',function(){renderWindow(Math.max(1,startPage-WIN+2));});
+          var nextW=el('button','btn-ghost','后页段 ›');nextW.type='button';nextW.disabled=endPage>=totalPages;
+          nextW.addEventListener('click',function(){renderWindow(Math.min(totalPages,endPage+3));});
+          var jumpInp=el('input');jumpInp.type='number';jumpInp.min='1';jumpInp.max=String(totalPages);jumpInp.value=String(focusPage);jumpInp.style.width='68px';
+          var jumpBtn=el('button','btn-ghost','跳转');jumpBtn.type='button';
+          jumpBtn.addEventListener('click',function(){var p=Math.max(1,Math.min(totalPages,parseInt(jumpInp.value,10)||1));renderWindow(p);});
+          nav.appendChild(prevW);
+          nav.appendChild(el('span','badge','第 '+startPage+'–'+endPage+' / '+totalPages+' 页'));
+          nav.appendChild(nextW);nav.appendChild(jumpInp);nav.appendChild(jumpBtn);
+          wrap.appendChild(nav);
+        }
+        var order=[focusPage];
+        for(var p=startPage;p<=endPage;p++){if(p!==focusPage)order.push(p);}
+        var slots=Object.create(null);
+        for(var sp=startPage;sp<=endPage;sp++){
+          var holder=el('div','cit-pdf-page');holder.dataset.page=String(sp);
+          slots[sp]=holder;wrap.appendChild(holder);
+        }
+        var pixelsUsed=0;
+        var renderAt=function(idx){
+          if(seq!==pdfRenderSeq||idx>=order.length)return;
+          var pNum=order[idx];
+          doc.getPage(pNum).then(function(page){
+            if(seq!==pdfRenderSeq)return;
+            var vp=page.getViewport({scale:scale});
+            var w=Math.ceil(vp.width),h=Math.ceil(vp.height);
+            if(idx>0&&pixelsUsed+w*h>MAX_PIXELS)return;
+            pixelsUsed+=w*h;
+            var box=slots[pNum];if(!box)return;
+            var canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;
+            box.appendChild(canvas);
+            var layer=el('div','cit-bbox-layer');
+            (bboxes||[]).forEach(function(b){
+              if(b&&(!b.page||b.page===pNum)&&Array.isArray(b.box)&&b.box.length===4){
+                var ov=el('div','cit-bbox-box');
+                ov.style.left=(b.box[0]*100)+'%';ov.style.top=(b.box[1]*100)+'%';
+                ov.style.width=((b.box[2]-b.box[0])*100)+'%';ov.style.height=((b.box[3]-b.box[1])*100)+'%';
+                layer.appendChild(ov);
+              }
+            });
+            box.appendChild(layer);
+            page.render({canvasContext:canvas.getContext('2d'),viewport:vp}).promise.then(function(){
+              if(pNum===focusPage&&typeof box.scrollIntoView==='function')box.scrollIntoView({block:'center',behavior:'smooth'});
+              renderAt(idx+1);
+            });
           });
-          box.appendChild(layer);
-          wrap.appendChild(box);
-          page.render({canvasContext:canvas.getContext('2d'),viewport:vp}).promise.then(function(){
-            if(pNum===targetPage&&typeof box.scrollIntoView==='function')box.scrollIntoView({block:'center',behavior:'smooth'});
-            renderNext(pNum+1);
-          });
-        });
+        };
+        renderAt(0);
       };
-      renderNext(1);
+      renderWindow(clampedTarget);
     }).catch(function(err){
       if(seq!==pdfRenderSeq)return;
       wrap.textContent='';

@@ -5,7 +5,7 @@ import { safeJsonParse } from "../nsh-host/handlers/skills-fetch";
 import { DRONE_SOURCE_LOCK_FILENAME } from "../nsh-host/handlers/skills-security";
 import type { ComponentOwnersTable } from "./component-owners";
 import * as conflict from "./install-conflict-check";
-import { PluginRegistryStore } from "./registry";
+import { type InstalledPluginRecord, PluginRegistryStore } from "./registry";
 
 export type RedundancyClassification =
 	| "superseded_by_builtin"
@@ -29,6 +29,7 @@ export interface RedundancyAuditItem {
 	readonly reason: { readonly zh: string; readonly en: string };
 }
 export const LARGE_PROTECTED_DIR_BYTES = 50 * 1024 * 1024;
+const KNOWN_LEGACY_PACKS = new Set(["scientific", "bioskills", "science", "research-skills"]);
 const kv = (s: string): Record<string, string> => Object.fromEntries(s.split(",").map((x) => x.split(":")));
 const SUPERSEDED = kv("alphagenome_single_variant_analysis:alphagenome_model,alphagenome:alphagenome_model");
 const LEGACY_DUPS = kv(
@@ -49,15 +50,19 @@ type Managed = { name: string; dir: string; inReg: boolean };
 
 function reasonOf(c: RedundancyClassification, n: string, r?: string, m?: number | boolean) {
 	if (c === "superseded_by_builtin")
-		return { zh: `旧技能「${n}」已被「${r}」取代。`, en: `Superseded by ${r}.` };
-	if (c === "duplicate_capability") return { zh: `「${n}」与「${r}」重叠。`, en: `Duplicates ${r}.` };
+		return { zh: `旧技能「${n}」已被已启用的「${r}」取代。`, en: `Superseded by active ${r}.` };
+	if (c === "duplicate_capability")
+		return { zh: `「${n}」与已启用的「${r}」重叠。`, en: `Duplicates active ${r}.` };
 	if (c === "legacy_pack_bloat")
-		return { zh: `历史包「${n}」含${m ?? 0}项。`, en: `Legacy pack (${m ?? 0}).` };
+		return {
+			zh: `已逐叶核验历史包「${n}」(${m ?? 0}项均为受管冗余)。`,
+			en: `Verified legacy pack (${m ?? 0}).`,
+		};
 	if (c === "redundant_mcp") return { zh: `MCP与「${r}」重叠(不自动改)。`, en: `MCP overlaps ${r}.` };
 	if (c === "system_symlink_protected") return { zh: `软链「${n}」受保护。`, en: "Symlink protected." };
 	const [zh, en] = m
-		? [`自建「${n}」(>50MiB)。`, "User (>50MiB)."]
-		: [`自建「${n}」受保护。`, "User protected."];
+		? [`自建或混合目录「${n}」(>50MiB)受保护。`, "User/mixed (>50MiB) protected."]
+		: [`自建或未确权目录「${n}」受保护。`, "User/unverified protected."];
 	return { zh, en };
 }
 function measure(dir: string, d = 0): [number, number] {
@@ -96,38 +101,128 @@ function add(
 		typeof meta === "number" ? { skillCount: meta } : meta === true ? { diskSizeWarning: true } : {};
 	out.push({ ...core, ...rPath, ...rep, ...extra });
 }
-function scanPacks(packsRoot: string, top: ReadonlySet<string>, out: RedundancyAuditItem[]) {
-	const walk = (dir: string, pfx: string, d: number, sks: Array<[string, string, string]>) => {
-		if (d > 5) return;
-		for (const e of readdirSync(dir).sort()) {
-			if (e.startsWith(".")) continue;
-			const [full, rel, st] = [join(dir, e), `${pfx}/${e}`, stat(join(dir, e))];
-			if (st?.isSymbolicLink()) add(out, "system_symlink_protected", rel);
-			else if (st?.isDirectory()) {
-				const md = stat(join(full, "SKILL.md"));
-				if (md?.isFile() && !md.isSymbolicLink()) sks.push([e, rel, full]);
-				else walk(full, rel, d + 1, sks);
+
+/** Collects skill IDs that are genuinely enabled and reachable via active plugins or live top-level skill dirs. */
+function buildActiveReachableSkills(
+	skillsRoot: string,
+	plugins: readonly InstalledPluginRecord[],
+	owners: ComponentOwnersTable,
+): Set<string> {
+	const active = new Set<string>();
+	const disabledManaged = new Set<string>();
+	for (const p of plugins) {
+		for (const s of p.manifest.skills) {
+			if (p.enabled && !p.disabledSkillIds.includes(s.id)) active.add(s.id);
+			else disabledManaged.add(s.id);
+		}
+	}
+	for (const id of active) disabledManaged.delete(id);
+	if (stat(skillsRoot)?.isDirectory() && !stat(skillsRoot)?.isSymbolicLink()) {
+		for (const name of readdirSync(skillsRoot)) {
+			if (name.startsWith(".") || name === "research-packs") continue;
+			const full = join(skillsRoot, name);
+			const st = stat(full);
+			if (!st?.isDirectory() || st.isSymbolicLink()) continue;
+			if (!stat(join(full, "SKILL.md"))?.isFile()) continue;
+			const ownerRec = Object.hasOwn(owners, `skill:${name}`) ? owners[`skill:${name}`] : undefined;
+			if (ownerRec?.managedByDrone && disabledManaged.has(name)) continue;
+			active.add(name);
+		}
+	}
+	return active;
+}
+
+function hasManagedMarker(dir: string): boolean {
+	return Boolean(
+		stat(join(dir, DRONE_SOURCE_LOCK_FILENAME))?.isFile() || stat(join(dir, ".drone-pack.json"))?.isFile(),
+	);
+}
+
+interface PackWalkResult {
+	readonly skills: Array<[string, string, string]>;
+	hasSymlink: boolean;
+	hasUnknownDirOrFile: boolean;
+}
+
+function walkPackTree(
+	dir: string,
+	pfx: string,
+	depth: number,
+	acc: PackWalkResult,
+	out: RedundancyAuditItem[],
+) {
+	if (depth > 5) {
+		acc.hasUnknownDirOrFile = true;
+		return;
+	}
+	for (const e of readdirSync(dir).sort()) {
+		if (e.startsWith(".")) continue;
+		const [full, rel, st] = [join(dir, e), `${pfx}/${e}`, stat(join(dir, e))];
+		if (st?.isSymbolicLink()) {
+			acc.hasSymlink = true;
+			add(out, "system_symlink_protected", rel);
+		} else if (st?.isDirectory()) {
+			const md = stat(join(full, "SKILL.md"));
+			if (md?.isFile() && !md.isSymbolicLink()) acc.skills.push([e, rel, full]);
+			else walkPackTree(full, rel, depth + 1, acc, out);
+		} else if (st?.isFile()) {
+			if (!/^(?:readme\.md|license(?:\.[a-z]+)?|manifest\.json|package\.json)$/iu.test(e)) {
+				acc.hasUnknownDirOrFile = true;
 			}
 		}
-	};
+	}
+}
+
+function scanPacks(
+	packsRoot: string,
+	activeSkills: ReadonlySet<string>,
+	threshold: number,
+	out: RedundancyAuditItem[],
+) {
 	for (const pack of readdirSync(packsRoot).sort()) {
 		if (pack.startsWith(".")) continue;
 		const [dir, rel, st] = [join(packsRoot, pack), `research-packs/${pack}`, stat(join(packsRoot, pack))];
 		if (st?.isSymbolicLink()) add(out, "system_symlink_protected", rel);
 		if (!st?.isDirectory() || st.isSymbolicLink()) continue;
-		const sks: Array<[string, string, string]> = [];
-		walk(dir, rel, 0, sks);
-		for (const [leaf, sRel, sDir] of sks) {
+
+		const knownPack = KNOWN_LEGACY_PACKS.has(pack.toLowerCase()) || hasManagedMarker(dir);
+		const walked: PackWalkResult = { skills: [], hasSymlink: false, hasUnknownDirOrFile: false };
+		walkPackTree(dir, rel, 0, walked, out);
+
+		if (!knownPack) {
+			add(out, "user_authored_protected", rel, dir, undefined, measure(dir)[0] > threshold);
+			continue;
+		}
+		let allLeavesVerifiedArchivable =
+			walked.skills.length > 0 && !walked.hasSymlink && !walked.hasUnknownDirOrFile;
+		for (const [leaf, sRel, sDir] of walked.skills) {
 			const lo = leaf.toLowerCase();
 			const sup = get(SUPERSEDED, lo);
-			const auth = conflict.findCapabilityFamily(leaf)?.authoritative.find((a) => top.has(a));
-			const repl = sup ?? get(LEGACY_DUPS, lo) ?? auth;
-			if (repl) add(out, sup ? "superseded_by_builtin" : "duplicate_capability", sRel, sDir, repl);
+			const legacyDup = get(LEGACY_DUPS, lo);
+			const auth = conflict.findCapabilityFamily(leaf)?.authoritative.find((a) => activeSkills.has(a));
+			const knownLeaf = Boolean(sup || legacyDup || hasManagedMarker(sDir));
+			const candidateRepl = sup ?? legacyDup ?? auth;
+			const replReachable = Boolean(candidateRepl && activeSkills.has(candidateRepl));
+			if (knownLeaf && replReachable && candidateRepl) {
+				add(out, sup ? "superseded_by_builtin" : "duplicate_capability", sRel, sDir, candidateRepl);
+			} else {
+				allLeavesVerifiedArchivable = false;
+				add(out, "user_authored_protected", sRel, sDir, undefined, measure(sDir)[0] > threshold);
+			}
 		}
-		add(out, "legacy_pack_bloat", rel, dir, undefined, sks.length);
+		if (allLeavesVerifiedArchivable) {
+			add(out, "legacy_pack_bloat", rel, dir, undefined, walked.skills.length);
+		} else {
+			add(out, "user_authored_protected", rel, dir, undefined, measure(dir)[0] > threshold);
+		}
 	}
 }
-function scanDups(managed: readonly Managed[], top: ReadonlySet<string>, out: RedundancyAuditItem[]) {
+
+function scanDups(
+	managed: readonly Managed[],
+	activeSkills: ReadonlySet<string>,
+	out: RedundancyAuditItem[],
+) {
 	const groups = new Map<string, Managed[]>();
 	for (const m of managed) {
 		const c = conflict.canonicalizeSkillSlug(m.name);
@@ -139,48 +234,54 @@ function scanDups(managed: readonly Managed[], top: ReadonlySet<string>, out: Re
 	for (const g of groups.values()) {
 		if (g.length < 2) continue;
 		const [keep, ...dups] = [...g].sort((a, b) => rank(a).localeCompare(rank(b)));
+		if (!keep || !activeSkills.has(keep.name)) continue;
 		for (const d of dups) {
 			flagged.add(d.name);
-			add(out, "duplicate_capability", d.name, d.dir, keep?.name);
+			add(out, "duplicate_capability", d.name, d.dir, keep.name);
 		}
 	}
 	for (const m of managed) {
 		if (flagged.has(m.name) || conflict.isAuthoritativeSkillId(m.name)) continue;
-		const repl = conflict.findCapabilityFamily(m.name)?.authoritative.find((a) => top.has(a));
+		const repl = conflict.findCapabilityFamily(m.name)?.authoritative.find((a) => activeSkills.has(a));
 		if (repl) add(out, "duplicate_capability", m.name, m.dir, repl);
 	}
 }
+
 function scanSkills(
 	skillsRoot: string,
 	owners: ComponentOwnersTable,
+	activeSkills: ReadonlySet<string>,
 	threshold: number,
 	out: RedundancyAuditItem[],
 ) {
 	if (!stat(skillsRoot)?.isDirectory() || stat(skillsRoot)?.isSymbolicLink()) return;
-	const [managed, allTop] = [[] as Managed[], new Set<string>()];
+	const managed: Managed[] = [];
 	for (const name of readdirSync(skillsRoot).sort()) {
 		if (name.startsWith(".") || name === "research-packs") continue;
 		const [full, st] = [join(skillsRoot, name), stat(join(skillsRoot, name))];
 		if (st?.isSymbolicLink()) add(out, "system_symlink_protected", name);
 		if (!st?.isDirectory() || st.isSymbolicLink()) continue;
-		allTop.add(name);
 		const ownerRec = Object.hasOwn(owners, `skill:${name}`) ? owners[`skill:${name}`] : undefined;
 		const explicitUser = ownerRec?.managedByDrone === false;
 		const inReg = Boolean(ownerRec?.managedByDrone);
-		const hasLock = stat(join(full, DRONE_SOURCE_LOCK_FILENAME))?.isFile();
-		const hasPack = stat(join(full, ".drone-pack.json"))?.isFile();
-		if (explicitUser || (!inReg && !hasLock && !hasPack)) {
+		if (explicitUser || (!inReg && !hasManagedMarker(full))) {
 			add(out, "user_authored_protected", name, full, undefined, measure(full)[0] > threshold);
 			continue;
 		}
 		const sup = get(SUPERSEDED, name.toLowerCase());
-		if (sup) add(out, "superseded_by_builtin", name, full, sup);
-		else managed.push({ name, dir: full, inReg });
+		if (sup) {
+			if (activeSkills.has(sup)) add(out, "superseded_by_builtin", name, full, sup);
+			continue;
+		}
+		managed.push({ name, dir: full, inReg });
 	}
 	const packsDir = join(skillsRoot, "research-packs");
-	if (stat(packsDir)?.isDirectory() && !stat(packsDir)?.isSymbolicLink()) scanPacks(packsDir, allTop, out);
-	scanDups(managed, allTop, out);
+	if (stat(packsDir)?.isDirectory() && !stat(packsDir)?.isSymbolicLink()) {
+		scanPacks(packsDir, activeSkills, threshold, out);
+	}
+	scanDups(managed, activeSkills, out);
 }
+
 function scanMcp(agentDir: string, out: RedundancyAuditItem[]) {
 	const [p, st] = [join(agentDir, "mcp.json"), stat(join(agentDir, "mcp.json"))];
 	if (!st?.isFile() || st.isSymbolicLink() || !st.size || st.size > 1024 * 1024) return;
@@ -202,16 +303,28 @@ function scanMcp(agentDir: string, out: RedundancyAuditItem[]) {
 		if (repl) add(out, "redundant_mcp", name, undefined, repl);
 	}
 }
+
 export function auditRedundancy(agentDir: string, opts: { readonly largeDirThresholdBytes?: number } = {}) {
 	const skillsRoot = resolve(agentDir, "skills");
 	let owners: ComponentOwnersTable = {};
+	let plugins: readonly InstalledPluginRecord[] = [];
 	try {
-		owners = new PluginRegistryStore(agentDir).read().componentOwners;
+		const reg = new PluginRegistryStore(agentDir).read();
+		owners = reg.componentOwners;
+		plugins = reg.plugins;
 	} catch {
 		owners = {};
+		plugins = [];
 	}
+	const activeSkills = buildActiveReachableSkills(skillsRoot, plugins, owners);
 	const items: RedundancyAuditItem[] = [];
-	scanSkills(skillsRoot, owners, opts.largeDirThresholdBytes ?? LARGE_PROTECTED_DIR_BYTES, items);
+	scanSkills(
+		skillsRoot,
+		owners,
+		activeSkills,
+		opts.largeDirThresholdBytes ?? LARGE_PROTECTED_DIR_BYTES,
+		items,
+	);
 	scanMcp(agentDir, items);
 	const byClassification = Object.fromEntries(CLS.map((c) => [c, 0])) as Record<
 		RedundancyClassification,

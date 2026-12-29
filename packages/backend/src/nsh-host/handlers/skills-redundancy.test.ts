@@ -3,6 +3,9 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
+import { buildBuiltinPackManifest } from "../../plugins/command-index";
+import { computePreviewDigest, PluginInstallTransactionManager } from "../../plugins/install-transaction";
+import { getSciencePack } from "../../plugins/science-packs";
 import type { NshHostContext } from "../types";
 import { skillSettings } from "./skills";
 import { createSkillInstaller } from "./skills-install";
@@ -60,6 +63,15 @@ it("exposes skills.auditRedundancy, skills.archiveRedundant, and skills.restoreA
 	onTestFinished,
 }) => {
 	const { agentDir, ctx, reloadMcpSessions } = await makeCtx(onTestFinished);
+	const genomics = getSciencePack("genomics");
+	if (!genomics) throw new Error("missing genomics pack");
+	const genomicsManifest = buildBuiltinPackManifest(genomics);
+	await new PluginInstallTransactionManager(agentDir).install({
+		manifest: genomicsManifest,
+		files: [],
+		scope: "global",
+		expectedPreviewDigest: computePreviewDigest({ manifest: genomicsManifest, files: [], scope: "global" }),
+	});
 	const skillsRoot = join(agentDir, "skills");
 	await mkdir(join(skillsRoot, "alphagenome_single_variant_analysis"), { recursive: true });
 	await writeFile(join(skillsRoot, "alphagenome_single_variant_analysis/SKILL.md"), "# Old AG\n");

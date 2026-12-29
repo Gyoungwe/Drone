@@ -190,6 +190,36 @@ function classifyTaintedRisk(
 	return "unknown";
 }
 
+const CAPABILITY_ACQUIRE_READONLY_ACTIONS = new Set(["inspect_catalog", "search", "preview_skill"]);
+
+function guardCapabilityAcquireTaint(
+	input: Record<string, unknown>,
+	interactive: boolean,
+	sources: readonly string[],
+	sourceText: string,
+): TaintGuardDecision | undefined {
+	const action = typeof input.action === "string" ? input.action.trim().toLowerCase() : "";
+	if (CAPABILITY_ACQUIRE_READONLY_ACTIONS.has(action)) return undefined;
+	if (action === "propose") {
+		const decision = interactive ? "ask" : "deny";
+		return {
+			action: decision,
+			category: "sensitive-write",
+			reason:
+				decision === "ask"
+					? `Taint guard requires explicit human confirmation before capability_acquire(propose) in a tainted session (sources: ${sourceText}).`
+					: `Blocked by taint guard (fail-closed in unattended session): capability_acquire(propose) is denied while tainted by ${sourceText}.`,
+			sources,
+		};
+	}
+	return {
+		action: "deny",
+		category: "sensitive-write",
+		reason: `Blocked by taint guard: capability_acquire(${action || "unknown"}) write action is denied while tainted by ${sourceText}.`,
+		sources,
+	};
+}
+
 /**
  * Mode-independent taint gate: runs even in `fullAccess` mode.
  * Returns `undefined` when untainted or when the tool is a safe read-only / in-workspace non-sensitive call.
@@ -215,6 +245,9 @@ export function guardTaintedToolCall(
 			reason: `Blocked by taint guard: ${event.toolName} is unconditionally denied while tainted by ${sourceText}.`,
 			sources,
 		};
+	}
+	if (normalizedTool === "capability_acquire") {
+		return guardCapabilityAcquireTaint(input, context?.interactive === true, sources, sourceText);
 	}
 	if (shouldHardDenyTaintedMcpWrite(event.toolName, mcpToolMeta, undefined, input)) {
 		return {

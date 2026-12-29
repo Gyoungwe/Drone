@@ -33,6 +33,12 @@ const MAX_MANIFEST_BYTES = 64 * 1024;
 const MAX_LICENSE_FILE_BYTES = 256 * 1024;
 const LICENSE_FILENAMES = ["LICENSE", "LICENSE.md", "LICENSE.txt", "COPYING"];
 const CONTROL_STRIP_RE = /\p{Cc}+/gu;
+const IGNORED_INTERNAL_AG_PLUGINS = new Set(["drone-jev-bridge"]);
+
+export const isIgnoredInternalAgPlugin = (name: string): boolean => {
+	const lo = name.trim().toLowerCase();
+	return IGNORED_INTERNAL_AG_PLUGINS.has(lo) || lo.startsWith("drone-jev-");
+};
 
 export const defaultLocalAgPluginsDir = (): string => join(homedir(), ".gemini", "config", "plugins");
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -172,13 +178,18 @@ async function inspectPluginDir(
 	const realDir = isDirectRealChild(entryPath, realRoot, entryName);
 	if (!realDir) return null;
 	const doc = parseJsonRecord(await readNoFollow(join(realDir, "plugin.json"), MAX_MANIFEST_BYTES));
-	if (!doc) return null;
+	if (!doc || doc.internal === true) return null;
 	const rawName = cleanText(doc.name, entryName, 128);
 	const name =
 		!rawName || rawName.includes("/") || rawName.includes("\\") || rawName.includes("..")
 			? entryName
 			: rawName;
-	if (isPrototypeKey(name.toLowerCase())) return null;
+	if (
+		isPrototypeKey(name.toLowerCase()) ||
+		isIgnoredInternalAgPlugin(entryName) ||
+		isIgnoredInternalAgPlugin(name)
+	)
+		return null;
 	const [license, skillCount, mcpCount, sidecarCount] = await Promise.all([
 		detectLocalLicense(realDir, doc.license),
 		countSubdirs(realDir, "skills", "SKILL.md", isIsolatedCredentialSkill),

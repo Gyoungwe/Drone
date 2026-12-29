@@ -17,6 +17,7 @@ import { createRemoteWorkspaceResolver } from "./extensions/harness-remote-works
 import { type HostLocalEmbedBridge, sharedLocalEmbedBridgeFor } from "./extensions/local-embed-host";
 import { attachInquiryHostComposition, attachLocalExecutionRecorder } from "./inquiry-host-composition";
 import type { McpServicePort } from "./mcp/service";
+import type { LsCompatCompleter } from "./plugins/ls-compat-shim";
 import { canonicalProjectId } from "./project-id";
 import { createDroneRuntime } from "./runtime";
 import type { ApprovalService } from "./services/approvals";
@@ -44,6 +45,7 @@ import { composeItemsAndWaits } from "./services/wait-composition";
 import type { SessionEngine } from "./session-engine/engine";
 import { getAgentDir } from "./session-engine/engine";
 import { createLiteratureTranslator } from "./session-engine/literature-translate";
+import { createHostLsCompatCompleter } from "./session-engine/ls-compat-completer";
 import { type SummaryCompletion, summaryCompleter } from "./session-engine/summary-model";
 import { SessionService, type SessionServiceOptions } from "./session-service";
 import type { SessionServicePort } from "./session-service-port";
@@ -118,6 +120,7 @@ export interface BackendServices {
 		listener: (event: import("@gyoungwe/drone-contracts/nsh-protocol").RemoteBindingUpdatedEvent) => void,
 	) => () => void;
 	completeSummary?: SummaryCompletion;
+	completeLsPrompt?: LsCompatCompleter;
 	/** Lightweight academic selection translation / explanation using 3-tier model fallback. */
 	translateLiteratureSelection(input: LiteratureTranslateInput): Promise<LiteratureTranslateResult>;
 	dispose(): Promise<void>;
@@ -368,6 +371,7 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 		computeAdapter,
 		onRemoteBindingUpdated: remoteBinding.onRemoteBindingUpdated,
 		completeSummary: summaryCompleter(() => sessions.getModelRuntime(), resolveUnifiedSummaryModel),
+		completeLsPrompt: createHostLsCompatCompleter(sessions),
 		translateLiteratureSelection: createLiteratureTranslator({
 			getRuntime: () => sessions.getModelRuntime(),
 			getTranslationModelRef: () => sessions.models.getTranslationModel(),

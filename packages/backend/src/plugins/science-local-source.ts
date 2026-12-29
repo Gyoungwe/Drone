@@ -53,7 +53,8 @@ export async function readLocalScienceSkill(
 			throw new NshHostError("INVALID_PATH", `Local skill path escapes skills root: ${skillId}`);
 		if (!assertRegularDirOrSkip(skillDir, "local skill")) continue;
 		await assertNoSymlinkAncestors(skillDir);
-		if (!isStrictlyInsideDir(realpathSync(skillDir), realpathSync(skillsRoot)))
+		const real = realpathSync.native ?? realpathSync;
+		if (!isStrictlyInsideDir(real(skillDir), real(skillsRoot)))
 			throw new NshHostError("INVALID_PATH", `Local skill realpath escapes skills root: ${skillId}`);
 		const validated = await readSafeSourceTree(skillDir, DEFAULT_SOURCE_TREE_LIMITS);
 		if (!validated.some((f) => f.relativePath === "SKILL.md"))

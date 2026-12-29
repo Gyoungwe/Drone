@@ -234,3 +234,32 @@ it("blocks case variants, MCP/custom/unknown tools, symlink escapes, and missing
 	expect(confirmUnused).not.toHaveBeenCalled();
 	expect(res).toMatchObject({ block: true, reason: expect.stringContaining("fail-closed") });
 });
+
+it("applies unified taint policy to capability_acquire (allows read-only, denies legacy writes, gates propose)", () => {
+	const base = { tainted: true, taintSources: ["untrusted.pdf"], mode: "fullAccess" };
+	for (const readonlyAction of ["inspect_catalog", "search", "preview_skill"]) {
+		expect(
+			guardTaintedToolCall({ toolName: "capability_acquire", input: { action: readonlyAction } }, base),
+		).toBeUndefined();
+	}
+	for (const writeAction of ["install_skill", "install_mcp", "unknown_write"]) {
+		expect(
+			guardTaintedToolCall(
+				{ toolName: "capability_acquire", input: { action: writeAction } },
+				{ ...base, interactive: true },
+			),
+		).toMatchObject({ action: "deny", category: "sensitive-write" });
+	}
+	expect(
+		guardTaintedToolCall(
+			{ toolName: "capability_acquire", input: { action: "propose" } },
+			{ ...base, interactive: true },
+		),
+	).toMatchObject({ action: "ask", category: "sensitive-write" });
+	expect(
+		guardTaintedToolCall(
+			{ toolName: "capability_acquire", input: { action: "propose" } },
+			{ ...base, interactive: false },
+		),
+	).toMatchObject({ action: "deny", category: "sensitive-write" });
+});

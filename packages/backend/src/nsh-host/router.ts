@@ -7,6 +7,7 @@ import { loadPiBotsStoreSync } from "../extensions/pi-bots-bridge";
 import { PluginRegistryStore } from "../plugins/registry";
 import { wirePluginSecurityRuntime } from "../plugins/runtime-wiring";
 import { registerHostPluginSecurityContext } from "../plugins/session-skill-env";
+import { createHostLsCompatCompleter } from "../session-engine/ls-compat-completer";
 import { hostMcpTransportPool } from "../session-engine/mcp-transport-pool";
 import { createArtifactCommentHandlers } from "./handlers/artifact-comments";
 import { createComputeRemoteHandlers } from "./handlers/compute-remote";
@@ -169,6 +170,15 @@ function wireHostPluginAccountDeps(ctx: NshHostContext) {
 		pool: hostMcpTransportPool,
 		agentDir: ctx.agentDir,
 	});
+	const engine = ctx.backend.sessionEngine;
+	const completeLsPrompt =
+		ctx.backend.completeLsPrompt ??
+		(engine
+			? createHostLsCompatCompleter({
+					models: ctx.backend.models,
+					getModelRuntime: () => engine.getModelRuntime(),
+				})
+			: undefined);
 	const unregisterSkillSecurity = registerHostPluginSecurityContext(ctx.agentDir, {
 		accountStore: baseAccountDeps.accountStore,
 		grantService: baseAccountDeps.grantService,
@@ -179,6 +189,7 @@ function wireHostPluginAccountDeps(ctx: NshHostContext) {
 		disposeMcpServer: (serverId) => hostMcpTransportPool.disposeServer(serverId),
 		reloadMcpSessions: (cwd) => ctx.backend.sessions?.reloadMcpSessions?.(cwd) ?? Promise.resolve(undefined),
 		emitAccountsChanged: (payload) => ctx.emitEvent({ type: "accounts.changed", ...payload }),
+		...(completeLsPrompt ? { completeLsPrompt } : {}),
 	});
 	ctx.onClose?.(() => {
 		unregisterSkillSecurity();

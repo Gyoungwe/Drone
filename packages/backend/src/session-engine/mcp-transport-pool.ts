@@ -1,6 +1,7 @@
 import { createRequire } from "node:module";
 import type { McpTransport, McpTransportSendOptions } from "@earendil-works/pi-mcp";
 import { assertManagedDesktopTransportAllowed } from "./mcp-managed-desktop";
+import { createManagedViewerMcpTransport } from "./mcp-managed-viewers";
 import {
 	type AbortableTrackedTransport,
 	abortTrackedTransports,
@@ -71,6 +72,7 @@ export class HostMcpTransportPool {
 	private redactor?: McpTransportRedactor;
 	private readonly active = new Set<TrackedTransport>();
 	private readonly sessionScopes = new Map<string, Set<string>>();
+	private readonly scopeSessionIds = new Map<string, string>();
 	private readonly scopeAbortHooks = new Map<string, Set<() => void>>();
 	private totalSpawned = 0;
 
@@ -89,7 +91,13 @@ export class HostMcpTransportPool {
 		this.redactor = redactor;
 	}
 	bindSessionScope(sessionId: string, scopeId: string): () => void {
-		return sessionId && scopeId ? addSetMap(this.sessionScopes, sessionId, scopeId) : () => undefined;
+		if (!sessionId || !scopeId) return () => undefined;
+		this.scopeSessionIds.set(scopeId, sessionId);
+		const unbind = addSetMap(this.sessionScopes, sessionId, scopeId);
+		return () => {
+			if (this.scopeSessionIds.get(scopeId) === sessionId) this.scopeSessionIds.delete(scopeId);
+			unbind();
+		};
 	}
 	registerScopeAbortHook(scopeId: string, hook: () => void): () => void {
 		return addSetMap(this.scopeAbortHooks, scopeId, hook);
@@ -118,7 +126,9 @@ export class HostMcpTransportPool {
 			assertManagedDesktopTransportAllowed(resolved, poolDir);
 			let raw: McpTransport;
 			try {
-				raw = this.baseFactory(resolved, cwd, authProvider);
+				raw =
+					createManagedViewerMcpTransport(resolved, poolDir, cwd, this.scopeSessionIds.get(scopeId)) ??
+					this.baseFactory(resolved, cwd, authProvider);
 			} catch (err) {
 				throw this.redactor ? redactTransportError(this.redactor, err) : err;
 			}

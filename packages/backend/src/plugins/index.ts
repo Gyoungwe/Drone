@@ -7,6 +7,7 @@ export * from "./registry";
 export * from "./resource-proposal-engine";
 export * from "./runtime-wiring";
 export * from "./science-archive";
+export * from "./science-bundled-source";
 export * from "./science-fetch";
 export * from "./science-packs";
 export * from "./science-prompts";

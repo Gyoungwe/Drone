@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import type {
 	PluginScope,
+	PluginsExportSidecarDatasetInput,
 	PluginsOpenSidecarInput,
 	PluginsSidecarActionInput,
 	PluginsSidecarStatusDto,
@@ -52,12 +53,48 @@ export function createPluginSidecarResolver(
 	};
 }
 
+async function handleOpenSidecar(
+	ctx: NshHostContext,
+	supervisor: SidecarSupervisor,
+	raw: unknown,
+): Promise<PluginsSidecarStatusDto> {
+	const input = asObj<PluginsOpenSidecarInput>(raw);
+	if (!input.pluginKey?.trim() || !input.viewId?.trim()) {
+		throw new NshHostError("INVALID_ARGS", "pluginKey and viewId are required");
+	}
+	const requestedKey = input.pluginKey.trim();
+	const targetCwd = input.cwd ?? ctx.defaultCwd;
+	const ownerKey = resolveSidecarOwnerPluginKey(requestedKey, input.viewId);
+	const installed = new PluginRegistryStore(ctx.agentDir).read().plugins;
+	const enabled = installed.some(
+		(rec) =>
+			(rec.pluginKey === ownerKey || rec.pluginKey === requestedKey) &&
+			computePluginAvailability(rec, { cwd: targetCwd }).enabledInProject,
+	);
+	if (!enabled) {
+		throw new NshHostError(
+			"PLUGIN_NOT_ENABLED",
+			`Plugin ${requestedKey} (owner ${ownerKey}) is not installed or enabled in this project`,
+		);
+	}
+	const opened = await supervisor.open({
+		pluginKey: requestedKey,
+		viewId: input.viewId,
+		cwd: targetCwd,
+		...(input.sessionId ? { sessionId: input.sessionId } : {}),
+		...(input.themeMode ? { themeMode: input.themeMode } : {}),
+	});
+	const issued = supervisor.issueBootstrapTicket(opened.instanceId);
+	return { ...opened, bootstrapTicket: issued.ticket, csrfToken: issued.csrfToken };
+}
+
 /**
  * Create NSH RPC handlers for:
  * - `plugins.openSidecar`
  * - `plugins.stopSidecar`
  * - `plugins.sidecarStatus`
  * - `plugins.sidecarAction`
+ * - `plugins.exportSidecarDataset`
  */
 export function createPluginSidecarHandlers(
 	ctx: NshHostContext,
@@ -68,6 +105,7 @@ export function createPluginSidecarHandlers(
 		existingSupervisor ??
 		new SidecarSupervisor({
 			baseDataDir: join(ctx.agentDir, "drone", "sidecars"),
+			getAllowedExportRoots: () => [...ctx.workspaceRoots],
 			onStatusChanged: (status) => {
 				eventRevision += 1;
 				emitSidecarStatusChanged(ctx, status, "project", eventRevision);
@@ -81,51 +119,26 @@ export function createPluginSidecarHandlers(
 	});
 
 	const handlers: Record<string, RpcHandler> = {
-		"plugins.openSidecar": async (raw: unknown) => {
-			const input = asObj<PluginsOpenSidecarInput>(raw);
-			if (!input.pluginKey?.trim() || !input.viewId?.trim()) {
-				throw new NshHostError("INVALID_ARGS", "pluginKey and viewId are required");
-			}
-			const requestedKey = input.pluginKey.trim();
-			const targetCwd = input.cwd ?? ctx.defaultCwd;
-			const ownerKey = resolveSidecarOwnerPluginKey(requestedKey, input.viewId);
-			const installed = new PluginRegistryStore(ctx.agentDir).read().plugins;
-			const enabled = installed.some(
-				(rec) =>
-					(rec.pluginKey === ownerKey || rec.pluginKey === requestedKey) &&
-					computePluginAvailability(rec, { cwd: targetCwd }).enabledInProject,
-			);
-			if (!enabled) {
-				throw new NshHostError(
-					"PLUGIN_NOT_ENABLED",
-					`Plugin ${requestedKey} (owner ${ownerKey}) is not installed or enabled in this project`,
-				);
-			}
-			const opened = await supervisor.open({
-				pluginKey: requestedKey,
-				viewId: input.viewId,
-				cwd: targetCwd,
-				...(input.sessionId ? { sessionId: input.sessionId } : {}),
-				...(input.themeMode ? { themeMode: input.themeMode } : {}),
-			});
-			const issued = supervisor.issueBootstrapTicket(opened.instanceId);
-			return { ...opened, bootstrapTicket: issued.ticket, csrfToken: issued.csrfToken };
-		},
+		"plugins.openSidecar": (raw: unknown) => handleOpenSidecar(ctx, supervisor, raw),
 		"plugins.stopSidecar": async (raw?: unknown) => {
-			const input = asObj<PluginsStopSidecarInput>(raw);
-			await supervisor.stop(input);
+			await supervisor.stop(asObj<PluginsStopSidecarInput>(raw));
 			return { ok: true as const };
 		},
-		"plugins.sidecarStatus": async (raw?: unknown) => {
-			const input = raw && typeof raw === "object" ? (raw as PluginsStopSidecarInput) : undefined;
-			return supervisor.status(input);
-		},
+		"plugins.sidecarStatus": async (raw?: unknown) =>
+			supervisor.status(raw && typeof raw === "object" ? (raw as PluginsStopSidecarInput) : undefined),
 		"plugins.sidecarAction": async (raw: unknown) => {
 			const input = asObj<PluginsSidecarActionInput>(raw);
 			if (!input.instanceId?.trim() || !input.action?.trim()) {
 				throw new NshHostError("INVALID_ARGS", "instanceId and action are required");
 			}
 			return supervisor.action(input);
+		},
+		"plugins.exportSidecarDataset": async (raw: unknown) => {
+			const input = asObj<PluginsExportSidecarDatasetInput>(raw);
+			if (!input.instanceId?.trim() || (input.format !== "xlsx" && input.format !== "csv")) {
+				throw new NshHostError("INVALID_ARGS", "instanceId and format ('xlsx' | 'csv') are required");
+			}
+			return supervisor.exportDataset(input);
 		},
 	};
 

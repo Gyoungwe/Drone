@@ -28,16 +28,18 @@ async function setupFixture(onTestFinished: (fn: () => Promise<void> | void) => 
 }
 
 async function seedRedundantFixture(agentDir: string, skillsRoot: string) {
-	const genomics = getSciencePack("genomics");
-	if (!genomics) throw new Error("Missing builtin genomics pack");
 	const tx = new PluginInstallTransactionManager(agentDir);
-	const manifest = buildBuiltinPackManifest(genomics);
-	await tx.install({
-		manifest,
-		files: [],
-		scope: "global",
-		expectedPreviewDigest: computePreviewDigest({ manifest, files: [], scope: "global" }),
-	});
+	for (const packId of ["genomics", "literature", "compute"] as const) {
+		const pack = getSciencePack(packId);
+		if (!pack) throw new Error(`Missing builtin ${packId} pack`);
+		const manifest = buildBuiltinPackManifest(pack);
+		await tx.install({
+			manifest,
+			files: [],
+			scope: "global",
+			expectedPreviewDigest: computePreviewDigest({ manifest, files: [], scope: "global" }),
+		});
+	}
 	await writeSkill(
 		join(skillsRoot, "alphagenome_single_variant_analysis"),
 		"alphagenome_single_variant_analysis",

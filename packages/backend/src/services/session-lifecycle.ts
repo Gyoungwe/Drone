@@ -3,6 +3,7 @@ import { basename, dirname, join } from "node:path";
 import type { SessionMeta } from "@drone/shared";
 import { disposeSharedLayaPool } from "../extensions/laya-worker-pool";
 import { createLogger } from "../log";
+import { disposeAllSessionLsCompatShims, disposeSessionLsCompatShim } from "../plugins/session-skill-env";
 import { canonicalAsync } from "../project/project-roster";
 import { forgetInbox } from "../session/durable-inbox";
 import { sessionSidecarDir } from "../session/intent-journal";
@@ -162,6 +163,7 @@ export async function closeSessionOnHost(host: SessionHost, sessionId: string): 
 			host.resources?.forgetSession(id);
 		},
 		afterDispose: async (id: string) => {
+			await disposeSessionLsCompatShim(getAgentDir(), id);
 			await host.traces.stop(id);
 			log.info("session closed", id);
 		},
@@ -211,6 +213,7 @@ export async function disposeSessionHost(host: SessionHost): Promise<void> {
 	} catch (error) {
 		log.warn("disposeModelRuntime failed during host shutdown", error);
 	}
+	await disposeAllSessionLsCompatShims(getAgentDir());
 	await hostMcpTransportPool.disposeAll();
 	await disposeSharedLayaPool(host.fastbrain);
 	await host.harness.knowledge.dispose();

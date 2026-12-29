@@ -127,8 +127,25 @@ async function requestHost(
 	} satisfies CapabilityAcquireHostRequest);
 	closed = true;
 	if (!claims.length) return null;
-	const responses = await Promise.all(claims);
-	return responses.find((r) => !r.ok) ?? responses[0] ?? null;
+	if (payload.signal?.aborted) return { ok: false, error: "Operation cancelled" };
+	const settledPromise = Promise.all(claims).then(
+		(responses) => responses.find((r) => !r.ok) ?? responses[0] ?? null,
+	);
+	if (!payload.signal) return settledPromise;
+	return await new Promise<CapabilityAcquireHostResponse | null>((resolve, reject) => {
+		const onAbort = () => resolve({ ok: false, error: "Operation cancelled" });
+		payload.signal?.addEventListener("abort", onAbort, { once: true });
+		settledPromise.then(
+			(val) => {
+				payload.signal?.removeEventListener("abort", onAbort);
+				resolve(val);
+			},
+			(err) => {
+				payload.signal?.removeEventListener("abort", onAbort);
+				reject(err);
+			},
+		);
+	});
 }
 
 async function runInstallSkill(input: AcquireInput, hc: HostContext): Promise<Record<string, unknown>> {
@@ -168,6 +185,7 @@ async function runInstallSkill(input: AcquireInput, hc: HostContext): Promise<Re
 	if (!(await hc.confirm("Install external Skill", msg, { signal: hc.signal }))) {
 		throw new Error("The user declined installing the skill");
 	}
+	if (hc.signal?.aborted) throw new Error("Operation cancelled");
 	const res = await requestHost(hc.events, {
 		action: "install_skill",
 		cwd: hc.cwd,
@@ -221,6 +239,7 @@ async function runInstallMcp(input: AcquireInput, hc: HostContext): Promise<Reco
 	if (!(await hc.confirm("Install MCP / Connector", msg, { signal: hc.signal }))) {
 		throw new Error("The user declined installing the MCP server");
 	}
+	if (hc.signal?.aborted) throw new Error("Operation cancelled");
 	const res = await requestHost(hc.events, {
 		action: "install_mcp",
 		cwd: hc.cwd,

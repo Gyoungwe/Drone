@@ -6,7 +6,7 @@ import type {
 	CreateAgentSessionResult,
 } from "@earendil-works/pi-coding-agent";
 import { agentWorkRoot } from "@gyoungwe/drone-contracts";
-import type { ScheduleUpdatedEvent } from "@gyoungwe/drone-contracts/nsh-protocol";
+import type { McpReloadReceipt, ScheduleUpdatedEvent } from "@gyoungwe/drone-contracts/nsh-protocol";
 import type { PermissionConfirm } from "@gyoungwe/drone-contracts/permissions";
 import { MAIN_BOT_ID } from "../bots/catalog";
 import { makeHarnessExtension } from "../extensions/harness";
@@ -80,7 +80,7 @@ export interface SessionConstructionHost {
 	toMetaOrThrow(sessionId: string): SessionMeta;
 	resumeInterrupted?(session: AgentSession, calls: InterruptedToolCall[]): Promise<unknown>;
 	flushParentWakeups?(sessionId: string): Promise<void>;
-	reloadMcpSessions?(cwd?: string): Promise<void>;
+	reloadMcpSessions?(cwd?: string): Promise<McpReloadReceipt | undefined>;
 }
 
 export class SessionConstructionService {

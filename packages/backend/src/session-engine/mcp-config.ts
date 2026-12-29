@@ -18,6 +18,7 @@ import { normalizeLegacyPiServers } from "../mcp/config-format";
 import { assertMcpJsonTarget, type McpJsonTarget, updateMcpJsonSync } from "./mcp-json-store";
 import { createLazyMcpExtension } from "./mcp-lazy-extension";
 import { mergeManagedAgentDesktopServer } from "./mcp-managed-desktop";
+import { mergeManagedScienceViewerMcpServers } from "./mcp-managed-viewers";
 import { getAgentDir, type LoadedMcpConfig } from "./sdk";
 
 const log = createLogger("mcp-migration");
@@ -194,9 +195,10 @@ export const builtinMcp = {
 			const agentDir = getAgentDir();
 			const trusted = ctx.isProjectTrusted();
 			migrateSessionMcpConfig(agentDir, ctx.cwd, trusted);
-			const config = mergeManagedAgentDesktopServer(
-				readSessionMcpConfig(agentDir, ctx.cwd, trusted),
+			const config = mergeManagedScienceViewerMcpServers(
+				mergeManagedAgentDesktopServer(readSessionMcpConfig(agentDir, ctx.cwd, trusted), agentDir),
 				agentDir,
+				ctx.cwd,
 			);
 			const enabled = config.servers.filter((s) => s.config.enabled !== false).length;
 			ctx.ui.setStatus("mcp", config.servers.length ? `MCP ${enabled}/${config.servers.length}` : undefined);

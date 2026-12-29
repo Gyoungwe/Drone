@@ -1,3 +1,4 @@
+import type { TSchema } from "typebox";
 import type { CitationsAuditPayload, CitationsViewerEngine } from "./citations";
 import {
 	type CuratedDatasetViewerEngine,
@@ -5,9 +6,18 @@ import {
 	type OpenDatasetRunInput,
 	type UpdateDatasetRunInput,
 } from "./dataset";
+import {
+	CITATIONS_LOAD_AUDIT_SCHEMA,
+	DATASET_OPEN_RUN_SCHEMA,
+	DATASET_SET_VIEW_SCHEMA,
+	DATASET_UPDATE_RUN_SCHEMA,
+	EMPTY_VIEWER_PARAMS_SCHEMA,
+} from "./viewer-schemas";
 
 export const CITATIONS_MCP_SERVER_ID = "citations_viewer_mcp" as const;
 export const DATASET_MCP_SERVER_ID = "dataset_viewer" as const;
+export const AG_CITATIONS_MCP_SERVER_ID = "scientific-literature_citations_viewer_mcp" as const;
+export const AG_DATASET_MCP_SERVER_ID = "scientific-literature_dataset_viewer" as const;
 
 export interface ViewerMcpToolSpec {
 	readonly server: "citations_viewer" | "curated_dataset_viewer";
@@ -15,7 +25,7 @@ export interface ViewerMcpToolSpec {
 	readonly name: string;
 	readonly aliases?: readonly string[];
 	readonly description: string;
-	readonly inputSchema?: Readonly<Record<string, unknown>>;
+	readonly inputSchema?: TSchema | Readonly<Record<string, unknown>>;
 }
 
 export interface ViewerMcpToolResult {
@@ -69,21 +79,7 @@ export const CITATIONS_VIEWER_MCP_TOOLS: readonly ViewerMcpToolSpec[] = [
 		aliases: ["citations_load_audit"],
 		description:
 			"Load a citation audit report into the Citations Viewer (supports Antigravity disk paths and legacy inline payloads).",
-		inputSchema: {
-			type: "object",
-			properties: {
-				extractionPath: { type: "string" },
-				verificationPath: { type: "string" },
-				factCheckPath: { type: "string" },
-				manuscriptPath: { type: "string" },
-				referencesPaths: { type: "object", additionalProperties: { type: "string" } },
-				tab: { type: "string", enum: ["BIBLIOGRAPHY", "CLAIMS"] },
-				title: { type: "string" },
-				claims: { type: "array" },
-				references: { type: "array" },
-				pages: { type: "array" },
-			},
-		},
+		inputSchema: CITATIONS_LOAD_AUDIT_SCHEMA,
 	},
 	{
 		server: "citations_viewer",
@@ -91,7 +87,7 @@ export const CITATIONS_VIEWER_MCP_TOOLS: readonly ViewerMcpToolSpec[] = [
 		name: "get_state",
 		aliases: ["citations_get_state"],
 		description: "Read the current Citations Viewer state including activeTab, paths, and reviewed marks.",
-		inputSchema: { type: "object", properties: {}, additionalProperties: false },
+		inputSchema: EMPTY_VIEWER_PARAMS_SCHEMA,
 	},
 ];
 
@@ -103,21 +99,7 @@ export const DATASET_VIEWER_MCP_TOOLS: readonly ViewerMcpToolSpec[] = [
 		aliases: ["dataset_open_run"],
 		description:
 			"Open or replace a curated dataset run (supports Antigravity disk paths and legacy inline rows).",
-		inputSchema: {
-			type: "object",
-			properties: {
-				dataFile: { type: "string" },
-				dataFiles: { type: "array", items: { type: "string" } },
-				inputsFile: { type: "string" },
-				schemaFile: { type: "string" },
-				status: { type: "string", enum: ["idle", "running", "ready", "error", "completed", "failed"] },
-				message: { type: "string" },
-				runId: { type: "string" },
-				title: { type: "string" },
-				columns: { type: "array" },
-				rows: { type: "array" },
-			},
-		},
+		inputSchema: DATASET_OPEN_RUN_SCHEMA,
 	},
 	{
 		server: "curated_dataset_viewer",
@@ -126,7 +108,7 @@ export const DATASET_VIEWER_MCP_TOOLS: readonly ViewerMcpToolSpec[] = [
 		aliases: ["dataset_get_progress"],
 		description:
 			"Read live 4-stage pipeline summary and legacy progress counters for the active curation run.",
-		inputSchema: { type: "object", properties: {}, additionalProperties: false },
+		inputSchema: EMPTY_VIEWER_PARAMS_SCHEMA,
 	},
 	{
 		server: "curated_dataset_viewer",
@@ -134,7 +116,7 @@ export const DATASET_VIEWER_MCP_TOOLS: readonly ViewerMcpToolSpec[] = [
 		name: "get_state",
 		aliases: ["dataset_get_state"],
 		description: "Read the current filtered dataset table, run metadata, and view state.",
-		inputSchema: { type: "object", properties: {}, additionalProperties: false },
+		inputSchema: EMPTY_VIEWER_PARAMS_SCHEMA,
 	},
 	{
 		server: "curated_dataset_viewer",
@@ -142,21 +124,7 @@ export const DATASET_VIEWER_MCP_TOOLS: readonly ViewerMcpToolSpec[] = [
 		name: "update_run",
 		aliases: ["dataset_update_run"],
 		description: "Patch run status, file paths, reload flag, or inline rows (expectedRevision optional).",
-		inputSchema: {
-			type: "object",
-			properties: {
-				expectedRevision: { type: "integer" },
-				dataFile: { type: ["string", "null"] },
-				dataFiles: { type: ["array", "null"], items: { type: "string" } },
-				inputsFile: { type: ["string", "null"] },
-				schemaFile: { type: ["string", "null"] },
-				status: { type: "string", enum: ["idle", "running", "ready", "error", "completed", "failed"] },
-				message: { type: ["string", "null"] },
-				reload: { type: "boolean" },
-				upsertRows: { type: "array" },
-				removeRowIds: { type: "array", items: { type: "string" } },
-			},
-		},
+		inputSchema: DATASET_UPDATE_RUN_SCHEMA,
 	},
 	{
 		server: "curated_dataset_viewer",
@@ -164,7 +132,7 @@ export const DATASET_VIEWER_MCP_TOOLS: readonly ViewerMcpToolSpec[] = [
 		name: "clear_run",
 		aliases: ["dataset_clear_run"],
 		description: "Clear the active dataset curation run.",
-		inputSchema: { type: "object", properties: {}, additionalProperties: false },
+		inputSchema: EMPTY_VIEWER_PARAMS_SCHEMA,
 	},
 	{
 		server: "curated_dataset_viewer",
@@ -172,21 +140,7 @@ export const DATASET_VIEWER_MCP_TOOLS: readonly ViewerMcpToolSpec[] = [
 		name: "set_view",
 		aliases: ["dataset_set_view"],
 		description: "Update search, sorting, columnFilters, hiddenColumns, columnOrder, or pageSize.",
-		inputSchema: {
-			type: "object",
-			properties: {
-				search: { type: "string" },
-				sorting: { type: "array" },
-				columnFilters: { type: "array" },
-				hiddenColumns: { type: "array", items: { type: "string" } },
-				columnOrder: { type: "array", items: { type: "string" } },
-				pageSize: { enum: [50, 100, 250, "all"] },
-				sortBy: { type: "string" },
-				sortDir: { type: "string", enum: ["asc", "desc"] },
-				visibleColumns: { type: "array", items: { type: "string" } },
-				filters: { type: "object" },
-			},
-		},
+		inputSchema: DATASET_SET_VIEW_SCHEMA,
 	},
 ];
 

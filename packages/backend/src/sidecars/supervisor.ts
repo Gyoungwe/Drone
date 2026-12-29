@@ -13,6 +13,7 @@ import {
 import { SidecarSecurityProxy } from "./security-proxy";
 import { type BootstrapTicketPayload, generateOpaqueInstanceId } from "./session-ticket";
 import * as viewers from "./viewers";
+import { exportDatasetToDisk, toSidecarExportActionResult } from "./viewers/dataset-export-disk";
 import { dispatchCitationsProxyMutate, saveUploadedReferencePdf } from "./viewers/viewer-citations-ui";
 import { inspectDatasetProvenance } from "./viewers/viewer-dataset-ui";
 
@@ -41,6 +42,7 @@ export interface SidecarSupervisorOptions {
 	readonly baseDataDir: string;
 	readonly themePreset?: SidecarThemePreset;
 	readonly externalSidecars?: readonly ExternalSidecarRegistration[];
+	readonly getAllowedExportRoots?: () => readonly string[];
 	readonly onReviewMessage?: (id: string, p: StructuredReviewPayload, sc?: viewers.ViewerScope) => void;
 	readonly onStatusChanged?: (status: Proto.PluginsSidecarStatusDto) => void;
 }
@@ -65,6 +67,7 @@ export class SidecarSupervisor {
 	private readonly options: SidecarSupervisorOptions;
 	private readonly instances = new Map<string, ManagedSidecarInstance>();
 	private readonly byScope = new Map<string, string>();
+	private readonly pendingOpens = new Map<string, Promise<ManagedSidecarInstance>>();
 	private readonly externalRegistry = new Map<string, ExternalSidecarRegistration>();
 
 	constructor(options: SidecarSupervisorOptions) {
@@ -119,12 +122,24 @@ export class SidecarSupervisor {
 			if (input.themeMode) existing.proxy.updateTheme(theme);
 			return this.toStatusDto(existing);
 		}
-		const managed = await this.createManagedInstance(ownerKey, input, theme, extReg);
-		this.instances.set(managed.instanceId, managed);
-		this.byScope.set(key, managed.instanceId);
-		const dto = this.toStatusDto(managed);
-		this.options.onStatusChanged?.(dto);
-		return dto;
+		const inFlight = this.pendingOpens.get(key);
+		if (inFlight) {
+			const shared = await inFlight;
+			if (input.themeMode) shared.proxy.updateTheme(theme);
+			return this.toStatusDto(shared);
+		}
+		const opening = this.createManagedInstance(ownerKey, input, theme, extReg);
+		this.pendingOpens.set(key, opening);
+		try {
+			const managed = await opening;
+			this.instances.set(managed.instanceId, managed);
+			this.byScope.set(key, managed.instanceId);
+			const dto = this.toStatusDto(managed);
+			this.options.onStatusChanged?.(dto);
+			return dto;
+		} finally {
+			if (this.pendingOpens.get(key) === opening) this.pendingOpens.delete(key);
+		}
 	}
 
 	private async createManagedInstance(
@@ -263,6 +278,35 @@ export class SidecarSupervisor {
 			.map((i) => this.toStatusDto(i));
 	}
 
+	async exportDataset(
+		input: Proto.PluginsExportSidecarDatasetInput,
+	): Promise<Proto.PluginsExportSidecarDatasetResult> {
+		if (input.format !== "xlsx" && input.format !== "csv")
+			throw new NshHostError("INVALID_ARGS", `Unsupported export format: ${String(input.format)}`);
+		const inst = this.requireRunning(input.instanceId);
+		if (!inst.dataset)
+			throw new NshHostError("INVALID_ARGS", `Sidecar instance is not a dataset viewer: ${input.instanceId}`);
+		const res = await exportDatasetToDisk({
+			dataset: inst.dataset,
+			projectCwd: inst.projectCwd,
+			allowedRoots: this.options.getAllowedExportRoots?.(),
+			format: input.format,
+			filename: input.filename,
+			outputPath: input.outputPath,
+		});
+		const { revision, format, savedPath, filename, bytes, truncated, truncationNote } = res;
+		return {
+			ok: true,
+			revision,
+			format,
+			savedPath,
+			filename,
+			bytes,
+			truncated,
+			...(truncationNote ? { truncationNote } : {}),
+		};
+	}
+
 	async action(input: Proto.PluginsSidecarActionInput): Promise<Proto.PluginsSidecarActionResult> {
 		const inst = this.requireRunning(input.instanceId);
 		const p = input.payload ?? {};
@@ -288,11 +332,16 @@ export class SidecarSupervisor {
 			return { ok: true, revision: inst.citations.getState().revision, data: review };
 		}
 		if (inst.dataset && (input.action === "export_csv" || input.action === "export_xlsx")) {
-			const rev = inst.dataset.getProgress().revision;
-			if (input.action === "export_csv")
-				return { ok: true, revision: rev, data: { csv: inst.dataset.exportCsv() } };
-			const buf = inst.dataset.exportXlsx();
-			return { ok: true, revision: rev, data: { xlsxBase64: buf.toString("base64"), bytes: buf.length } };
+			return toSidecarExportActionResult(
+				await exportDatasetToDisk({
+					dataset: inst.dataset,
+					projectCwd: inst.projectCwd,
+					allowedRoots: this.options.getAllowedExportRoots?.(),
+					format: input.action === "export_csv" ? "csv" : "xlsx",
+					filename: typeof p.filename === "string" ? p.filename : undefined,
+					outputPath: typeof p.outputPath === "string" ? p.outputPath : undefined,
+				}),
+			);
 		}
 		const dsP = input.expectedRevision !== undefined ? { ...p, expectedRevision: input.expectedRevision } : p;
 		const caller = {

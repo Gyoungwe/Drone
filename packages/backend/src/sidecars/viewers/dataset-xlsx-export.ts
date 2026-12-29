@@ -1,15 +1,39 @@
 import { crc32, deflateRawSync } from "node:zlib";
+import { sanitizeCsvCell } from "./viewer-state";
 
 const FORMULA_PREFIX_RE = /^[\s\u200B-\u200D\uFEFF]*(?:"[\s\u200B-\u200D\uFEFF]*)*[=+\-@\t\r]/u;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: strip illegal XML 1.0 control characters
 const INVALID_XML_CTRL_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/gu;
-const LONE_SURROGATE_RE = /(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])/gu;
+const LONE_SURROGATE_RE = /(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]|[\uD800-\uDBFF](?![\uD800-\uDFFF])/gu;
 
-export interface BuildSafeXlsxInput {
+export const MAX_DATASET_EXPORT_COLUMNS = 128;
+export const MAX_DATASET_EXPORT_CELLS = 100_000;
+export const MAX_DATASET_EXPORT_BYTES = 10 * 1024 * 1024;
+
+export interface DatasetExportLimits {
+	readonly maxColumns?: number;
+	readonly maxCells?: number;
+	readonly maxBytes?: number;
+}
+
+export interface BuildSafeXlsxInput extends DatasetExportLimits {
 	readonly columns: readonly string[];
 	readonly columnLabels?: Readonly<Record<string, string>>;
 	readonly rows: readonly Readonly<Record<string, unknown>>[];
 	readonly sheetName?: string;
+	readonly droppedColumns?: number;
+	readonly droppedRows?: number;
+}
+
+export interface BuildSafeXlsxResult {
+	readonly buffer: Buffer;
+	readonly bytes: number;
+	readonly truncated: boolean;
+	readonly truncationNote?: string;
+	readonly exportedRows: number;
+	readonly exportedColumns: number;
+	readonly totalRows: number;
+	readonly totalColumns: number;
 }
 
 const stripInvalidXmlChars = (text: string): string =>
@@ -46,19 +70,40 @@ function renderCellXml(colIdx: number, rowNum: number, raw: unknown): string {
 	return `<c r="${ref}" t="inlineStr"><is><t xml:space="preserve">${escapeXml(sanitizeExcelString(String(raw)))}</t></is></c>`;
 }
 
-function buildWorksheetXml(input: BuildSafeXlsxInput): string {
-	const labels = input.columnLabels;
-	const header = input.columns
-		.map((c, i) => renderCellXml(i, 1, labels && Object.hasOwn(labels, c) ? labels[c] : c))
-		.join("");
-	const body = input.rows.map(
-		(row, r) =>
-			`<row r="${r + 2}">${input.columns.map((c, i) => renderCellXml(i, r + 2, Object.hasOwn(row, c) ? row[c] : undefined)).join("")}</row>`,
-	);
-	return (
+function buildWorksheetXmlBounded(
+	columns: readonly string[],
+	columnLabels: Readonly<Record<string, string>> | undefined,
+	rows: readonly Readonly<Record<string, unknown>>[],
+	maxXmlBytes: number,
+): { readonly xml: string; readonly exportedRows: number; readonly byteTruncated: boolean } {
+	const prefix =
 		'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
-		`<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1">${header}</row>${body.join("")}</sheetData></worksheet>`
-	);
+		'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>';
+	const suffix = "</sheetData></worksheet>";
+	const header = `<row r="1">${columns
+		.map((c, i) => renderCellXml(i, 1, columnLabels && Object.hasOwn(columnLabels, c) ? columnLabels[c] : c))
+		.join("")}</row>`;
+	const parts: string[] = [prefix, header];
+	let usedBytes =
+		Buffer.byteLength(prefix, "utf8") + Buffer.byteLength(header, "utf8") + Buffer.byteLength(suffix, "utf8");
+	let exportedRows = 0;
+	let byteTruncated = false;
+	for (let r = 0; r < rows.length; r++) {
+		const row = rows[r] ?? {};
+		const rowXml = `<row r="${r + 2}">${columns
+			.map((c, i) => renderCellXml(i, r + 2, Object.hasOwn(row, c) ? row[c] : undefined))
+			.join("")}</row>`;
+		const rowBytes = Buffer.byteLength(rowXml, "utf8");
+		if (usedBytes + rowBytes > maxXmlBytes) {
+			byteTruncated = true;
+			break;
+		}
+		parts.push(rowXml);
+		usedBytes += rowBytes;
+		exportedRows += 1;
+	}
+	parts.push(suffix);
+	return { xml: parts.join(""), exportedRows, byteTruncated };
 }
 
 function buildZipArchive(entries: ReadonlyArray<{ readonly name: string; readonly data: Buffer }>): Buffer {
@@ -106,15 +151,7 @@ function buildZipArchive(entries: ReadonlyArray<{ readonly name: string; readonl
 	return Buffer.concat([...localParts, centralBuf, eocd]);
 }
 
-/** Zero-dependency standards-compliant OOXML `.xlsx` writer with formula-injection neutralization. */
-export function buildSafeXlsx(input: BuildSafeXlsxInput): Buffer {
-	const rawName =
-		stripInvalidXmlChars(input.sheetName ?? "Dataset")
-			.replaceAll(/[[\]:*?/\\]/gu, "_")
-			.trim()
-			.replaceAll(/^'+|'+$/gu, "")
-			.slice(0, 31) || "Dataset";
-	const sheetName = escapeXml(/^history$/iu.test(rawName) ? "History_" : rawName);
+function buildOoxmlPackage(sheetName: string, sheetXml: string): Buffer {
 	const contentTypes =
 		'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
 		'<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>' +
@@ -134,6 +171,126 @@ export function buildSafeXlsx(input: BuildSafeXlsxInput): Buffer {
 		{ name: "_rels/.rels", data: Buffer.from(rootRels, "utf8") },
 		{ name: "xl/workbook.xml", data: Buffer.from(workbook, "utf8") },
 		{ name: "xl/_rels/workbook.xml.rels", data: Buffer.from(workbookRels, "utf8") },
-		{ name: "xl/worksheets/sheet1.xml", data: Buffer.from(buildWorksheetXml(input), "utf8") },
+		{ name: "xl/worksheets/sheet1.xml", data: Buffer.from(sheetXml, "utf8") },
 	]);
+}
+
+function sanitizeSheetName(raw: string | undefined): string {
+	const cleaned =
+		stripInvalidXmlChars(raw ?? "Dataset")
+			.replaceAll(/[[\]:*?/\\]/gu, "_")
+			.trim()
+			.replaceAll(/^'+|'+$/gu, "")
+			.slice(0, 31) || "Dataset";
+	return escapeXml(/^history$/iu.test(cleaned) ? "History_" : cleaned);
+}
+
+/** Zero-dependency OOXML `.xlsx` writer with formula neutralization and explicit column/cell/byte caps. */
+export function buildSafeXlsxWithMeta(input: BuildSafeXlsxInput): BuildSafeXlsxResult {
+	const maxColumns = Math.max(1, input.maxColumns ?? MAX_DATASET_EXPORT_COLUMNS);
+	const maxCells = Math.max(1, input.maxCells ?? MAX_DATASET_EXPORT_CELLS);
+	const maxBytes = Math.max(4_096, input.maxBytes ?? MAX_DATASET_EXPORT_BYTES);
+	const totalColumns = input.columns.length + Math.max(0, input.droppedColumns ?? 0);
+	const totalRows = input.rows.length + Math.max(0, input.droppedRows ?? 0);
+	const columns = input.columns.slice(0, maxColumns);
+	const reasons: string[] = [];
+	if (totalColumns > columns.length) {
+		reasons.push(`columns capped at ${columns.length}/${totalColumns}`);
+	}
+	const maxRowsByCells = columns.length > 0 ? Math.floor(maxCells / columns.length) : input.rows.length;
+	const candidateRows = input.rows.slice(0, maxRowsByCells);
+	if (totalRows > candidateRows.length) {
+		reasons.push(`rows capped at ${candidateRows.length}/${totalRows} (${maxCells} cell budget)`);
+	}
+	const sheetName = sanitizeSheetName(input.sheetName);
+	let xmlBudget = maxBytes * 4;
+	let built = buildWorksheetXmlBounded(columns, input.columnLabels, candidateRows, xmlBudget);
+	let buffer = buildOoxmlPackage(sheetName, built.xml);
+	while (buffer.length > maxBytes && built.exportedRows > 0) {
+		const nextCount = Math.floor(built.exportedRows / 2);
+		xmlBudget = Math.max(2_048, Math.floor(xmlBudget / 2));
+		built = buildWorksheetXmlBounded(
+			columns,
+			input.columnLabels,
+			candidateRows.slice(0, nextCount),
+			xmlBudget,
+		);
+		buffer = buildOoxmlPackage(sheetName, built.xml);
+	}
+	if (built.byteTruncated || built.exportedRows < candidateRows.length) {
+		reasons.push(
+			`output size capped at ${maxBytes} bytes (${built.exportedRows}/${totalRows} rows exported)`,
+		);
+	}
+	const truncated = reasons.length > 0;
+	return {
+		buffer,
+		bytes: buffer.length,
+		truncated,
+		...(truncated ? { truncationNote: `Dataset export truncated: ${reasons.join("; ")}.` } : {}),
+		exportedRows: built.exportedRows,
+		exportedColumns: columns.length,
+		totalRows,
+		totalColumns,
+	};
+}
+
+export interface BuildSafeCsvResult {
+	readonly csv: string;
+	readonly bytes: number;
+	readonly truncated: boolean;
+	readonly truncationNote?: string;
+	readonly exportedRows: number;
+	readonly exportedColumns: number;
+	readonly totalRows: number;
+	readonly totalColumns: number;
+}
+
+/** Standards-compliant formula-neutralized CSV builder with explicit column/cell/byte caps. */
+export function buildSafeCsvWithMeta(input: BuildSafeXlsxInput): BuildSafeCsvResult {
+	const maxCols = Math.max(1, input.maxColumns ?? MAX_DATASET_EXPORT_COLUMNS);
+	const maxCells = Math.max(1, input.maxCells ?? MAX_DATASET_EXPORT_CELLS);
+	const maxBytes = Math.max(1_024, input.maxBytes ?? MAX_DATASET_EXPORT_BYTES);
+	const totalColumns = input.columns.length + Math.max(0, input.droppedColumns ?? 0);
+	const totalRows = input.rows.length + Math.max(0, input.droppedRows ?? 0);
+	const cols = input.columns.slice(0, maxCols);
+	const reasons: string[] = [];
+	if (totalColumns > cols.length) reasons.push(`columns capped at ${cols.length}/${totalColumns}`);
+	const maxRows = cols.length > 0 ? Math.floor(maxCells / cols.length) : input.rows.length;
+	const cappedRows = input.rows.slice(0, maxRows);
+	if (totalRows > cappedRows.length) {
+		reasons.push(`rows capped at ${cappedRows.length}/${totalRows} (${maxCells} cell budget)`);
+	}
+	const headerLine = cols.map((col) => sanitizeCsvCell(col)).join(",");
+	const lines = [headerLine];
+	let bytes = Buffer.byteLength(headerLine, "utf8");
+	let exportedRows = 0;
+	for (const row of cappedRows) {
+		const line = cols.map((col) => sanitizeCsvCell(row[col])).join(",");
+		const nextBytes = bytes + 1 + Buffer.byteLength(line, "utf8");
+		if (nextBytes > maxBytes) {
+			reasons.push(`output size capped at ${maxBytes} bytes (${exportedRows}/${totalRows} rows exported)`);
+			break;
+		}
+		lines.push(line);
+		bytes = nextBytes;
+		exportedRows += 1;
+	}
+	const csv = lines.join("\n");
+	const truncated = reasons.length > 0;
+	return {
+		csv,
+		bytes: Buffer.byteLength(csv, "utf8"),
+		truncated,
+		...(truncated ? { truncationNote: `Dataset export truncated: ${reasons.join("; ")}.` } : {}),
+		exportedRows,
+		exportedColumns: cols.length,
+		totalRows,
+		totalColumns,
+	};
+}
+
+/** Zero-dependency standards-compliant OOXML `.xlsx` writer with formula-injection neutralization. */
+export function buildSafeXlsx(input: BuildSafeXlsxInput): Buffer {
+	return buildSafeXlsxWithMeta(input).buffer;
 }
