@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 
+import { DRONE_SAFE_MODE_ENV, isDroneSafeMode, type UiSafeModeReason } from "@gyoungwe/drone-contracts";
 import type { NshHostDaemon } from "./daemon";
 import {
 	assertHostIntegrity,
@@ -25,6 +26,12 @@ const botDigests: Readonly<Record<string, string>> = {
 
 export type CliMode = "stdio" | "self-check";
 
+export interface CliOptions {
+	readonly mode: CliMode;
+	readonly safeMode: boolean;
+	readonly safeModeReason: UiSafeModeReason;
+}
+
 export interface SelfCheckResult {
 	readonly ok: true;
 	readonly mode: "packaged" | "development";
@@ -40,10 +47,30 @@ export interface SelfCheckResult {
 	readonly fastbrainInSessionEntries: boolean;
 }
 
+export function parseCliOptions(argv: readonly string[], env: NodeJS.ProcessEnv = process.env): CliOptions {
+	let mode: CliMode = "stdio";
+	let sawSelfCheck = false;
+	let sawSafeModeFlag = false;
+	for (const arg of argv) {
+		if (arg === "--self-check" && !sawSelfCheck) {
+			sawSelfCheck = true;
+			mode = "self-check";
+		} else if (arg === "--safe-mode" && !sawSafeModeFlag) {
+			sawSafeModeFlag = true;
+		} else {
+			throw new NshHostError(
+				"INVALID_ARGS",
+				"Expected stdio without arguments, --safe-mode, or --self-check",
+			);
+		}
+	}
+	if (sawSafeModeFlag) return { mode, safeMode: true, safeModeReason: "cli_flag" };
+	if (isDroneSafeMode(env)) return { mode, safeMode: true, safeModeReason: "env_var" };
+	return { mode, safeMode: false, safeModeReason: "none" };
+}
+
 export function parseCliArgs(argv: readonly string[]): CliMode {
-	if (argv.length === 0) return "stdio";
-	if (argv.length === 1 && argv[0] === "--self-check") return "self-check";
-	throw new NshHostError("INVALID_ARGS", "Expected stdio without arguments or --self-check");
+	return parseCliOptions(argv, {}).mode;
 }
 
 function verifyBundledAgents(agentsDir: string): number {
@@ -214,10 +241,12 @@ function createBackendLoader(
 export async function runNshHostCli(
 	argv: readonly string[] = process.argv.slice(2),
 ): Promise<NshHostDaemon | null> {
-	if (parseCliArgs(argv) === "self-check") {
+	const cliOptions = parseCliOptions(argv, process.env);
+	if (cliOptions.mode === "self-check") {
 		await runSelfCheck();
 		return null;
 	}
+	if (cliOptions.safeMode) process.env[DRONE_SAFE_MODE_ENV] = "1";
 	const expectedHostSha256 = readExpectedHostSha256(process.env);
 	const layout = resolveHostLayout({ env: process.env, entryUrl: import.meta.url });
 	assertSecureNodeRuntime({
@@ -244,6 +273,8 @@ export async function runNshHostCli(
 	const daemon = await startNshHostDaemon({
 		extensionRoots: [...layout.extensionRoots],
 		verifiedIntegrity: integrity,
+		safeMode: cliOptions.safeMode,
+		safeModeReason: cliOptions.safeModeReason,
 		stdio: { input: process.stdin, output },
 		backend: createBackendLoader(layout, createHostPdfRenderer, (fn) => {
 			resetKnowledge = fn;

@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 export * from "./channel/agent-work.ts";
 export * from "./channel/topic.ts";
 export * from "./guards/control-chars.ts";
+export * from "./guards/harness-text-guard.ts";
 export * from "./guards/skill-scanner.ts";
 export * from "./json-utils.ts";
 export * from "./permissions/taint-tier.ts";
@@ -12,6 +13,7 @@ export * from "./router/memory-sanitize.ts";
 export * from "./router/recall-filter.ts";
 export * from "./router/turn-gate-policy.ts";
 export * from "./scrub-secrets.ts";
+export * from "./sealed-json-store.ts";
 export * from "./usage-stats.ts";
 export const SKILL_POLICY_CHANNEL = "drone:harness/skill-policy/v1";
 export const HARNESS_GUARD_CUSTOM_TYPE = "drone-harness-guard-v1" as const;
@@ -53,6 +55,7 @@ export function singleReply<T>(topic: string, replies: readonly Promise<unknown>
 export type { SessionActivityKind, SessionLiveActivity } from "./nsh-protocol/shared-types.ts";
 export * from "./nsh-protocol/types-harness-config.ts";
 export * from "./nsh-protocol/types-rsi-audit.ts";
+export * from "./nsh-protocol/types-ui-overrides.ts";
 export * from "./research-sources.ts";
 export * from "./settings.ts";
 export type RsiGateQuery = {

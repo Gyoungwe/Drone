@@ -25,5 +25,6 @@ export * from "./types-skills.ts";
 export * from "./types-slides.ts";
 export * from "./types-slides-edit.ts";
 export * from "./types-telemetry.ts";
+export * from "./types-ui-overrides.ts";
 export * from "./types-updates.ts";
 export * from "./types-usage.ts";

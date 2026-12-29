@@ -1,5 +1,6 @@
 import type { EvapConfig, HarnessConfigSnapshot, HarnessEffective } from "@gyoungwe/drone-contracts";
 import { BUILTIN_HARNESS_EFFECTIVE } from "./schema.ts";
+import { isDroneSafeMode } from "./sealed-json-store.ts";
 import { configStore } from "./store.ts";
 
 export interface TurnHarnessOverrideState {
@@ -37,6 +38,16 @@ export function refreshTurnHarnessOverride(
 	projectCwd?: string,
 ): HarnessConfigSnapshot {
 	const snapshot = configStore(agentDir, projectCwd).get();
+	if (isDroneSafeMode()) {
+		resetTurnHarnessOverride(pi);
+		return {
+			...snapshot,
+			effective: BUILTIN_HARNESS_EFFECTIVE,
+			effectiveHash: "",
+			provenance: {},
+			diffs: [],
+		};
+	}
 	const state = getTurnHarnessOverride(pi);
 	if (state.effectiveHash !== snapshot.effectiveHash || !state.snapshot) {
 		state.snapshot = snapshot;
@@ -90,6 +101,7 @@ export function matchCustomDomainAliases(
 }
 
 export function applyCustomEvapFromSnapshot(base: EvapConfig, snapshot: HarnessConfigSnapshot): EvapConfig {
+	if (isDroneSafeMode()) return base;
 	const evap = snapshot.effective.evaporation;
 	const prov = snapshot.provenance;
 	const has = (key: keyof HarnessEffective["evaporation"]) => {
@@ -118,6 +130,7 @@ export function applyCustomEvapFromSnapshot(base: EvapConfig, snapshot: HarnessC
 }
 
 export function applyCustomEvapOverride(base: EvapConfig, agentDir: string, projectCwd?: string): EvapConfig {
+	if (isDroneSafeMode()) return base;
 	let snapshot: HarnessConfigSnapshot;
 	try {
 		snapshot = configStore(agentDir, projectCwd).get();

@@ -1,4 +1,4 @@
-import type { DroneEvent, HostCallInvoker } from "@gyoungwe/drone-contracts/nsh-protocol";
+import type { DroneEvent, HostCallInvoker, UiSafeModeReason } from "@gyoungwe/drone-contracts/nsh-protocol";
 import type { BackendServices } from "../create-backend";
 import type { ProjectSpaceService } from "../project/project-space";
 
@@ -32,4 +32,6 @@ export interface NshHostContext {
 	readonly memorySyncBus?: import("../services/memory-sync-bus").MemorySyncBus;
 	readonly activityTracker?: import("./activity-classifier").SessionActivityTracker;
 	readonly hostEntrySha256?: string | null;
+	readonly safeMode?: boolean;
+	readonly safeModeReason?: UiSafeModeReason;
 }

@@ -1,21 +1,43 @@
 import { lstatSync, readdirSync, readlinkSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, parse, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, parse, posix, resolve, sep } from "node:path";
 import { canonicalizeTargetSync, isInsideRoot, toolTargetPath } from "./paths.ts";
 
 const MAX_SYMLINK_HOPS = 40;
 
+const GLOBAL_PROTECTED_SUBDIRS = ["harness", "ui-overrides"] as const;
+
 const BASH_PROTECTED_PATTERNS = [
-	/drone\/harness(?:\/|$|[\s"'`;|&>)])/iu,
-	/drone-harness\.json/iu,
+	/drone\/(?:harness|ui-overrides)(?:\/|$|[\s"'`;|&>)])/iu,
+	/drone-(?:harness|ui)\.json/iu,
 	/drone-prompts(?:\/|$|[\s"'`;|&>)])/iu,
-	/(?:^|[\s/;|&><(=:`"'])\.seal\.json(?:$|[\s"'`;|&>)])/iu,
-	/\.pi\/\.history(?:\/|$|[\s"'`;|&>)])/iu,
-	/\.pi\/(?:drone[-_*?[]|[^\s;|&><]*[*?[\]][^\s;|&><]*(?:harness|prompt|seal|hist)|\.sea[*?[]|\.hist[*?[])/iu,
-	/drone\/(?:h[*?[]|[*?[\]][^\s;|&><]*(?:arness|override|seal|hist))/iu,
+	/(?:^|[\s/;|&><(=:`"'])(?:\.seal\.json|\.drone-ui\.seal\.json)(?:$|[\s"'`;|&>)])/iu,
+	/\.pi\/(?:\.history|\.drone-ui\.history)(?:\/|$|[\s"'`;|&>)])/iu,
+	/\.pi\/(?:drone[-_*?[]|[^\s;|&><]*[*?[\]][^\s;|&><]*(?:harness|ui|prompt|seal|hist)|\.(?:sea|hist|drone-ui)[*?[])/iu,
+	/drone\/(?:[hu][*?[]|[*?[\]][^\s;|&><]*(?:arness|i-overrides|override|seal|hist))/iu,
 	/\.pi\/(?:\$|\$\{|`|\$\()/iu,
 	/drone\/(?:\$|\$\{|`|\$\()/iu,
 ];
+
+const BASH_COMMAND_WRAPPERS = new Set([
+	"command",
+	"builtin",
+	"env",
+	"sudo",
+	"nohup",
+	"time",
+	"exec",
+	"nice",
+	"ionice",
+	"timeout",
+]);
+
+const WRAPPER_VALUE_FLAGS: Readonly<Record<string, ReadonlySet<string>>> = {
+	env: new Set(["-u", "--unset", "-c", "--chdir", "-s", "--split-string"]),
+	sudo: new Set(["-u", "-g", "-p", "-r", "-t", "-c", "-h"]),
+	nice: new Set(["-n"]),
+	timeout: new Set(["-k", "-s", "--kill-after", "--signal"]),
+};
 
 const DESTRUCTIVE_BASH_COMMANDS = new Set([
 	"rm",
@@ -33,7 +55,8 @@ const DESTRUCTIVE_BASH_COMMANDS = new Set([
 ]);
 
 function normalizePosixLower(path: string): string {
-	return path.normalize("NFC").replaceAll("\\", "/").toLowerCase();
+	const collapsed = posix.normalize(path.normalize("NFC").replaceAll("\\", "/")).toLowerCase();
+	return collapsed.length > 1 ? collapsed.replace(/\/+$/u, "") : collapsed;
 }
 
 function isProtectedProjectSegment(path: string): boolean {
@@ -45,7 +68,10 @@ function isProtectedProjectSegment(path: string): boolean {
 			next === "drone-harness.json" ||
 			next === "drone-prompts" ||
 			next === ".seal.json" ||
-			next === ".history"
+			next === ".history" ||
+			next === "drone-ui.json" ||
+			next === ".drone-ui.seal.json" ||
+			next === ".drone-ui.history"
 		) {
 			return true;
 		}
@@ -54,14 +80,17 @@ function isProtectedProjectSegment(path: string): boolean {
 }
 
 function isProtectedGlobalHarnessPath(agentDir: string, candidate: string): boolean {
-	const rawRoot = resolve(agentDir, "drone", "harness");
-	const realRoot = canonicalizeTargetSync(rawRoot) ?? rawRoot;
 	const targetNorm = normalizePosixLower(candidate);
-	const rootNorms = [normalizePosixLower(rawRoot), normalizePosixLower(realRoot)];
-	if (rootNorms.some((root) => targetNorm === root || targetNorm.startsWith(`${root}/`))) {
-		return true;
+	for (const subdir of GLOBAL_PROTECTED_SUBDIRS) {
+		const rawRoot = resolve(agentDir, "drone", subdir);
+		const realRoot = canonicalizeTargetSync(rawRoot) ?? rawRoot;
+		const rootNorms = [normalizePosixLower(rawRoot), normalizePosixLower(realRoot)];
+		if (rootNorms.some((root) => targetNorm === root || targetNorm.startsWith(`${root}/`))) {
+			return true;
+		}
+		if (isInsideRoot(rawRoot, candidate) || isInsideRoot(realRoot, candidate)) return true;
 	}
-	return isInsideRoot(rawRoot, candidate) || isInsideRoot(realRoot, candidate);
+	return false;
 }
 
 function isProtectedCandidate(candidate: string, agentDir: string): boolean {
@@ -121,14 +150,22 @@ function collectHardlinkProtectedFiles(agentDir: string, base: string | undefine
 			// directory absent
 		}
 	};
-	const globalDir = resolve(agentDir, "drone", "harness");
-	files.push(join(globalDir, "override.json"), join(globalDir, ".seal.json"));
-	pushDirFiles(join(globalDir, ".history"));
+	for (const subdir of GLOBAL_PROTECTED_SUBDIRS) {
+		const globalDir = resolve(agentDir, "drone", subdir);
+		files.push(join(globalDir, "override.json"), join(globalDir, ".seal.json"));
+		pushDirFiles(join(globalDir, ".history"));
+	}
 	if (base) {
 		const piDir = resolve(base, ".pi");
-		files.push(join(piDir, "drone-harness.json"), join(piDir, ".seal.json"));
+		files.push(
+			join(piDir, "drone-harness.json"),
+			join(piDir, ".seal.json"),
+			join(piDir, "drone-ui.json"),
+			join(piDir, ".drone-ui.seal.json"),
+		);
 		pushDirFiles(join(piDir, "drone-prompts"));
 		pushDirFiles(join(piDir, ".history"));
+		pushDirFiles(join(piDir, ".drone-ui.history"));
 	}
 	return files;
 }
@@ -172,7 +209,12 @@ export function isProtectedHarnessPath(rawPath: string, agentDir: string, base: 
 }
 
 function collapseSlashes(text: string): string {
-	return normalizePosixLower(text).replaceAll(/\/+/gu, "/").replaceAll("/./", "/");
+	return text
+		.normalize("NFC")
+		.replaceAll("\\", "/")
+		.toLowerCase()
+		.replaceAll(/\/+/gu, "/")
+		.replaceAll("/./", "/");
 }
 
 function normalizeBashViews(command: string): [string, string, string] {
@@ -186,12 +228,75 @@ function expandHomeVars(token: string): string {
 	return token.replace(/^\$\{?HOME\}?(?=\/|\\|$)/u, homedir());
 }
 
+function splitBashSegments(command: string): string[] {
+	return command.split(/(?:&&|\|\||;|\||\n|\$\(|`|\(|\)|(?<!\$)(?:^|(?<=[\s;|&(]))\{|\}(?=$|[\s;|&)]))/u);
+}
+
 function tokenizeBashSegment(segment: string): string[] {
 	const cleaned = segment.replaceAll(/[0-9&]*>>?|[0-9&]*</gu, " ").replaceAll(/[()]/gu, " ");
 	const rawTokens = cleaned.match(/(?:"[^"]*"|'[^']*'|[^\s"'`]+)+/gu) ?? [];
 	return rawTokens
 		.map((token) => expandHomeVars(token.replaceAll(/["']/gu, "")))
-		.filter((token) => token.length > 0);
+		.filter((token) => token.length > 0 && token !== "{" && token !== "}");
+}
+
+function normalizeCommandName(raw: string): string {
+	const unescaped = raw.startsWith("\\") && !raw.startsWith("\\\\") ? raw.slice(1) : raw;
+	const cleaned = unescaped.replaceAll("\\", "/").replace(/^\.\//u, "");
+	const base = cleaned.slice(cleaned.lastIndexOf("/") + 1).toLowerCase();
+	return base.endsWith(".exe") ? base.slice(0, -4) : base;
+}
+
+function resolveBashCommand(tokens: readonly string[]): { cmd: string; cmdIdx: number } {
+	let idx = 0;
+	while (idx < tokens.length) {
+		const tok = tokens[idx] ?? "";
+		if (/^[A-Za-z_][A-Za-z0-9_]*=/u.test(tok)) {
+			idx += 1;
+			continue;
+		}
+		const name = normalizeCommandName(tok);
+		if (!BASH_COMMAND_WRAPPERS.has(name)) return { cmd: name, cmdIdx: idx };
+		idx += 1;
+		const valFlags = WRAPPER_VALUE_FLAGS[name];
+		while (idx < tokens.length) {
+			const opt = tokens[idx] ?? "";
+			if (opt === "--") {
+				idx += 1;
+				break;
+			}
+			if (!opt.startsWith("-")) break;
+			idx += 1;
+			if (valFlags?.has(opt.toLowerCase()) && idx < tokens.length) idx += 1;
+		}
+		if (name === "timeout" && idx < tokens.length && /^\d+(?:\.\d+)?[smhd]?$/iu.test(tokens[idx] ?? "")) {
+			idx += 1;
+		}
+	}
+	return { cmd: "", cmdIdx: idx };
+}
+
+function checkSegmentCandidates(
+	tokens: readonly string[],
+	destructive: boolean,
+	agentDir: string,
+	currentBase: string,
+): boolean {
+	for (const token of tokens) {
+		const eqIdx = token.indexOf("=");
+		const baseCandidates = eqIdx > 0 && eqIdx < token.length - 1 ? [token, token.slice(eqIdx + 1)] : [token];
+		for (const rawCandidate of baseCandidates) {
+			const forms = rawCandidate.includes("\\")
+				? [rawCandidate, rawCandidate.replaceAll(/\\([^\s])/gu, "$1")]
+				: [rawCandidate];
+			for (const candidate of forms) {
+				if (!candidate || candidate.startsWith("-")) continue;
+				if (isProtectedHarnessPath(candidate, agentDir, currentBase)) return true;
+				if (destructive && isProtectedAncestorDir(candidate, agentDir, currentBase)) return true;
+			}
+		}
+	}
+	return false;
 }
 
 function isProtectedAncestorDir(rawPath: string, agentDir: string, base: string): boolean {
@@ -231,47 +336,44 @@ export function isProtectedHarnessBashCommand(
 		return true;
 	}
 	if (
-		views.some((view) => /\boverride\.json\b/iu.test(view) && /(?:\bdrone\b|\bharness\b|\.pi\b)/iu.test(view))
+		views.some(
+			(view) =>
+				/\boverride\.json\b/iu.test(view) && /(?:\bdrone\b|\bharness\b|\bui-overrides\b|\.pi\b)/iu.test(view),
+		)
 	) {
 		return true;
 	}
-	const rawRoot = resolve(agentDir, "drone", "harness");
-	const realRoot = canonicalizeTargetSync(rawRoot) ?? rawRoot;
-	const globalDirs = [normalizePosixLower(rawRoot), normalizePosixLower(realRoot)];
+	const globalDirs = GLOBAL_PROTECTED_SUBDIRS.flatMap((subdir) => {
+		const rawRoot = resolve(agentDir, "drone", subdir);
+		const realRoot = canonicalizeTargetSync(rawRoot) ?? rawRoot;
+		return [normalizePosixLower(rawRoot), normalizePosixLower(realRoot)];
+	});
 	if (globalDirs.some((dir) => views.some((view) => view.includes(dir)))) return true;
 
 	let currentBase = base ?? process.cwd();
-	for (const segment of command.split(/(?:&&|\|\||;|\||\n)/u)) {
+	for (const segment of splitBashSegments(command)) {
 		const tokens = tokenizeBashSegment(segment);
 		if (tokens.length === 0) continue;
-		let cmdIdx = 0;
-		while (cmdIdx < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/u.test(tokens[cmdIdx] ?? "")) {
-			cmdIdx += 1;
-		}
-		const cmd = (tokens[cmdIdx] ?? "").toLowerCase();
-		if (cmd === "cd" && tokens[cmdIdx + 1]) {
-			const nextDir = toolTargetPath(tokens[cmdIdx + 1] ?? "", currentBase);
-			if (nextDir) {
-				currentBase = nextDir;
-				if (isProtectedHarnessPath(currentBase, agentDir, currentBase)) return true;
+		const { cmd, cmdIdx } = resolveBashCommand(tokens);
+		if (cmd === "cd" || cmd === "pushd") {
+			let argIdx = cmdIdx + 1;
+			while (argIdx < tokens.length && (tokens[argIdx] ?? "").startsWith("-")) {
+				const flag = tokens[argIdx];
+				argIdx += 1;
+				if (flag === "--") break;
+			}
+			const targetArg = tokens[argIdx];
+			if (targetArg) {
+				const nextDir = toolTargetPath(targetArg, currentBase);
+				if (nextDir) {
+					currentBase = nextDir;
+					if (isProtectedHarnessPath(currentBase, agentDir, currentBase)) return true;
+				}
 			}
 			continue;
 		}
-		const destructive = DESTRUCTIVE_BASH_COMMANDS.has(cmd);
-		for (const token of tokens) {
-			const eqIdx = token.indexOf("=");
-			const baseCandidates =
-				eqIdx > 0 && eqIdx < token.length - 1 ? [token, token.slice(eqIdx + 1)] : [token];
-			for (const rawCandidate of baseCandidates) {
-				const forms = rawCandidate.includes("\\")
-					? [rawCandidate, rawCandidate.replaceAll(/\\([^\s])/gu, "$1")]
-					: [rawCandidate];
-				for (const candidate of forms) {
-					if (!candidate || candidate.startsWith("-")) continue;
-					if (isProtectedHarnessPath(candidate, agentDir, currentBase)) return true;
-					if (destructive && isProtectedAncestorDir(candidate, agentDir, currentBase)) return true;
-				}
-			}
+		if (checkSegmentCandidates(tokens, DESTRUCTIVE_BASH_COMMANDS.has(cmd), agentDir, currentBase)) {
+			return true;
 		}
 	}
 	return false;

@@ -35,6 +35,7 @@ import { createSessionHandlers } from "./handlers/sessions";
 import { createSettingsHandlers } from "./handlers/settings";
 import { createSkillRepoRemover } from "./handlers/skills-remove";
 import { createSlidesHandlers } from "./handlers/slides";
+import { createUiOverridesHandlers } from "./handlers/ui-overrides";
 import { createUpdateHandlers } from "./handlers/updates";
 import { createWorkspaceHandlers } from "./handlers/workspace";
 import { type NshHostContext, NshHostError, type RpcHandler } from "./types";
@@ -233,6 +234,7 @@ export function createNshRouter(ctx: NshHostContext): NshRouter {
 			...createSkillRepoRemover(ctx),
 			...createSlidesHandlers(ctx, { createSession: createSlideSession }),
 			...createTelemetryHandlers(ctx),
+			...createUiOverridesHandlers(ctx),
 			...createUpdateHandlers(ctx),
 		}),
 	);

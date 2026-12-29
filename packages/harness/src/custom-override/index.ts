@@ -21,6 +21,25 @@ export {
 	scanHarnessText,
 	validateOverridePayload,
 } from "./schema.ts";
+export {
+	createSealedJsonLayer,
+	DRONE_SAFE_MODE_ENV,
+	HISTORY_FILE_RE,
+	isDroneSafeMode,
+	MAX_HISTORY_SNAPSHOTS,
+	MAX_SEALED_FILE_BYTES,
+	readSafeFile,
+	realpathNative,
+	resolveCanonicalProjectTrust,
+	type SealedHistoryEntry,
+	type SealedJsonLayerHandle,
+	type SealedJsonLayerOptions,
+	type SealedJsonLayerPaths,
+	type SealedJsonLoadResult,
+	type SealedLayerStatus,
+	statNoSymlink,
+	writeAtomicVerified,
+} from "./sealed-json-store.ts";
 export { configStore, type HarnessConfigStore } from "./store.ts";
 export {
 	createHarnessToolsSessionState,

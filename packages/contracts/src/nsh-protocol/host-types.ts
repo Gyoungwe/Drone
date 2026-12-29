@@ -54,6 +54,7 @@ import type {
 	SlideDeckUpdatedEvent,
 	SlideRuntimeProgressEvent,
 } from "./types-slides.ts";
+import type { NshUiOverridesRpcMethods } from "./types-ui-overrides.ts";
 import type { NshUpdatesRpcMethods, UpdateProgressEvent, UpdateStateChangedEvent } from "./types-updates.ts";
 
 export interface StatusBarItem {
@@ -357,6 +358,7 @@ export interface NshRpcV0403Methods
 		NshResearchLedgerRpcMethods,
 		NshSkillsRpcMethods,
 		NshSlidesRpcMethods,
+		NshUiOverridesRpcMethods,
 		NshUpdatesRpcMethods {
 	"ops.deleteJob": (input: OpsDeleteJobInput | string) => Promise<OpsDeleteJobResult>;
 	"ops.clearFinishedJobs": () => Promise<OpsClearFinishedJobsResult>;
