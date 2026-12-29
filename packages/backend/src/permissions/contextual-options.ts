@@ -13,6 +13,7 @@ import {
 } from "@gyoungwe/drone-contracts/permissions";
 import {
 	type BuiltContextualApproval,
+	buildResourceProposalOptions,
 	NO_REMEMBER_SCENARIOS,
 	type ResolvedContextualDecision,
 	resolveOptionDecision,
@@ -212,6 +213,9 @@ function buildOptions(
 	if (scenario === "credential_grant" && input.credentialContext) {
 		return buildCredentialOptions(input.credentialContext, input.projectName);
 	}
+	if (scenario === "resource_proposal" && input.resourceProposalContext) {
+		return buildResourceProposalOptions(input.resourceProposalContext, input.projectName);
+	}
 	if (NO_REMEMBER_SCENARIOS.has(scenario)) {
 		const lbl =
 			scenario === "bash_irreversible"
@@ -252,6 +256,15 @@ function buildIntentSummary(scenario: ApprovalScenario, input: ContextualApprova
 		const { providerDisplayName: n, hasStoredAccount: has } = input.credentialContext;
 		return has ? `授权使用已保存的 ${n} 凭据（不暴露密文）` : `配置并授权 ${n} 凭据（仅本地加密保管）`;
 	}
+	if (scenario === "resource_proposal" && input.resourceProposalContext) {
+		const { proposalType, title, targetId } = input.resourceProposalContext;
+		const name = title || targetId || input.title;
+		if (proposalType === "install_missing") return `推荐安装并启用资源：${name}`;
+		if (proposalType === "enable_existing") return `推荐启用本地已安装资源：${name}`;
+		if (proposalType === "update_upstream") return `检测到上游更新：${name}`;
+		if (proposalType === "dedup_archive") return `建议归档旧重复资源：${name}`;
+		return `资源变更建议：${name}`;
+	}
 	const mcp = mcpId(input);
 	if (scenario === "mcp_read" && mcp) return `通过 ${mcp.server} 执行只读查询（${mcp.tool}）`;
 	if (scenario === "mcp_write" && mcp) return `调用外部 MCP 工具 ${mcp.server}/${mcp.tool}`;
@@ -263,7 +276,10 @@ function buildIntentSummary(scenario: ApprovalScenario, input: ContextualApprova
 
 export function buildContextualApproval(input: ContextualApprovalInput): BuiltContextualApproval {
 	const scenario = resolveApprovalScenario(input);
-	const force = NO_REMEMBER_SCENARIOS.has(scenario) || scenario === "credential_grant";
+	const force =
+		NO_REMEMBER_SCENARIOS.has(scenario) ||
+		scenario === "credential_grant" ||
+		scenario === "resource_proposal";
 	const explicit = input.explicit === true || force;
 	const sessionOnly = input.sessionOnly === true || force;
 	return {

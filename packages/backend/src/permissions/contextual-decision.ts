@@ -54,6 +54,150 @@ const CREDENTIAL_EFFECTS = new Set<ContextualDecisionEffect>([
 	"grant_credential_global",
 	"grant_credential_with_mcp",
 ]);
+const RESOURCE_EFFECTS = new Set<ContextualDecisionEffect>([
+	"resource_install_global",
+	"resource_install_project",
+	"resource_enable_project",
+	"resource_enable_global",
+	"resource_update",
+	"resource_dedup_archive",
+	"resource_dismiss_session",
+]);
+
+function mkResourceOpt(
+	id: string,
+	effect: ContextualDecisionEffect,
+	label: string,
+	shortcut: string,
+	tone: ContextualApprovalOption["tone"],
+	description?: string,
+	extra?: Pick<ContextualApprovalOption, "recommended" | "scopeSummary">,
+): ContextualApprovalOption {
+	return { id, effect, label, shortcut, tone, ...(description ? { description } : {}), ...extra };
+}
+
+function buildInstallOrEnableOptions(
+	proposalType: "install_missing" | "enable_existing",
+	tid: string | undefined,
+	projectName?: string,
+): readonly ContextualApprovalOption[] {
+	const sc = (sfx: string) => (tid ? { scopeSummary: `${tid}:${sfx}` } : {});
+	if (proposalType === "install_missing") {
+		const proj = projectName ? `仅当前项目启用（${projectName}）` : "仅当前项目启用";
+		return [
+			mkResourceOpt(
+				"install_global",
+				"resource_install_global",
+				"立即下载并启用（推荐）",
+				"1",
+				"primary",
+				"全局安装并热重载，当前及后续科研项目立即可用",
+				{ recommended: true, ...sc("global") },
+			),
+			mkResourceOpt(
+				"install_project",
+				"resource_install_project",
+				proj,
+				"2",
+				"default",
+				"仅安装到当前受信任项目，不影响全局环境",
+				sc("project"),
+			),
+			mkResourceOpt(
+				"dismiss",
+				"resource_dismiss_session",
+				"暂不需要",
+				"Esc",
+				"destructive",
+				"本会话内不再重复推荐此资源",
+			),
+		];
+	}
+	const proj = projectName ? `立即在当前项目启用（${projectName}）` : "立即在当前项目启用（推荐）";
+	return [
+		mkResourceOpt(
+			"enable_project",
+			"resource_enable_project",
+			proj,
+			"1",
+			"primary",
+			"启用本地已安装资源并立即热重载",
+			{ recommended: true, ...sc("project") },
+		),
+		mkResourceOpt(
+			"enable_global",
+			"resource_enable_global",
+			"全局启用",
+			"2",
+			"default",
+			"在全部项目中保持启用",
+			sc("global"),
+		),
+		mkResourceOpt(
+			"dismiss",
+			"resource_dismiss_session",
+			"暂不需要",
+			"Esc",
+			"destructive",
+			"本会话内不再重复提示此资源",
+		),
+	];
+}
+
+export function buildResourceProposalOptions(
+	ctx: PermissionResourceProposalContext,
+	projectName?: string,
+): readonly ContextualApprovalOption[] {
+	const tid = ctx.targetId;
+	const sc = tid ? { scopeSummary: tid } : {};
+	if (ctx.proposalType === "install_missing" || ctx.proposalType === "enable_existing") {
+		return buildInstallOrEnableOptions(ctx.proposalType, tid, projectName);
+	}
+	if (ctx.proposalType === "update_upstream") {
+		const desc = ctx.diffSummary || "原子升级至最新上游提交并立即热重载（含域名漂移保护）";
+		return [
+			mkResourceOpt("update_now", "resource_update", "查看更新摘要并一键升级（推荐）", "1", "primary", desc, {
+				recommended: true,
+				...sc,
+			}),
+			mkResourceOpt(
+				"dismiss",
+				"resource_dismiss_session",
+				"保持当前版本",
+				"Esc",
+				"destructive",
+				"本会话内不再提示此更新",
+			),
+		];
+	}
+	if (ctx.proposalType === "dedup_archive") {
+		return [
+			mkResourceOpt(
+				"dedup_archive",
+				"resource_dedup_archive",
+				"保留权威新版并归档旧重复项",
+				"1",
+				"primary",
+				"移动至归档目录，随时可一键无损恢复",
+				{ recommended: true, ...sc },
+			),
+			mkResourceOpt(
+				"dismiss",
+				"resource_dismiss_session",
+				"暂不清理",
+				"Esc",
+				"destructive",
+				"保持现有目录不变，本会话内不再提示",
+			),
+		];
+	}
+	return [
+		mkResourceOpt("allow_once", "allow_once", "仅允许这一次", "1", "primary", undefined, {
+			recommended: true,
+		}),
+		mkResourceOpt("dismiss", "resource_dismiss_session", "暂不需要", "Esc", "destructive"),
+	];
+}
 
 export function sanitizeApprovalFeedback(raw: unknown): string | undefined {
 	if (typeof raw !== "string") return undefined;
@@ -73,9 +217,16 @@ function mapEffect(
 ): Omit<ResolvedContextualDecision, "option" | "feedback" | "extraConsumerIds"> {
 	switch (option.effect) {
 		case "deny":
+		case "resource_dismiss_session":
 			return { answer: "deny", wireDecision: "deny", allowed: false };
 		case "allow_once":
 		case "grant_credential_project":
+		case "resource_install_global":
+		case "resource_install_project":
+		case "resource_enable_project":
+		case "resource_enable_global":
+		case "resource_update":
+		case "resource_dedup_archive":
 			return { answer: "allow", wireDecision: "once", allowed: true };
 		case "allow_session_exact":
 		case "allow_session_prefix":
@@ -165,6 +316,9 @@ export function resolveOptionDecision(
 	}
 	if (CREDENTIAL_EFFECTS.has(option.effect) && record.scenario !== "credential_grant") {
 		return { ok: false, error: `Credential effect "${option.effect}" is not valid for this request` };
+	}
+	if (RESOURCE_EFFECTS.has(option.effect) && record.scenario !== "resource_proposal") {
+		return { ok: false, error: `Resource effect "${option.effect}" is not valid for this request` };
 	}
 	const consumers = validateExtraConsumers(record, payload.extraConsumerIds);
 	if (!consumers.ok) return consumers;

@@ -8,6 +8,7 @@ import type {
 	PermissionCredentialConsumer,
 	PermissionCredentialContext,
 	PermissionResourceProposalContext,
+	ResourceProposalType,
 } from "../nsh-protocol/types-approval.ts";
 import type { PermissionMode } from "./config.ts";
 import type { McpToolPolicyMeta } from "./mcp-policy.ts";
@@ -30,6 +31,7 @@ export type {
 	PermissionCredentialConsumer,
 	PermissionCredentialContext,
 	PermissionResourceProposalContext,
+	ResourceProposalType,
 };
 export interface PermissionAuditEntry {
 	/** ISO 时间 */

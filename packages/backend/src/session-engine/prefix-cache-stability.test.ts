@@ -273,6 +273,7 @@ it("holds byte-for-byte zero drift across MCP connect, lazy activation & idle tu
 			{ role: "user", content: [{ type: "text", text: "turn" }], timestamp: 1 },
 		] as AgentMessage[];
 		const t1 = await h.buildTurn(rawSkills);
+		expect(t1.sections.rules ?? "").toContain("capability_acquire");
 		expect(t1.sections.codemode ?? "").not.toContain("(connecting:");
 		expect(t1.sections.mcp_servers ?? "").not.toContain("(connecting:");
 		expect(t1.sections.codemode).toContain("mcp__tooluniverse");

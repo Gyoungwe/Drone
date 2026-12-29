@@ -93,6 +93,9 @@ const MAIN_SESSION_DIRECT_KEEP_TOOLS: ReadonlySet<string> = new Set([
 const DEFAULT_PI_PREAMBLE =
 	"You are Drone's research assistant: plan, fetch real data, analyze reproducibly, verify, and deliver; use domain tools and specialist bots when they fit, and bash/scripts when custom analysis is needed.";
 
+export const CAPABILITY_ACQUIRE_ROUTING_HINT =
+	"When a scientific task needs a missing, disabled, outdated, or redundant pack, skill, or biomedical MCP, search capability_acquire via tool_search, run inspect_catalog first, then call propose for inline user confirmation.";
+
 function shouldDemoteMainSessionDirectTool(name: string, autoDemoteUnlistedDirect: boolean): boolean {
 	if (MAIN_SESSION_DEFERRED_TOOLS.has(name)) return true;
 	if (!autoDemoteUnlistedDirect) return false;
@@ -161,6 +164,7 @@ function buildRulesWithoutDocs(
 		for (const rule of toolGuidelines[name] ?? []) add(rule);
 	}
 	for (const rule of promptGuidelines) add(rule);
+	if (declaredTools.includes(TOOL_SEARCH_TOOL_NAME)) add(CAPABILITY_ACQUIRE_ROUTING_HINT);
 	add("Be concise in your responses");
 	add("Show file paths clearly when working with files");
 	return rules.map((rule) => `- ${rule}`).join("\n");

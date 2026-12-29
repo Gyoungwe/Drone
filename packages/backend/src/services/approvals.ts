@@ -98,6 +98,11 @@ function legacyEffectFor(
 	built: BuiltContextualApproval | undefined,
 	answer: PermissionAnswer,
 ): ResolvedContextualDecision["option"]["effect"] {
+	if (built?.scenario === "resource_proposal") {
+		if (answer === "deny") return "resource_dismiss_session";
+		const primary = built.options.find((o) => o.effect !== "resource_dismiss_session" && o.effect !== "deny");
+		return primary?.effect ?? "allow_once";
+	}
 	if (answer === "deny") return "deny";
 	if (built?.scenario === "credential_grant") {
 		return answer === "allowAlways" ? "grant_credential_global" : "grant_credential_project";

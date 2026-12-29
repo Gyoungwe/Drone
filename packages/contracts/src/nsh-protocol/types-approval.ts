@@ -23,7 +23,14 @@ export type ContextualDecisionEffect =
 	| "allow_mcp_tool_always"
 	| "grant_credential_project"
 	| "grant_credential_global"
-	| "grant_credential_with_mcp";
+	| "grant_credential_with_mcp"
+	| "resource_install_global"
+	| "resource_install_project"
+	| "resource_enable_project"
+	| "resource_enable_global"
+	| "resource_update"
+	| "resource_dedup_archive"
+	| "resource_dismiss_session";
 
 export interface ContextualApprovalOption {
 	readonly id: string;
@@ -53,11 +60,28 @@ export interface PermissionCredentialContext {
 	readonly keyGuideUrl?: string;
 }
 
+export type ResourceProposalType =
+	| "install_missing"
+	| "enable_existing"
+	| "update_upstream"
+	| "dedup_archive";
+
 export interface PermissionResourceProposalContext {
-	readonly resourceKind: string;
+	readonly resourceKind?: string;
 	readonly targetPath?: string;
 	readonly summary?: string;
 	readonly metadata?: Readonly<Record<string, string>>;
+	readonly proposalType?: ResourceProposalType;
+	readonly targetId?: string;
+	readonly title?: string;
+	readonly sourceRepo?: string;
+	readonly license?: string;
+	readonly itemCountSummary?: string;
+	readonly runtimeBadge?: string;
+	readonly runtimeReady?: boolean;
+	readonly securityBadge?: string;
+	readonly diffSummary?: string;
+	readonly archiveTargets?: readonly string[];
 }
 
 export interface ApproveActionOptionPayload {
