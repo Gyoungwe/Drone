@@ -11,7 +11,13 @@ import {
 export type { CapabilityInstallStatus };
 export const CAPABILITY_ACQUIRE_TOOL_NAME = "capability_acquire" as const;
 export const CAPABILITY_ACQUIRE_CHANNEL = "drone:capability-acquire/v1" as const;
-export type CapabilityAcquireAction = "search" | "preview_skill" | "install_skill" | "install_mcp";
+export type CapabilityAcquireAction =
+	| "inspect_catalog"
+	| "propose"
+	| "search"
+	| "preview_skill"
+	| "install_skill"
+	| "install_mcp";
 
 export interface CapabilityAcquireHostResponse {
 	readonly ok: boolean;
@@ -32,10 +38,37 @@ export interface CapabilityAcquireHostRequest {
 	claim(): (response: CapabilityAcquireHostResponse) => void;
 }
 
+const PROPOSE_TYPES = Type.Union([
+	Type.Literal("install_missing"),
+	Type.Literal("enable_existing"),
+	Type.Literal("update_upstream"),
+	Type.Literal("dedup_archive"),
+]);
+const INSPECT_KINDS = Type.Array(
+	Type.Union([
+		Type.Literal("pack"),
+		Type.Literal("skill"),
+		Type.Literal("mcp"),
+		Type.Literal("update"),
+		Type.Literal("redundancy"),
+	]),
+	{ maxLength: 5 },
+);
 const parameters = Type.Object(
 	{
-		action: Type.Union([Type.Literal("search"), Type.Literal("install_skill"), Type.Literal("install_mcp")]),
+		action: Type.Union([
+			Type.Literal("inspect_catalog"),
+			Type.Literal("propose"),
+			Type.Literal("search"),
+			Type.Literal("install_skill"),
+			Type.Literal("install_mcp"),
+		]),
 		kind: Type.Optional(Type.Union([Type.Literal("all"), Type.Literal("skill"), Type.Literal("mcp")])),
+		kinds: Type.Optional(INSPECT_KINDS),
+		domain: Type.Optional(Type.String({ maxLength: 64 })),
+		proposalType: Type.Optional(PROPOSE_TYPES),
+		targetId: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
+		reason: Type.Optional(Type.String({ minLength: 1, maxLength: 400 })),
 		query: Type.Optional(Type.String({ maxLength: 200 })),
 		limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 25 })),
 		source: Type.Optional(Type.String({ minLength: 1, maxLength: 512 })),
@@ -54,6 +87,8 @@ const parameters = Type.Object(
 	},
 	{ additionalProperties: false },
 );
+
+const PROPOSE_ALLOWED_KEYS = new Set(["action", "proposalType", "targetId", "reason"]);
 
 type AcquireInput = Static<typeof parameters>;
 type ConfirmFn = (title: string, message: string, opts?: { signal?: AbortSignal }) => Promise<boolean>;
@@ -204,6 +239,75 @@ async function runInstallMcp(input: AcquireInput, hc: HostContext): Promise<Reco
 	);
 }
 
+const callHost = (hc: HostContext, action: CapabilityAcquireAction, input: Record<string, unknown>) =>
+	requestHost(hc.events, {
+		action,
+		cwd: hc.cwd,
+		projectTrusted: hc.projectTrusted,
+		input,
+		signal: hc.signal,
+	});
+
+async function runInspectCatalog(input: AcquireInput, hc: HostContext): Promise<Record<string, unknown>> {
+	const payload = {
+		...(input.query !== undefined ? { query: input.query.trim() } : {}),
+		...(input.domain !== undefined ? { domain: input.domain.trim() } : {}),
+		...(input.kinds !== undefined ? { kinds: input.kinds } : {}),
+		limit: input.limit ?? 10,
+	};
+	const res = await callHost(hc, "inspect_catalog", payload);
+	if (!res)
+		return {
+			...standaloneFallback("search", { query: input.query ?? "", kind: "all" }),
+			action: "inspect_catalog",
+		};
+	if (!res.ok) throw new Error(res.error || "Catalog inspection failed");
+	return res.data ?? { action: "inspect_catalog", candidates: [] };
+}
+
+async function runPropose(
+	raw: Record<string, unknown>,
+	input: AcquireInput,
+	hc: HostContext,
+): Promise<Record<string, unknown>> {
+	const badKey = Object.keys(raw).find((k) => !PROPOSE_ALLOWED_KEYS.has(k) && raw[k] !== undefined);
+	if (badKey)
+		return {
+			proposed: false,
+			applied: false,
+			error: "UNTRUSTED_PROPOSAL_TARGET",
+			message: `Forbidden propose field "${badKey}"`,
+		};
+	const [proposalType, targetId, reason] = [
+		input.proposalType,
+		input.targetId?.trim() ?? "",
+		input.reason?.trim() ?? "",
+	];
+	if (!proposalType || !targetId || !reason) {
+		return {
+			proposed: false,
+			applied: false,
+			error: "INVALID_ARGS",
+			message: "propose requires proposalType, targetId, and reason",
+		};
+	}
+	const res = await callHost(hc, "propose", { proposalType, targetId, reason });
+	if (!res) {
+		return {
+			status: "standalone_manual",
+			action: "propose",
+			proposed: false,
+			applied: false,
+			advisoryOnly: true,
+			proposalType,
+			targetId,
+			reason,
+		};
+	}
+	if (!res.ok) throw new Error(res.error || "Resource proposal failed");
+	return res.data ?? { proposed: false, applied: false };
+}
+
 export function makeCapabilityAcquireTool(
 	events?: Pick<EventBus, "emit">,
 	getRegisteredTools?: () => readonly string[],
@@ -212,7 +316,7 @@ export function makeCapabilityAcquireTool(
 		name: CAPABILITY_ACQUIRE_TOOL_NAME,
 		label: "Capability · acquire",
 		description:
-			"Search unified Skill & MCP/connector catalogs and install approved capabilities into ~/.pi/agent with security checks and hot reload.",
+			"Inspect local scientific pack/skill/MCP/update/redundancy catalogs (inspect_catalog), propose verified resource changes inline for user confirmation with same-turn hot reload (propose), or search/install catalogs.",
 		exposure: "deferred",
 		parameters,
 		execute: async (_id, raw, signal, _update, ctx) => {
@@ -228,17 +332,15 @@ export function makeCapabilityAcquireTool(
 				getRegisteredTools,
 			};
 			let details: Record<string, unknown>;
-			if (input.action === "search") {
+			if (input.action === "inspect_catalog") {
+				details = await runInspectCatalog(input, hc);
+			} else if (input.action === "propose") {
+				details = await runPropose(raw as Record<string, unknown>, input, hc);
+			} else if (input.action === "search") {
 				const query = (input.query ?? "").trim();
 				if (!query) throw new Error("search requires a non-empty query");
 				const [kind, limit] = [input.kind ?? ("all" as const), input.limit ?? 10];
-				const res = await requestHost(events, {
-					action: "search",
-					cwd: hc.cwd,
-					projectTrusted: hc.projectTrusted,
-					input: { query, kind, limit },
-					signal,
-				});
+				const res = await callHost(hc, "search", { query, kind, limit });
 				if (!res) details = standaloneFallback("search", { query, kind });
 				else if (!res.ok) throw new Error(res.error || "Capability search failed");
 				else details = res.data ?? { action: "search", query, kind, skills: [], mcps: [] };

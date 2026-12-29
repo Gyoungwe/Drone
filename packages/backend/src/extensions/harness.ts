@@ -280,6 +280,7 @@ function attachSessionBridges(
 	pi: ExtensionAPI,
 	deps: HarnessDeps,
 	session: Session,
+	onRegisterTurnReset: (reset: () => void) => () => void,
 ): (() => void)[] {
 	const rec = deps.recordMemoryAccess;
 	const recordAccess = rec
@@ -296,7 +297,14 @@ function attachSessionBridges(
 		...(isMain && deps.watchProposals ? [deps.watchProposals(() => proposals(ctx, pi))] : []),
 		...(deps.pdfRender ? [attachPdfRenderBridge(bus, session.cwd, deps.pdfRender)] : []),
 		...(isMain && deps.capabilityAcquire
-			? [attachCapabilityAcquireBridge(bus, session, deps.capabilityAcquire)]
+			? [
+					attachCapabilityAcquireBridge(bus, session, {
+						...deps.capabilityAcquire,
+						getRegisteredTools:
+							deps.capabilityAcquire.getRegisteredTools ?? (() => pi.getAllTools().map((t) => t.name)),
+						onRegisterTurnReset,
+					}),
+				]
 			: []),
 		...(deps.localEmbed ? [deps.localEmbed.attachToEventBus(bus, { recordAccess })] : []),
 		...attachMemoryHostBridges(bus, ctx, deps, session),
@@ -318,9 +326,11 @@ export function makeHarnessExtension(deps: HarnessDeps, kind: "main" | "bot"): I
 			}
 			let detach: (() => void)[] = [];
 			let auditedEntries = 0;
+			let resetProposalTurn: (() => void) | undefined;
 			const stop = () => {
 				for (const off of detach) off();
 				detach = [];
+				resetProposalTurn = undefined;
 			};
 			pi.on("session_start", (_event, ctx: ExtensionContext) => {
 				stop();
@@ -331,9 +341,15 @@ export function makeHarnessExtension(deps: HarnessDeps, kind: "main" | "bot"): I
 					projectTrusted: ctx.isProjectTrusted?.() === true,
 				};
 				auditedEntries = ctx.sessionManager.getBranch().length;
-				detach = attachSessionBridges(pi.events as EventBus, ctx, pi, deps, session);
+				detach = attachSessionBridges(pi.events as EventBus, ctx, pi, deps, session, (reset) => {
+					resetProposalTurn = reset;
+					return () => {
+						if (resetProposalTurn === reset) resetProposalTurn = undefined;
+					};
+				});
 			});
 			pi.on("before_agent_start", async (event, ctx: ExtensionContext) => {
+				resetProposalTurn?.();
 				deps.memorySyncBus?.pollExternalChanges();
 				applyManagedEnvHintSection(event, deps.agentDir, ctx.cwd);
 				await applyRemoteWorkspaceSection(

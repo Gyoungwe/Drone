@@ -301,3 +301,42 @@ it("keeps committed plugin mutations succeeding when reloadMcpSessions throws", 
 	expect(removed.ok).toBe(true);
 	expect(reloadAttempts).toBe(3);
 });
+
+it("exposes read-only plugins.discoverLocalAntigravity wired to local-ag-discovery and rejects invalid args", async ({
+	onTestFinished,
+}) => {
+	const { root, agentDir, cwd, ctx } = await makeCtx(onTestFinished);
+	const agDir = join(root, "ag-plugins");
+	await mkdir(join(agDir, "scientific-literature", "skills", "citation_checker"), { recursive: true });
+	await writeFile(
+		join(agDir, "scientific-literature", "plugin.json"),
+		JSON.stringify({ name: "scientific-literature", displayName: "Scientific Literature", version: "1.1.0" }),
+	);
+	await writeFile(join(agDir, "scientific-literature", "LICENSE"), "Apache License Version 2.0");
+	await writeFile(
+		join(agDir, "scientific-literature", "skills", "citation_checker", "SKILL.md"),
+		"# Citation Checker\n",
+	);
+
+	const { createPluginHandlers } = await import("./plugins");
+	const handlers = createPluginHandlers(ctx, { localAgPluginsDir: agDir });
+	const discovered = (await handlers["plugins.discoverLocalAntigravity"]?.()) as {
+		pluginsDir: string;
+		items: Array<{ pluginId: string; license: string; skillCount: number; alreadyImported: boolean }>;
+	};
+	expect(discovered.pluginsDir).toBe(agDir);
+	expect(discovered.items).toHaveLength(1);
+	expect(discovered.items[0]).toMatchObject({
+		pluginId: "scientific-literature",
+		license: "Apache-2.0",
+		skillCount: 1,
+		alreadyImported: false,
+	});
+	await expect(handlers["plugins.discoverLocalAntigravity"]?.({ pluginsDir: "/etc" })).rejects.toMatchObject({
+		code: "INVALID_ARGS",
+	});
+	expect(isAllowedMobileRpc("readonly", "plugins.discoverLocalAntigravity")).toBe(false);
+	expect(isAllowedMobileRpc("collaborate", "plugins.discoverLocalAntigravity")).toBe(false);
+	expect(agentDir).toBeTruthy();
+	expect(cwd).toBeTruthy();
+});

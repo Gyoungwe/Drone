@@ -1,4 +1,5 @@
 import { redactSecrets } from "@gyoungwe/drone-contracts";
+import type { PermissionConfirm } from "@gyoungwe/drone-contracts/permissions";
 import {
 	browseConnectorCatalog,
 	installCatalogConnector,
@@ -9,6 +10,15 @@ import { createSkillCatalogBrowser } from "../nsh-host/handlers/skills-catalog";
 import type { SafeFetchOptions } from "../nsh-host/handlers/skills-fetch";
 import { createSkillInstaller } from "../nsh-host/handlers/skills-install";
 import type { ConnectorCatalogItem, NshHostContext, RemoteSkillCatalogItem } from "../nsh-host/types";
+import type { GrantService } from "../plugins/grant-service";
+import {
+	type CatalogInspectKind,
+	createResourceProposalSessionState,
+	executeResourceProposal,
+	inspectResourceCatalog,
+	type ResourceProposalSessionState,
+} from "../plugins/resource-proposal-engine";
+import type { ScienceArchiveFetcher, ScienceSkillFetcher } from "../plugins/science-fetch";
 import type { EventBus } from "./host-events";
 
 export const CAPABILITY_ACQUIRE_CHANNEL = "drone:capability-acquire/v1" as const;
@@ -25,16 +35,32 @@ const SKILL_SOURCES = [
 ] as const;
 const MCP_SOURCES = ["curated-research", "biocontext-registry", "github-mcp-registry"] as const;
 const GITHUB_REPO_RE = /^https:\/\/github\.com\/([^/]+\/[^/?#]+)/iu;
-const VALID_ACTIONS = new Set(["search", "preview_skill", "install_skill", "install_mcp"]);
+const VALID_ACTIONS = new Set([
+	"inspect_catalog",
+	"propose",
+	"search",
+	"preview_skill",
+	"install_skill",
+	"install_mcp",
+]);
+const VALID_INSPECT_KINDS = new Set<CatalogInspectKind>(["pack", "skill", "mcp", "update", "redundancy"]);
 
 export interface CapabilityAcquireBridgeDeps {
 	readonly agentDir: string;
 	readonly defaultCwd: string;
 	readonly projectTrusted?: (cwd: string) => boolean;
+	readonly confirm?: PermissionConfirm;
+	readonly reloadResourceLoader?: () => Promise<void>;
+	readonly getLoadedSkills?: () => readonly string[];
+	readonly getRegisteredTools?: () => readonly string[];
 	readonly reloadMcpSessions?: (cwd?: string) => Promise<void>;
 	readonly hasPendingReload?: (cwd?: string) => boolean;
 	readonly getLastReloadError?: (cwd?: string) => string | undefined;
 	readonly fetchOpts?: SafeFetchOptions;
+	readonly grantService?: GrantService;
+	readonly sciencePackFetcher?: ScienceSkillFetcher;
+	readonly scienceArchiveFetcher?: ScienceArchiveFetcher;
+	readonly onRegisterTurnReset?: (reset: () => void) => () => void;
 }
 
 export interface CapabilityAcquireSessionInfo {
@@ -187,16 +213,80 @@ async function executeInstallMcp(
 	return installReply(result, deps, undefined, getReloadFailure());
 }
 
+function executeInspectCatalog(
+	nshCtx: NshHostContext,
+	input: Record<string, unknown>,
+	deps: CapabilityAcquireBridgeDeps,
+	session: CapabilityAcquireSessionInfo,
+): HostResponse {
+	const kinds = Array.isArray(input.kinds)
+		? input.kinds.filter(
+				(k): k is CatalogInspectKind =>
+					typeof k === "string" && VALID_INSPECT_KINDS.has(k as CatalogInspectKind),
+			)
+		: undefined;
+	const limit = typeof input.limit === "number" ? Math.min(25, Math.max(1, Math.trunc(input.limit))) : 10;
+	const isTrusted = deps.projectTrusted
+		? deps.projectTrusted(nshCtx.defaultCwd) === true
+		: session.projectTrusted === true;
+	const data = inspectResourceCatalog(deps.agentDir, nshCtx.defaultCwd, {
+		query: str(input.query),
+		domain: str(input.domain),
+		...(kinds?.length ? { kinds } : {}),
+		limit,
+		projectTrusted: isTrusted,
+	});
+	return { ok: true, data };
+}
+
+async function executePropose(
+	nshCtx: NshHostContext,
+	input: Record<string, unknown>,
+	deps: CapabilityAcquireBridgeDeps,
+	session: CapabilityAcquireSessionInfo,
+	proposalState: ResourceProposalSessionState,
+	signal?: AbortSignal,
+): Promise<HostResponse> {
+	const isTrusted = deps.projectTrusted
+		? deps.projectTrusted(nshCtx.defaultCwd) === true
+		: session.projectTrusted === true;
+	const data = await executeResourceProposal(
+		input,
+		{
+			agentDir: deps.agentDir,
+			cwd: nshCtx.defaultCwd,
+			projectTrusted: isTrusted,
+			nshCtx,
+			confirm: deps.confirm,
+			...(signal ? { signal } : {}),
+			reloadResourceLoader: deps.reloadResourceLoader,
+			reloadMcpSessions: deps.reloadMcpSessions,
+			getLoadedSkills: deps.getLoadedSkills,
+			getRegisteredTools: deps.getRegisteredTools,
+			fetchOpts: deps.fetchOpts,
+			grantService: deps.grantService,
+			sciencePackFetcher: deps.sciencePackFetcher,
+			scienceArchiveFetcher: deps.scienceArchiveFetcher,
+		},
+		proposalState,
+	);
+	return { ok: true, data };
+}
+
 async function executeAction(
 	action: string,
 	input: Record<string, unknown>,
 	deps: CapabilityAcquireBridgeDeps,
 	session: CapabilityAcquireSessionInfo,
+	proposalState: ResourceProposalSessionState,
+	signal?: AbortSignal,
 ): Promise<HostResponse> {
 	let reloadFailure: string | undefined;
 	const nshCtx = buildNshContext(deps, session, (reason) => {
 		reloadFailure = reason;
 	});
+	if (action === "inspect_catalog") return executeInspectCatalog(nshCtx, input, deps, session);
+	if (action === "propose") return executePropose(nshCtx, input, deps, session, proposalState, signal);
 	if (action === "search") {
 		const query = str(input.query) ?? "";
 		if (!query) return { ok: false, error: "search requires a non-empty query" };
@@ -234,7 +324,9 @@ export function attachCapabilityAcquireBridge(
 	session: CapabilityAcquireSessionInfo,
 	deps: CapabilityAcquireBridgeDeps,
 ): () => void {
-	return bus.on(CAPABILITY_ACQUIRE_CHANNEL, (raw) => {
+	const proposalState = createResourceProposalSessionState();
+	const unsubTurnReset = deps.onRegisterTurnReset?.(() => proposalState.resetTurn());
+	const offBus = bus.on(CAPABILITY_ACQUIRE_CHANNEL, (raw) => {
 		const p = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : null;
 		if (p?.v !== 1 || typeof p.claim !== "function") return;
 		if (typeof p.action !== "string" || !VALID_ACTIONS.has(p.action)) return;
@@ -243,8 +335,13 @@ export function attachCapabilityAcquireBridge(
 			p.input && typeof p.input === "object" && !Array.isArray(p.input)
 				? (p.input as Record<string, unknown>)
 				: {};
-		void executeAction(p.action, input, deps, session)
+		const signal = p.signal instanceof AbortSignal ? p.signal : undefined;
+		void executeAction(p.action, input, deps, session, proposalState, signal)
 			.then(reply)
 			.catch((error) => reply({ ok: false, error: sanitizeError(error) }));
 	});
+	return () => {
+		offBus();
+		unsubTurnReset?.();
+	};
 }

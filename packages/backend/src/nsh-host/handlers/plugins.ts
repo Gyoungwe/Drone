@@ -23,6 +23,8 @@ import {
 	buildPluginDetailDto,
 	buildPluginPreviewResult,
 	computePreviewDigest,
+	defaultLocalAgPluginsDir,
+	discoverLocalAntigravityPlugins,
 	ensureBuiltinScienceSkillNoticesBackfilled,
 	filterCatalogPacks,
 	getSciencePack,
@@ -38,7 +40,14 @@ import {
 import type { GrantService } from "../../plugins/grant-service";
 import { type NshHostContext, NshHostError, type RpcHandler } from "../types";
 import { resolvePluginSource } from "./plugins-source";
-import { checkPluginUpdates, freezeDriftedGrantsOnUpdate } from "./plugins-updates";
+import {
+	checkPluginUpdates,
+	freezeDriftedGrantsOnUpdate,
+	parseUpdateSourceFromSourceKey,
+} from "./plugins-updates";
+
+export { parseUpdateSourceFromSourceKey };
+
 import type { SafeFetchOptions } from "./skills-fetch";
 import { resolveInstallRoots } from "./skills-plugin-source";
 
@@ -68,6 +77,7 @@ export interface PluginHandlerDeps {
 	readonly scienceArchiveFetcher?: ScienceArchiveFetcher;
 	readonly upstreamTracker?: UpstreamCommitTracker;
 	readonly upstreamFetchOpts?: SafeFetchOptions;
+	readonly localAgPluginsDir?: string;
 }
 
 const asObj = <T>(raw: unknown): T => (raw && typeof raw === "object" ? raw : {}) as T;
@@ -218,32 +228,6 @@ async function runInstall(
 	};
 }
 
-export function parseUpdateSourceFromSourceKey(sourceKey: string): {
-	readonly source: string;
-	readonly subPackage?: string;
-} {
-	if (sourceKey.startsWith("local:")) return { source: sourceKey.slice("local:".length) };
-	if (sourceKey.startsWith("drone-builtin://")) {
-		return { source: sourceKey.slice("drone-builtin://".length) };
-	}
-	if (sourceKey.startsWith("remote:")) return { source: sourceKey.slice("remote:".length) };
-	if (sourceKey.startsWith("github:")) {
-		const rest = sourceKey.slice("github:".length).replaceAll(/^\/+|\/+$/gu, "");
-		const parts = rest.split("/").filter(Boolean);
-		if (parts.length >= 3) {
-			return {
-				source: `https://github.com/${parts[0]}/${parts[1]}`,
-				subPackage: parts.slice(2).join("/"),
-			};
-		}
-		if (parts.length === 2) {
-			return { source: `https://github.com/${parts[0]}/${parts[1]}` };
-		}
-		return { source: rest };
-	}
-	return { source: sourceKey };
-}
-
 async function runUpdate(
 	ctx: NshHostContext,
 	tx: PluginInstallTransactionManager,
@@ -348,6 +332,21 @@ export function createPluginHandlers(
 			const input = raw && typeof raw === "object" ? (raw as PluginsCatalogInput) : undefined;
 			const installedByKey = new Map(tx.store.read().plugins.map((p) => [p.pluginKey, p.installId]));
 			return { catalogRevision: SCIENCE_CATALOG_REVISION, packs: filterCatalogPacks(installedByKey, input) };
+		},
+		"plugins.discoverLocalAntigravity": async (raw?: unknown) => {
+			if (raw !== undefined) {
+				const proto =
+					typeof raw === "object" && raw !== null && !Array.isArray(raw) ? Object.getPrototypeOf(raw) : false;
+				if (
+					(proto !== Object.prototype && proto !== null) ||
+					Object.keys(raw as Record<string, unknown>).length > 0
+				) {
+					throw new NshHostError("INVALID_ARGS", "plugins.discoverLocalAntigravity accepts no parameters");
+				}
+			}
+			const pluginsDir = deps.localAgPluginsDir ?? defaultLocalAgPluginsDir();
+			const items = await discoverLocalAntigravityPlugins({ pluginsDir, agentDir: ctx.agentDir });
+			return { pluginsDir, items };
 		},
 		"plugins.list": (raw?: unknown) => listPlugins(ctx, tx, deps, raw),
 		"plugins.getDetail": (raw: unknown) => getPluginDetail(tx, deps, raw),

@@ -12,6 +12,7 @@ import { MAIN_BOT_ID } from "../bots/catalog";
 import { makeHarnessExtension } from "../extensions/harness";
 import type { HarnessHost } from "../extensions/harness-host";
 import { createLogger } from "../log";
+import { makeSessionLoaderHooks, type SessionLoaderRef } from "../plugins/resource-proposal-engine";
 import type { ProjectResourceLoader } from "../project/trust-loader";
 import { AskGate } from "../session/ask-gate";
 import { observeInbox, restorableInbox } from "../session/durable-inbox";
@@ -140,9 +141,10 @@ export class SessionConstructionService {
 	private prepare(
 		cwd: string,
 		readOnly: boolean,
-		opts: { excludedSkillNames?: readonly string[]; projectTrusted?: (dir: string) => boolean } = {},
+		excludedSkillNames: readonly string[],
+		projectTrusted?: (dir: string) => boolean,
+		loaderRef: SessionLoaderRef = {},
 	) {
-		const { excludedSkillNames = [], projectTrusted } = opts;
 		this.host.storage.registerDiscoveredRoot(
 			"project-work",
 			agentWorkRoot(cwd),
@@ -151,40 +153,39 @@ export class SessionConstructionService {
 		);
 		const gate = this.host.approvals.createGate();
 		const askGate = new AskGate(
-			(req) => this.host.dispatchAskRequest(req),
-			(result) => this.host.dispatchAskResolved?.(result),
+			(r) => this.host.dispatchAskRequest(r),
+			(r) => this.host.dispatchAskResolved?.(r),
 		);
-		const confirm: PermissionConfirm = (...args: [...Parameters<PermissionConfirm>, AbortSignal?]) =>
-			gate.confirm(...args);
+		const confirm: PermissionConfirm = (...a: [...Parameters<PermissionConfirm>, AbortSignal?]) =>
+			gate.confirm(...a);
 		const modeRef = this.host.sessionPermissions.createMode();
-		const desktop = this.host.options.desktopIntegration;
-		const harness = this.host.harness;
-		const bundledHarness =
-			Boolean(desktop) && harness.bundled().some((pkg) => pkg.name === "@gyoungwe/drone-harness");
+		const bundled =
+			Boolean(this.host.options.desktopIntegration) &&
+			this.host.harness.bundled().some((p) => p.name === "@gyoungwe/drone-harness");
+		const agentDir = getAgentDir();
+		const capabilityAcquire = {
+			agentDir,
+			defaultCwd: cwd,
+			projectTrusted,
+			confirm,
+			...makeSessionLoaderHooks(loaderRef),
+			reloadMcpSessions: this.host.reloadMcpSessions,
+		};
 		const extensionFactories = [
 			createDroneToolSearchExtension(),
-			buildMainCalendarExtension(this.host, getAgentDir(), cwd, readOnly),
+			buildMainCalendarExtension(this.host, agentDir, cwd, readOnly),
 			...(readOnly
 				? []
 				: [
 						...mainSessionCoreExtensions(),
 						builtinMcp,
 						makeHarnessExtension(
-							{
-								...harness.deps(),
-								excludedSkillNames,
-								capabilityAcquire: {
-									agentDir: getAgentDir(),
-									defaultCwd: cwd,
-									projectTrusted,
-									reloadMcpSessions: this.host.reloadMcpSessions,
-								},
-							},
+							{ ...this.host.harness.deps(), excludedSkillNames, capabilityAcquire },
 							"main",
 						),
 					]),
 		];
-		return { gate, askGate, confirm, modeRef, extensionFactories, loadHarness: !readOnly && !bundledHarness };
+		return { gate, askGate, confirm, modeRef, extensionFactories, loadHarness: !readOnly && !bundled };
 	}
 
 	private async construct(
@@ -195,10 +196,14 @@ export class SessionConstructionService {
 		const agentDir = getAgentDir();
 		const deps = this.host.sessionExtensionDependencies();
 		const skillsPolicy = readOnly ? undefined : await resolveMainBotSkillsOverride(cwd, deps, agentDir);
-		const prepared = this.prepare(cwd, readOnly, {
-			excludedSkillNames: skillsPolicy?.excludedSkillNames,
-			projectTrusted: deps.projectTrusted,
-		});
+		const loaderRef: SessionLoaderRef = {};
+		const prepared = this.prepare(
+			cwd,
+			readOnly,
+			skillsPolicy?.excludedSkillNames ?? [],
+			deps.projectTrusted,
+			loaderRef,
+		);
 		let created: AgentSession | undefined;
 		let eventBus: EventBus | undefined;
 		try {
@@ -211,13 +216,11 @@ export class SessionConstructionService {
 			});
 			eventBus = loaded.eventBus;
 			const { settingsManager, resourceLoader } = loaded;
+			loaderRef.current = resourceLoader;
 			const { session } = await start({
 				settingsManager,
 				resourceLoader,
-				excludeTools: readOnly
-					? [...excludedBuiltinTools()]
-					: [...excludedBuiltinTools(), ...MAIN_SESSION_RETIRED_TOOLS],
-				// On by default; a host `tools` allowlist without it, or the bot runner, leaves it out.
+				excludeTools: [...excludedBuiltinTools(), ...(readOnly ? [] : MAIN_SESSION_RETIRED_TOOLS)],
 				tools: readOnly ? [`+${TOOL_SEARCH_TOOL_NAME}`] : [...MAIN_SESSION_DEFAULT_TOOL_MODIFIERS],
 				customTools: buildSessionCustomTools(deps, {
 					cwd,
@@ -288,18 +291,15 @@ export class SessionConstructionService {
 		askGate: AskGate,
 	) {
 		if (this.host.options.permissionGates === false) return {};
+		const emit = (ev: SessionEvent) => {
+			if (!lifetime.aborted) this.host.emitEvent(sessionId, ev);
+		};
 		return {
 			uiContext: makeUiContext(
 				gate,
 				askGate,
-				(message, severity) => {
-					if (!lifetime.aborted)
-						this.host.emitEvent(sessionId, { type: "extension_notification", severity, message });
-				},
-				(key, text) => {
-					if (!lifetime.aborted)
-						this.host.emitEvent(sessionId, { type: "extension_status", key, text: text ?? null });
-				},
+				(message, severity) => emit({ type: "extension_notification", severity, message }),
+				(key, text) => emit({ type: "extension_status", key, text: text ?? null }),
 			),
 			mode: "rpc" as const,
 		};

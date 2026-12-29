@@ -343,8 +343,26 @@ export type SidecarStatusChangedEvent = PluginRpcScopeRef & {
 	readonly sessionId?: string;
 	readonly pluginKey?: string;
 };
+export interface LocalAgPluginSummaryDto {
+	readonly pluginId: string;
+	readonly name: string;
+	readonly displayName: string;
+	readonly description: string;
+	readonly version: string;
+	readonly license: string;
+	readonly skillCount: number;
+	readonly mcpCount: number;
+	readonly sidecarCount: number;
+	readonly dirPath: string;
+	readonly alreadyImported: boolean;
+}
+export type PluginsDiscoverLocalAgResult = {
+	readonly pluginsDir: string;
+	readonly items: readonly LocalAgPluginSummaryDto[];
+};
 export interface NshPluginsRpcMethods {
 	"plugins.catalog": (input?: PluginsCatalogInput) => Promise<PluginsCatalogResult>;
+	"plugins.discoverLocalAntigravity": () => Promise<PluginsDiscoverLocalAgResult>;
 	"plugins.list": (input?: PluginsListInput) => Promise<PluginsListResult>;
 	"plugins.getDetail": (input: PluginsGetDetailInput) => Promise<PluginDetailDto>;
 	"plugins.preview": (input: PluginsPreviewInput) => Promise<PluginPreviewResult>;

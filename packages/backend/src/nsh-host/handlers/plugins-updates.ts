@@ -19,6 +19,28 @@ import type { GrantService } from "../../plugins/grant-service";
 import { canonicalizeProviderId, getTrustedProvider } from "../../plugins/provider-registry";
 import type { SafeFetchOptions } from "./skills-fetch";
 
+export function parseUpdateSourceFromSourceKey(sourceKey: string): {
+	readonly source: string;
+	readonly subPackage?: string;
+} {
+	if (sourceKey.startsWith("local:")) return { source: sourceKey.slice("local:".length) };
+	if (sourceKey.startsWith("drone-builtin://")) return { source: sourceKey.slice("drone-builtin://".length) };
+	if (sourceKey.startsWith("remote:")) return { source: sourceKey.slice("remote:".length) };
+	if (sourceKey.startsWith("github:")) {
+		const parts = sourceKey
+			.slice("github:".length)
+			.replaceAll(/^\/+|\/+$/gu, "")
+			.split("/")
+			.filter(Boolean);
+		if (parts.length >= 3) {
+			return { source: `https://github.com/${parts[0]}/${parts[1]}`, subPackage: parts.slice(2).join("/") };
+		}
+		if (parts.length === 2) return { source: `https://github.com/${parts[0]}/${parts[1]}` };
+		return { source: parts[0] ?? "" };
+	}
+	return { source: sourceKey };
+}
+
 interface ResolvedPluginUpstream {
 	readonly record: InstalledPluginRecord;
 	readonly owner: string;
