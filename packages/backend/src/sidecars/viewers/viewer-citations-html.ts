@@ -104,7 +104,7 @@ const CITATIONS_SCRIPT_BODY = `
     return mk;
   }
   function findPdfClaimBoxes(items,vp,claim){
-    if(!claim||!Array.isArray(items)||!items.length||!vp||!(vp.width>0)||!(vp.height>0))return [];
+    if(!claim||!Array.isArray(items)||!items.length||!vp||!(vp.width>0)||!(vp.height>0)||typeof vp.convertToViewportPoint!=='function')return [];
     var flat='',spans=[];
     for(var i=0;i<items.length;i++){
       var it=items[i],s=String(it&&it.str||'').replace(/\\s+/g,' ').trim();
@@ -140,10 +140,10 @@ const CITATIONS_SCRIPT_BODY = `
       var h=Math.abs(sp.item.height||Math.hypot(tr[2],tr[3])||10),w=Math.abs(sp.item.width||0);
       if(w<=0)continue;
       var c01=function(v){return Math.max(0,Math.min(1,v));};
-      var r=vp.convertToViewportRectangle([tr[4],tr[5]-h*0.2,tr[4]+w,tr[5]+h*1.05]);
-      if(!Array.isArray(r)||r.length<4||!r.every(Number.isFinite))continue;
-      var x0=c01(Math.min(r[0],r[2])/vp.width),y0=c01(Math.min(r[1],r[3])/vp.height);
-      var x1=c01(Math.max(r[0],r[2])/vp.width),y1=c01(Math.max(r[1],r[3])/vp.height);
+      var p0=vp.convertToViewportPoint(tr[4],tr[5]-h*0.2),p1=vp.convertToViewportPoint(tr[4]+w,tr[5]+h*1.05);
+      if(!Array.isArray(p0)||p0.length<2||!Array.isArray(p1)||p1.length<2||![p0[0],p0[1],p1[0],p1[1]].every(Number.isFinite))continue;
+      var x0=c01(Math.min(p0[0],p1[0])/vp.width),y0=c01(Math.min(p0[1],p1[1])/vp.height);
+      var x1=c01(Math.max(p0[0],p1[0])/vp.width),y1=c01(Math.max(p0[1],p1[1])/vp.height);
       if(x1<=x0||y1<=y0)continue;
       var prev=rects[rects.length-1];
       if(prev&&Math.abs(prev[1]-y0)<0.015&&x0<=prev[2]+0.03){prev[2]=Math.max(prev[2],x1);prev[1]=Math.min(prev[1],y0);prev[3]=Math.max(prev[3],y1);}

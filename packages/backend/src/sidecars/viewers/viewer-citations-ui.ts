@@ -375,11 +375,11 @@ export const CITATIONS_UI_HELPERS_JS = `
               ?page.getTextContent().then(function(tc){
                 if(seq!==pdfRenderSeq)return;
                 var hit=paintBoxes(layer,findPdfClaimBoxes(tc&&tc.items,vp,activeClaim));
-                if(hit&&!scrolledToHit){scrolledToHit=true;if(typeof hit.scrollIntoView==='function')hit.scrollIntoView({block:'center',behavior:'smooth'});}
+                if(hit&&!scrolledToHit){scrolledToHit=true;if(typeof hit.scrollIntoView==='function')hit.scrollIntoView({block:'nearest',behavior:'smooth'});}
               }).catch(function(){}):Promise.resolve();
             Promise.all([page.render({canvasContext:canvas.getContext('2d'),viewport:vp}).promise,textDone]).then(function(){
-              if(firstHit&&!scrolledToHit){scrolledToHit=true;if(typeof firstHit.scrollIntoView==='function')firstHit.scrollIntoView({block:'center',behavior:'smooth'});}
-              else if(pNum===focusPage&&!scrolledToHit&&typeof box.scrollIntoView==='function')box.scrollIntoView({block:'center',behavior:'smooth'});
+              if(firstHit&&!scrolledToHit){scrolledToHit=true;if(typeof firstHit.scrollIntoView==='function')firstHit.scrollIntoView({block:'nearest',behavior:'smooth'});}
+              else if(pNum===focusPage&&!scrolledToHit&&typeof box.scrollIntoView==='function')box.scrollIntoView({block:'nearest',behavior:'smooth'});
               renderAt(idx+1);
             });
           });

@@ -16,10 +16,7 @@ type FakeNode = {
 	type?: string;
 	value?: string;
 	title?: string;
-	tabIndex?: number;
-	scope?: string;
 	disabled?: boolean;
-	open?: boolean;
 	style: Record<string, string>;
 	dataset: Record<string, string>;
 	attrs: Record<string, string>;
@@ -27,7 +24,6 @@ type FakeNode = {
 	listeners: Record<string, Array<(ev?: Record<string, unknown>) => void>>;
 	appendChild: (c: FakeNode) => FakeNode;
 	setAttribute: (k: string, v: string) => void;
-	getAttribute: (k: string) => string | undefined;
 	addEventListener: (ev: string, fn: (e?: Record<string, unknown>) => void) => void;
 	click: () => void;
 	scrollIntoView: () => void;
@@ -35,7 +31,7 @@ type FakeNode = {
 
 function makeNode(tag: string): FakeNode {
 	let text = "";
-	return {
+	const node: FakeNode = {
 		tag: tag.toLowerCase(),
 		className: "",
 		get textContent() {
@@ -43,7 +39,7 @@ function makeNode(tag: string): FakeNode {
 		},
 		set textContent(v: string) {
 			text = String(v);
-			this.children.length = 0;
+			node.children.length = 0;
 		},
 		style: {},
 		dataset: {},
@@ -51,24 +47,22 @@ function makeNode(tag: string): FakeNode {
 		children: [],
 		listeners: {},
 		appendChild(c: FakeNode) {
-			this.children.push(c);
+			node.children.push(c);
 			return c;
 		},
 		setAttribute(k: string, v: string) {
-			this.attrs[k] = v;
-		},
-		getAttribute(k: string) {
-			return this.attrs[k];
+			node.attrs[k] = v;
 		},
 		addEventListener(ev: string, fn: (e?: Record<string, unknown>) => void) {
-			this.listeners[ev] = this.listeners[ev] ?? [];
-			this.listeners[ev].push(fn);
+			node.listeners[ev] ??= [];
+			node.listeners[ev].push(fn);
 		},
 		click() {
-			for (const fn of this.listeners.click ?? []) fn({ stopPropagation: () => undefined });
+			for (const fn of node.listeners.click ?? []) fn({ stopPropagation: () => undefined });
 		},
 		scrollIntoView: () => undefined,
 	};
+	return node;
 }
 
 function findAll(root: FakeNode, pred: (n: FakeNode) => boolean, out: FakeNode[] = []): FakeNode[] {
@@ -344,6 +338,9 @@ it("B2 & B3 regression: clamps/resets PDF activePage, filters degenerate boxes, 
 	expect(html).toContain("activePage=Math.max(1,Math.min(activePage,tot));");
 	expect(html).toContain("inp.value='';");
 	expect(html).toContain("reader.onerror=");
+	expect(html).not.toContain("convertToViewportRectangle");
+	expect(html).toContain("convertToViewportPoint");
+	expect(html).toContain("block:'nearest'");
 
 	const script = extractInlineScript(html);
 	const boxFns = new Function(
@@ -373,12 +370,19 @@ it("B2 & B3 regression: clamps/resets PDF activePage, filters degenerate boxes, 
 
 	const items = [{ str: "AlphaFold 3", transform: [1, 0, 0, 1, 10, 20], width: 50, height: 10 }];
 	const claim = { claimText: "AlphaFold 3" };
-	const mkVp = (w: number, rect: number[]) => ({
-		width: w,
-		height: 100,
-		convertToViewportRectangle: () => rect,
-	});
-	expect(boxFns.findPdfClaimBoxes(items, mkVp(0, [0, 0, 10, 10]), claim)).toEqual([]);
-	expect(boxFns.findPdfClaimBoxes(items, mkVp(100, [-50, 10, 150, 30]), claim)).toEqual([[0, 0.1, 1, 0.3]]);
-	expect(boxFns.findPdfClaimBoxes(items, mkVp(100, [200, 10, 250, 30]), claim)).toEqual([]);
+	const runBoxes = (w: number, mapPt: (x: number, y: number) => [number, number]) =>
+		boxFns.findPdfClaimBoxes(items, { width: w, height: 100, convertToViewportPoint: mapPt }, claim);
+	expect(runBoxes(0, (x, y) => [x, 100 - y])).toEqual([]);
+	const normal = runBoxes(100, (x, y) => [x, 100 - y]);
+	expect(normal).toHaveLength(1);
+	expect(normal[0]?.[0]).toBeCloseTo(0.1, 4);
+	expect(normal[0]?.[2]).toBeCloseTo(0.6, 4);
+	expect(normal[0]?.[1]).toBeLessThan(normal[0]?.[3] ?? 0);
+	const rotated = runBoxes(100, (x, y) => [y, x]);
+	expect(rotated).toHaveLength(1);
+	expect(rotated[0]?.[0]).toBeLessThan(rotated[0]?.[2] ?? 0);
+	const clamped = runBoxes(100, (x, y) => [x - 20, y]);
+	expect(clamped[0]?.[0]).toBe(0);
+	expect(clamped[0]?.[2]).toBeCloseTo(0.4, 4);
+	expect(runBoxes(100, (x, y) => [x + 200, y])).toEqual([]);
 });
