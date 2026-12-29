@@ -1,6 +1,6 @@
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { disableThinkingOptions } from "../settings/provider-probe-error";
-import { defaultLanEndpointGuard } from "./lan-endpoint-guard";
+import { defaultLanEndpointGuard, type LanEndpointGuard } from "./lan-endpoint-guard";
 
 const SUMMARY_COMPLETER_TIMEOUT_MS = 15_000;
 
@@ -33,14 +33,16 @@ export type SummaryCompletion = (
 export function summaryCompleter(
 	getRuntime: () => Promise<Pick<ModelRuntime, "getModel" | "completeSimple">>,
 	getRef: () => Promise<string | undefined>,
+	options?: { readonly lanGuard?: Pick<LanEndpointGuard, "assertReachable"> },
 ): SummaryCompletion {
+	const lanGuard = options?.lanGuard ?? defaultLanEndpointGuard;
 	return async (systemPrompt, text, maxTokens) => {
 		if (!(await getRef())) return null;
 		const runtime = await getRuntime();
 		const model = await summaryModel(runtime, getRef);
 		if (!model) return null;
 		const signal = AbortSignal.timeout(SUMMARY_COMPLETER_TIMEOUT_MS);
-		await defaultLanEndpointGuard.assertReachable((model as { readonly baseUrl?: string }).baseUrl, {
+		await lanGuard.assertReachable((model as { readonly baseUrl?: string }).baseUrl, {
 			signal,
 		});
 		const response = await runtime.completeSimple(

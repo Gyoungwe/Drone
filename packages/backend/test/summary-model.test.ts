@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { LanEndpointGuard } from "../src/session-engine/lan-endpoint-guard";
 import { summaryCompleter, summaryModel } from "../src/session-engine/summary-model";
 
 const flash = { id: "v4-flash", provider: "deepseek" };
@@ -112,6 +113,7 @@ describe("summaryCompleter thinking-off (T894)", () => {
 		const complete = summaryCompleter(
 			async () => ({ getModel: vi.fn(() => localModel), completeSimple }) as never,
 			async () => "strata/qwen4-35b-a3b",
+			{ lanGuard: new LanEndpointGuard({ probe: async () => undefined }) },
 		);
 		expect(await complete("system", "text", 128)).toBe("本地摘要");
 		const opts = completeSimple.mock.calls[0]?.[2] as {

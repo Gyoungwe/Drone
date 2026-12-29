@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { LanEndpointGuard, parseRemoteLanTarget } from "./lan-endpoint-guard";
+import { installLanEndpointGuard, LanEndpointGuard, parseRemoteLanTarget } from "./lan-endpoint-guard";
 
 it("parses non-loopback LAN/RFC1918/EasyTier/link-local/ULA targets and never blocks loopback or public URLs", () => {
 	expect(parseRemoteLanTarget("http://10.126.126.5:8080/v1")).toEqual({
@@ -106,4 +106,10 @@ it("avoids unhandledRejection when caller aborts before shared probe rejects and
 	} finally {
 		process.off("unhandledRejection", onUnhandled);
 	}
+});
+
+it("installLanEndpointGuard tolerates minimal stub runtimes without stream/streamSimple", () => {
+	const stub = { dispose: () => undefined };
+	expect(installLanEndpointGuard(stub as never)).toBe(stub);
+	expect(installLanEndpointGuard(stub as never)).toBe(stub);
 });

@@ -241,40 +241,37 @@ export const defaultLanEndpointGuard = new LanEndpointGuard();
 
 const guardedRuntimes = new WeakSet<object>();
 
+function wrapGuardedStream<T extends ModelRuntime["stream"] | ModelRuntime["streamSimple"]>(
+	orig: T,
+	guard: LanEndpointGuard,
+): T {
+	return ((model: Parameters<T>[0], context: Parameters<T>[1], options?: Parameters<T>[2]) => {
+		const baseUrl = (model as { readonly baseUrl?: string }).baseUrl;
+		if (!parseRemoteLanTarget(baseUrl)) return orig(model as never, context, options as never);
+		return lazyStream(
+			model as Parameters<typeof lazyStream>[0],
+			async () => {
+				await guard.assertReachable(baseUrl, { signal: options?.signal });
+				return orig(model as never, context, options as never);
+			},
+			undefined,
+			options?.signal,
+		);
+	}) as T;
+}
+
 /** Wraps `ModelRuntime.stream` & `streamSimple` (thus also `complete` & `completeSimple`) with `LanEndpointGuard`. */
 export function installLanEndpointGuard(
 	runtime: ModelRuntime,
 	guard: LanEndpointGuard = defaultLanEndpointGuard,
 ): ModelRuntime {
-	if (guardedRuntimes.has(runtime)) return runtime;
+	if (!runtime || typeof runtime !== "object" || guardedRuntimes.has(runtime)) return runtime;
 	guardedRuntimes.add(runtime);
-	const origStream = runtime.stream.bind(runtime);
-	const origStreamSimple = runtime.streamSimple.bind(runtime);
-	runtime.stream = (model, context, options) => {
-		const baseUrl = (model as { readonly baseUrl?: string }).baseUrl;
-		if (!parseRemoteLanTarget(baseUrl)) return origStream(model, context, options);
-		return lazyStream(
-			model as Parameters<typeof lazyStream>[0],
-			async () => {
-				await guard.assertReachable(baseUrl, { signal: options?.signal });
-				return origStream(model, context, options);
-			},
-			undefined,
-			options?.signal,
-		);
-	};
-	runtime.streamSimple = (model, context, options) => {
-		const baseUrl = (model as { readonly baseUrl?: string }).baseUrl;
-		if (!parseRemoteLanTarget(baseUrl)) return origStreamSimple(model, context, options);
-		return lazyStream(
-			model as Parameters<typeof lazyStream>[0],
-			async () => {
-				await guard.assertReachable(baseUrl, { signal: options?.signal });
-				return origStreamSimple(model, context, options);
-			},
-			undefined,
-			options?.signal,
-		);
-	};
+	if (typeof runtime.stream === "function") {
+		runtime.stream = wrapGuardedStream(runtime.stream.bind(runtime), guard);
+	}
+	if (typeof runtime.streamSimple === "function") {
+		runtime.streamSimple = wrapGuardedStream(runtime.streamSimple.bind(runtime), guard);
+	}
 	return runtime;
 }
