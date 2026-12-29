@@ -134,27 +134,30 @@ export async function saveUploadedReferencePdf(
 
 /** Client-side styles for dual tabs, bibliography diff cards, reviewed badges, PDF canvas + bbox overlays. */
 export const CITATIONS_UI_EXTRA_STYLES = `
-.cit-tabs{display:flex;gap:4px;border-bottom:1px solid var(--canvas-border,#E4DFD5);margin-bottom:12px;overflow-x:auto}
-.cit-tab{position:relative;border:none;border-radius:0;background:transparent;padding:8px 14px;font-weight:600;color:var(--canvas-muted,#5F6661);flex:none}
+.cit-tabs{display:flex;gap:4px;margin-bottom:0;overflow-x:auto}
+.cit-tab{position:relative;border:none;border-radius:0;background:transparent;padding:8px 14px;font-weight:600;color:var(--canvas-muted,#5A574E);flex:none}
 .cit-tab[aria-selected="true"]{color:var(--agys-primary,#2F6655)}
-.cit-tab[aria-selected="true"]::after{content:"";position:absolute;inset:auto 0 0;border-block-end:3px solid var(--agys-primary,#2F6655)}
-.cit-v-CORRECT{background:#E8F1EE;color:#2F6655}
-.cit-v-MINOR_INCONSISTENCY{background:#FEF3C7;color:#92400E}
-.cit-v-MAJOR_INCONSISTENCY{background:#FEE2E2;color:#991B1B}
-.cit-v-SKIPPED{background:#EFECE6;color:#5F6661}
+.cit-tab[aria-selected="true"]::after{content:"";position:absolute;inset:auto 0 0;border-block-end:2.5px solid var(--agys-primary,#2F6655)}
+.cit-ref-idx{display:inline-block;padding:2px 6px;border-radius:6px;font-size:11px;font-weight:600;background:var(--surface-subtle,#F4F2EB);color:var(--canvas-ink,#1F1E1A);font-variant-numeric:tabular-nums}
+.cit-v-CORRECT{background:#E2EDE8;color:#2F6655}
+.cit-v-MINOR_INCONSISTENCY{background:#F7EFE2;color:#92400E}
+.cit-v-MAJOR_INCONSISTENCY{background:#F9ECEC;color:#B83B3B}
+.cit-v-SKIPPED{background:#EFECE6;color:#5A574E}
 .cit-diff-tbl{width:100%;font-size:12px;margin-top:8px;border-collapse:collapse}
-.cit-diff-tbl th,.cit-diff-tbl td{padding:4px 6px;border:1px solid var(--canvas-border,#E4DFD5)}
-.cit-diff-miss{background:#FEF3C7;color:#92400E}
-.cit-rev-btn.reviewed{background:#E8F1EE;color:#2F6655;border-color:var(--agys-primary,#2F6655)}
-.cit-upload-box{display:inline-flex;align-items:center;gap:6px;font-size:12px}
-.cit-upload-banner{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;margin-bottom:10px;border-radius:10px;background:var(--agys-primary-soft,#E8F1EE);color:var(--agys-primary,#2F6655);border:1px solid var(--agys-primary,#2F6655)}
-.cit-pdf-scroll{max-height:calc(100vh - 190px);overflow:auto;padding:12px;background:var(--canvas-bg,#FAF8F3);display:flex;flex-direction:column;align-items:center;gap:12px}
-.cit-pdf-page{position:relative;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.08);border:1px solid var(--canvas-border,#E4DFD5)}
+.cit-diff-tbl th,.cit-diff-tbl td{padding:4px 6px;border:1px solid var(--canvas-border,#DDD9CE)}
+.cit-diff-miss{background:#F7EFE2;color:#92400E}
+.cit-rev-btn.reviewed{background:#E2EDE8;color:#2F6655}
+.cit-file-hidden{display:none}
+.cit-upload-btn{color:var(--agys-primary,#2F6655)}
+.cit-upload-banner{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;margin-bottom:10px;border-radius:10px;background:var(--agys-primary-soft,#E2EDE8);color:var(--agys-primary,#2F6655);border:1px solid var(--agys-primary,#2F6655)}
+.cit-pdf-scroll{max-height:calc(100vh - 180px);overflow:auto;padding:20px 18px 24px;background:var(--canvas-bg,#FAF8F3);display:flex;flex-direction:column;align-items:center;gap:16px}
+.cit-evidence-strip{width:100%;max-width:720px;padding:8px 12px;border-left:3px solid var(--agys-primary,#2F6655);background:#FBF5E6;color:var(--canvas-ink,#1F1E1A);font-size:12px;line-height:1.55;border-radius:0 8px 8px 0}
+.cit-pdf-page{position:relative;background:#fff;border:1px solid var(--canvas-border,#DDD9CE)}
 .cit-pdf-page canvas{display:block;max-width:100%;height:auto}
 .cit-bbox-layer{position:absolute;inset:0;pointer-events:none}
-.cit-bbox-box{position:absolute;background:rgba(253,230,138,.42);border:2px solid var(--agys-primary,#2F6655);border-radius:3px}
+.cit-bbox-box{position:absolute;background:rgba(245,194,107,.38);border:1.5px solid rgba(47,102,85,.82);border-radius:3px;mix-blend-mode:multiply}
 .cit-matrix{margin-top:6px;display:flex;flex-direction:column;gap:4px}
-.cit-matrix-row{font-size:12px;padding:4px 8px;border-radius:6px;background:var(--canvas-bg,#FAF8F3);border:1px solid var(--canvas-border,#E4DFD5)}
+.cit-matrix-row{font-size:12px;padding:4px 8px;border-radius:6px;background:var(--surface-subtle,#F4F2EB)}
 `;
 
 /** Offline same-origin PDF.js v6+ continuous scroll canvas renderer + bibliography diff/upload client helpers. */
@@ -187,15 +190,19 @@ export const CITATIONS_UI_HELPERS_JS = `
     return Boolean(m&&(!ref.finding||m.finding===ref.finding));
   }
   function isClaimReviewed(c){
-    var k=c.attributedKey||c.id;
-    var claims=state&&state.reviewed&&state.reviewed.attributedClaims;
+    var k=c.attributedKey||c.id,claims=state&&state.reviewed&&state.reviewed.attributedClaims;
     var m=claims&&Object.prototype.hasOwnProperty.call(claims,k)?claims[k]:null;
     return Boolean(m&&(!c.finding||m.finding===c.finding));
   }
   function toggleReviewed(kind,key,nextVal){
-    apiMutate({action:'set_reviewed',kind:kind,key:key,reviewed:nextVal}).then(function(res){
-      if(res&&res.ok&&res.data){state=res.data;renderDynamic();}
-    }).catch(function(){});
+    apiMutate({action:'set_reviewed',kind:kind,key:key,reviewed:nextVal}).then(function(res){if(res&&res.ok&&res.data){state=res.data;renderDynamic();}}).catch(function(){});
+  }
+  function needsRefPdfUpload(ref){
+    if(ref.pdfAvailable)return false;
+    var missFull=((state&&state.claims)||[]).some(function(c){
+      return (c.citationKey===ref.key&&c.verdict==='unverified')||(Array.isArray(c.referenceVerdicts)&&c.referenceVerdicts.some(function(rv){return rv.refId===ref.key&&rv.verdict==='NO_FULLTEXT';}));
+    });
+    return missFull||(ref.verificationStatus!=='CORRECT'&&ref.status!=='verified');
   }
   function uploadRefPdf(refId,file){
     if(!file)return;
@@ -205,8 +212,7 @@ export const CITATIONS_UI_HELPERS_JS = `
       var bytes=new Uint8Array(reader.result);
       var magic=String.fromCharCode(bytes[0]||0,bytes[1]||0,bytes[2]||0,bytes[3]||0,bytes[4]||0);
       if(magic!=='%PDF-'){uploadNotice={refId:refId,error:'仅支持有效 PDF 文件（缺少 %PDF- 头部）'};renderDynamic();return;}
-      var bin='';
-      for(var i=0;i<bytes.length;i++)bin+=String.fromCharCode(bytes[i]);
+      var bin='';for(var i=0;i<bytes.length;i++)bin+=String.fromCharCode(bytes[i]);
       var csrf=(window.__droneSidecarBridge&&window.__droneSidecarBridge.getCsrfToken&&window.__droneSidecarBridge.getCsrfToken())||CSRF_TOKEN;
       fetch('/api/upload-reference-pdf',{
         method:'POST',credentials:'same-origin',
@@ -226,10 +232,10 @@ export const CITATIONS_UI_HELPERS_JS = `
     var mf=ref.matchedFields;
     if(!mf||typeof mf!=='object')return null;
     var rows=[
-      ['标题 / Title',ref.title,mf.title],
-      ['作者 / Authors',ref.authors||'',Array.isArray(mf.authors)?mf.authors.join(', '):(mf.authors||'')],
-      ['年份 / Year',ref.year||'',mf.year!=null?String(mf.year):''],
-      ['卷期 / Venue',ref.venue||'',mf.venue||mf.journal||mf.volume||''],
+      ['标题',ref.title,mf.title],
+      ['作者',ref.authors||'',Array.isArray(mf.authors)?mf.authors.join(', '):(mf.authors||'')],
+      ['年份',ref.year||'',mf.year!=null?String(mf.year):''],
+      ['卷期',ref.venue||'',mf.venue||mf.journal||mf.volume||''],
       ['DOI',ref.doi||'',mf.doi||'']
     ].filter(function(r){return r[1]||r[2];});
     if(!rows.length)return null;
@@ -254,11 +260,14 @@ export const CITATIONS_UI_HELPERS_JS = `
         String(r.authors||'').toLowerCase().includes(q)||String(r.doi||'').toLowerCase().includes(q);
     });
     if(!refs.length){ui.list.appendChild(el('div','empty','无匹配参考文献'));return;}
-    refs.forEach(function(ref){
+    refs.forEach(function(ref,idx){
       var card=el('div','cit-card'+(ref.key===selectedRefKey?' active':''));
       card.addEventListener('click',function(){selectedRefKey=ref.key;if(ref.pdfAvailable)openPdfSource('reference',ref.key);renderDynamic();});
       var vs=ref.verificationStatus||'SKIPPED';
-      card.appendChild(el('span','badge cit-v-'+vs,(VSTATUS_ZH[vs]||ref.verificationLabel||vs)+' · '+ref.key));
+      var head=el('div','cit-card-head');
+      head.appendChild(el('span','cit-ref-idx',formatRefNum(ref.key,idx)));
+      head.appendChild(el('span','badge cit-v-'+vs,VSTATUS_ZH[vs]||ref.verificationLabel||vs));
+      card.appendChild(head);
       card.appendChild(el('p','',ref.title));
       card.appendChild(el('div','cit-meta',[ref.authors,ref.year,ref.doi].filter(Boolean).join(' · ')||'待补全元数据'));
       if(ref.discrepancies&&ref.discrepancies.length)card.appendChild(el('div','cit-meta','差异：'+ref.discrepancies.join('；')));
@@ -272,17 +281,28 @@ export const CITATIONS_UI_HELPERS_JS = `
         var openBtn=el('button','btn-ghost','查看参考 PDF');openBtn.type='button';
         openBtn.addEventListener('click',function(ev){ev.stopPropagation();openPdfSource('reference',ref.key);});
         actions.appendChild(openBtn);
-      }else{
-        var upLbl=el('label','cit-upload-box','上传缺失 PDF ');
-        var inp=el('input');inp.type='file';inp.accept='.pdf,application/pdf';
+      }else if(needsRefPdfUpload(ref)){
+        var inp=el('input','cit-file-hidden');inp.type='file';inp.accept='.pdf,application/pdf';inp.tabIndex=-1;inp.setAttribute('aria-hidden','true');
         inp.addEventListener('click',function(ev){ev.stopPropagation();});
         inp.addEventListener('change',function(ev){ev.stopPropagation();if(inp.files&&inp.files[0])uploadRefPdf(ref.key,inp.files[0]);});
-        upLbl.appendChild(inp);actions.appendChild(upLbl);
+        var upBtn=el('button','btn-ghost cit-upload-btn','上传 PDF');upBtn.type='button';
+        upBtn.addEventListener('click',function(ev){ev.stopPropagation();inp.click();});
+        actions.appendChild(upBtn);actions.appendChild(inp);
       }
       card.appendChild(actions);ui.list.appendChild(card);
     });
   }
-  function renderPdfCanvasPane(host,artifactUrl,targetPage,bboxes){
+  function paintBoxes(layer,list){
+    var first=null;
+    list.forEach(function(b){
+      var ov=el('div','cit-bbox-box');
+      ov.style.left=(b[0]*100)+'%';ov.style.top=(b[1]*100)+'%';
+      ov.style.width=((b[2]-b[0])*100)+'%';ov.style.height=((b[3]-b[1])*100)+'%';
+      layer.appendChild(ov);if(!first)first=ov;
+    });
+    return first;
+  }
+  function renderPdfCanvasPane(host,artifactUrl,targetPage,activeClaim,onLoaded){
     var seq=++pdfRenderSeq;
     var wrap=el('div','cit-pdf-scroll');
     wrap.appendChild(el('div','cit-meta','正在离线加载 PDF…'));
@@ -291,13 +311,20 @@ export const CITATIONS_UI_HELPERS_JS = `
       return lib.getDocument({url:artifactUrl,withCredentials:true}).promise;
     }).then(function(doc){
       if(seq!==pdfRenderSeq)return;
-      var scale=Math.max(0.8,Math.min(2.2,fontSize/11));
+      var scale=Math.max(0.75,Math.min(2.2,(zoomPct||100)/85));
       var totalPages=doc.numPages||1;
+      if(typeof onLoaded==='function')onLoaded(totalPages);
       var WIN=20,MAX_PIXELS=36000000;
       var clampedTarget=Math.max(1,Math.min(totalPages,Number(targetPage)||1));
       var renderWindow=function(focusPage){
         if(seq!==pdfRenderSeq)return;
         wrap.textContent='';
+        if(activeClaim){
+          var strip=el('div','cit-evidence-strip');
+          var refTag=activeClaim.citationKey?formatRefNum(activeClaim.citationKey)+' · ':'';
+          strip.textContent=refTag+verdictLabel(activeClaim.verdict)+'：'+(activeClaim.evidenceQuote||activeClaim.snippet||activeClaim.claimText);
+          wrap.appendChild(strip);
+        }
         var startPage=Math.max(1,Math.min(focusPage-2,Math.max(1,totalPages-WIN+1)));
         var endPage=Math.min(totalPages,startPage+WIN-1);
         if(totalPages>WIN){
@@ -321,7 +348,7 @@ export const CITATIONS_UI_HELPERS_JS = `
           var holder=el('div','cit-pdf-page');holder.dataset.page=String(sp);
           slots[sp]=holder;wrap.appendChild(holder);
         }
-        var pixelsUsed=0;
+        var pixelsUsed=0,scrolledToHit=false;
         var renderAt=function(idx){
           if(seq!==pdfRenderSeq||idx>=order.length)return;
           var pNum=order[idx];
@@ -335,17 +362,20 @@ export const CITATIONS_UI_HELPERS_JS = `
             var canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;
             box.appendChild(canvas);
             var layer=el('div','cit-bbox-layer');
-            (bboxes||[]).forEach(function(b){
-              if(b&&(!b.page||b.page===pNum)&&Array.isArray(b.box)&&b.box.length===4){
-                var ov=el('div','cit-bbox-box');
-                ov.style.left=(b.box[0]*100)+'%';ov.style.top=(b.box[1]*100)+'%';
-                ov.style.width=((b.box[2]-b.box[0])*100)+'%';ov.style.height=((b.box[3]-b.box[1])*100)+'%';
-                layer.appendChild(ov);
-              }
-            });
+            var explicit=((activeClaim&&activeClaim.bboxes)||[]).filter(function(b){
+              return b&&(!b.page||b.page===pNum)&&Array.isArray(b.box)&&b.box.length===4;
+            }).map(function(b){return b.box;});
+            var firstHit=paintBoxes(layer,explicit);
             box.appendChild(layer);
-            page.render({canvasContext:canvas.getContext('2d'),viewport:vp}).promise.then(function(){
-              if(pNum===focusPage&&typeof box.scrollIntoView==='function')box.scrollIntoView({block:'center',behavior:'smooth'});
+            var textDone=(!explicit.length&&activeClaim&&typeof page.getTextContent==='function')
+              ?page.getTextContent().then(function(tc){
+                if(seq!==pdfRenderSeq)return;
+                var hit=paintBoxes(layer,findPdfClaimBoxes(tc&&tc.items,vp,activeClaim));
+                if(hit&&!scrolledToHit){scrolledToHit=true;if(typeof hit.scrollIntoView==='function')hit.scrollIntoView({block:'center',behavior:'smooth'});}
+              }).catch(function(){}):Promise.resolve();
+            Promise.all([page.render({canvasContext:canvas.getContext('2d'),viewport:vp}).promise,textDone]).then(function(){
+              if(firstHit&&!scrolledToHit){scrolledToHit=true;if(typeof firstHit.scrollIntoView==='function')firstHit.scrollIntoView({block:'center',behavior:'smooth'});}
+              else if(pNum===focusPage&&!scrolledToHit&&typeof box.scrollIntoView==='function')box.scrollIntoView({block:'center',behavior:'smooth'});
               renderAt(idx+1);
             });
           });
