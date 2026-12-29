@@ -87,4 +87,5 @@ export const AGENT_DIR_ENTRIES: readonly (readonly [string, string, string, Stor
 		"nsh-host/biocontext-registry",
 		"private",
 	],
+	["agent-upstream-checks", "drone/cache/upstream-checks.json", "plugins/upstream-tracker", "private"],
 ];
