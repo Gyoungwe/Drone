@@ -16,8 +16,10 @@ import {
 } from "./mcp-lazy-matching";
 import type { ExtensionAPI, ExtensionContext } from "./sdk";
 
+const realpathNative = realpathSync.native ?? realpathSync;
+
 function makeTempSlotTree() {
-	const root = mkdtempSync(join(tmpdir(), "drone-hotslot-sec-"));
+	const root = realpathNative(mkdtempSync(join(tmpdir(), "drone-hotslot-sec-")));
 	const hotSlotsDir = join(root, "hot-slots");
 	const slotDir = join(hotSlotsDir, "slots", "0.46.0-seq10-aa");
 	const siblingSlotDir = join(hotSlotsDir, "slots", "0.46.0-seq10-aa-evil");
@@ -147,7 +149,7 @@ describe("hot-slot-skill-path Windows, concurrency, and MCP failed transition", 
 				},
 			});
 			expect(aliasDir).toBe(join(hotSlotsDir, "current"));
-			expect(realpathSync(capturedTarget)).toBe(realpathSync(slotDir));
+			expect(realpathNative(capturedTarget)).toBe(realpathNative(slotDir));
 
 			// Verify case-insensitive / whitespace / amazon-bedrock matching without affecting Anthropic/OpenAI
 			expect(isCollapseSystemMessagesModel({ api: " GOOGLE-INTERACTIONS " })).toBe(true);
