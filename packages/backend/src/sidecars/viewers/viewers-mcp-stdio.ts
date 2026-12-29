@@ -42,11 +42,26 @@ export function createSupervisorBridgeInvoker(
 	const pluginKey = opts.viewer === "citations" ? "builtin:literature" : "builtin:compute";
 	return async (action, payload) => {
 		const openArgs = { pluginKey, viewId: opts.viewer, cwd: opts.cwd, sessionId: opts.sessionId };
-		const { instanceId } = await sup.open(openArgs);
+		const opened = await sup.open(openArgs);
 		const expectedRevision =
-			typeof payload.expectedRevision === "number" ? payload.expectedRevision : undefined;
-		const r = await sup.action({ instanceId, action, payload, expectedRevision });
-		return mkRes(r.ok, r.ok ? r.data : { error: r.error ?? "Action failed" }, r.error);
+			typeof payload.expectedRevision === "number"
+				? payload.expectedRevision
+				: typeof payload.revision === "number"
+					? payload.revision
+					: undefined;
+		const r = await sup.action({ instanceId: opened.instanceId, action, payload, expectedRevision });
+		const data =
+			r.ok && r.data && typeof r.data === "object" && !Array.isArray(r.data)
+				? {
+						...(r.data as Rec),
+						instanceId: opened.instanceId,
+						panelKey: opened.panelKey,
+						...(opened.url ? { url: opened.url } : {}),
+					}
+				: r.ok
+					? r.data
+					: { error: r.error ?? "Action failed" };
+		return mkRes(r.ok, data, r.error);
 	};
 }
 export function createLoopbackProxyInvoker(cfg: ProxyCfg): ViewerBridgeInvoker {

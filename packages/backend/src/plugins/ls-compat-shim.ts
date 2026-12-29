@@ -19,7 +19,7 @@ const STATIC_RPC: Readonly<Record<string, unknown>> = {
 };
 export type LsCompatCompleter = (
 	prompt: string,
-	opts: { readonly model: string; readonly signal: AbortSignal },
+	opts: { readonly model: string; readonly signal: AbortSignal; readonly sessionId?: string },
 ) => Promise<string>;
 export interface LsCompatShimOptions {
 	readonly completePrompt: LsCompatCompleter;
@@ -124,6 +124,8 @@ async function handleRequest(rt: ShimRuntime, req: IncomingMessage, res: ServerR
 	const method = path.startsWith(SERVICE_PREFIX) ? path.slice(SERVICE_PREFIX.length) : "";
 	if (method !== "GetModelResponse" && !Object.hasOwn(STATIC_RPC, method))
 		return sendJson(res, 404, { error: "Unknown RPC method" });
+	if (method === "GetModelResponse" && rt.inFlight >= rt.maxConcurrent)
+		return sendJson(res, 429, { error: "Too many concurrent requests" });
 	const parsed = await readJsonBody(req, rt.maxBodyBytes);
 	if (!parsed.ok) {
 		if (parsed.status === 413) req.pause();

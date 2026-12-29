@@ -2,6 +2,8 @@ import { createLogger } from "../log";
 import { applyManagedEnvHintSection } from "../plugins/managed-env-hint";
 import { TRUSTED_PROVIDER_POLICIES } from "../plugins/provider-registry";
 import {
+	attachSessionLsCompatShim,
+	disposeSessionLsCompatShim,
 	getHostPluginSecurityContext,
 	resolveSessionSkillEnvSync,
 	type SessionSkillEnvResult,
@@ -58,6 +60,52 @@ export function childSessionHasBash(
 	return sessionTools.some(isBashToolName);
 }
 
+function buildPluginBashSpawnHook(
+	agentDir: string,
+	sessionCwd: string,
+	upstreamHook: BashToolOpts["spawnHook"],
+	resolveSessionId: (envSessionId: string | undefined) => string | undefined,
+): NonNullable<BashToolOpts["spawnHook"]> {
+	return (ctx) => {
+		const baseCtx = upstreamHook ? upstreamHook(ctx) : ctx;
+		const sanitized = stripHijackEnv(baseCtx.env);
+		const securityCtx = getHostPluginSecurityContext(agentDir);
+		const managedKeys = new Set<string>(LS_COMPAT_ENV_KEYS);
+		let grantReadFailed = false;
+		try {
+			for (const g of securityCtx?.grantService.listGrants().grants ?? []) {
+				if (g.consumerKind !== "plugin") continue;
+				for (const key of g.envKeys ?? []) managedKeys.add(key.toUpperCase());
+			}
+		} catch {
+			grantReadFailed = true;
+		}
+		let resolved: SessionSkillEnvResult | undefined;
+		try {
+			resolved = resolveSessionSkillEnvSync(
+				agentDir,
+				sessionCwd,
+				undefined,
+				resolveSessionId(baseCtx.env.PI_SESSION_ID),
+			);
+		} catch (err) {
+			grantReadFailed = true;
+			log.warn("failed to resolve plugin skill env; skipping secret injection", {
+				cwd: sessionCwd,
+				error: String(err),
+			});
+		}
+		if (grantReadFailed) {
+			for (const k of STATIC_PROVIDER_ENV_KEYS) managedKeys.add(k);
+		}
+		for (const k of Object.keys(resolved?.env ?? {})) managedKeys.add(k.toUpperCase());
+		for (const existingKey of Object.keys(sanitized)) {
+			if (managedKeys.has(existingKey.toUpperCase())) delete sanitized[existingKey];
+		}
+		return { ...baseCtx, env: resolved?.injectedCount ? { ...sanitized, ...resolved.env } : sanitized };
+	};
+}
+
 /**
  * Builds a custom `bash` tool whose `spawnHook` composes any upstream `spawnHook`,
  * strips startup-hijack env vars, and injects active plugin skill secrets for `(agentDir, sessionCwd)`.
@@ -69,46 +117,38 @@ export function createPluginSkillBashTool(
 	bashOpts?: PluginBashOptions,
 ): ToolDefinition | undefined {
 	if (!getHostPluginSecurityContext(agentDir)) return undefined;
-	const upstreamHook = bashOpts?.spawnHook;
-	return createBashToolDefinition(sessionCwd, {
+	let fallbackSessionId: string | undefined;
+	const baseTool = createBashToolDefinition(sessionCwd, {
 		...(bashOpts?.commandPrefix ? { commandPrefix: bashOpts.commandPrefix } : {}),
 		...(bashOpts?.shellPath ? { shellPath: bashOpts.shellPath } : {}),
 		...(bashOpts?.operations ? { operations: bashOpts.operations } : {}),
-		spawnHook: (ctx) => {
-			const baseCtx = upstreamHook ? upstreamHook(ctx) : ctx;
-			const sanitized = stripHijackEnv(baseCtx.env);
-			const securityCtx = getHostPluginSecurityContext(agentDir);
-			const managedKeys = new Set<string>(LS_COMPAT_ENV_KEYS);
-			let grantReadFailed = false;
-			try {
-				for (const g of securityCtx?.grantService.listGrants().grants ?? []) {
-					if (g.consumerKind !== "plugin") continue;
-					for (const key of g.envKeys ?? []) managedKeys.add(key.toUpperCase());
-				}
-			} catch {
-				grantReadFailed = true;
-			}
-			let resolved: SessionSkillEnvResult | undefined;
-			const sessionId = bashOpts?.getSessionId?.() ?? baseCtx.env.PI_SESSION_ID;
-			try {
-				resolved = resolveSessionSkillEnvSync(agentDir, sessionCwd, undefined, sessionId);
-			} catch (err) {
-				grantReadFailed = true;
-				log.warn("failed to resolve plugin skill env; skipping secret injection", {
-					cwd: sessionCwd,
-					error: String(err),
-				});
-			}
-			if (grantReadFailed) {
-				for (const k of STATIC_PROVIDER_ENV_KEYS) managedKeys.add(k);
-			}
-			for (const k of Object.keys(resolved?.env ?? {})) managedKeys.add(k.toUpperCase());
-			for (const existingKey of Object.keys(sanitized)) {
-				if (managedKeys.has(existingKey.toUpperCase())) delete sanitized[existingKey];
-			}
-			return { ...baseCtx, env: resolved?.injectedCount ? { ...sanitized, ...resolved.env } : sanitized };
-		},
+		spawnHook: buildPluginBashSpawnHook(
+			agentDir,
+			sessionCwd,
+			bashOpts?.spawnHook,
+			(envSid) => bashOpts?.getSessionId?.() ?? envSid ?? fallbackSessionId,
+		),
 	}) as unknown as ToolDefinition;
+
+	return {
+		...baseTool,
+		execute: async (toolCallId, params, signal, onUpdate, ctx) => {
+			const sessionId = bashOpts?.getSessionId?.() ?? ctx?.sessionManager?.getSessionId?.();
+			if (sessionId) {
+				fallbackSessionId = sessionId;
+				try {
+					await attachSessionLsCompatShim(agentDir, sessionCwd, { sessionId });
+				} catch (err) {
+					log.warn("failed to lazily attach ls-compat-shim before bash turn", {
+						cwd: sessionCwd,
+						sessionId,
+						error: String(err),
+					});
+				}
+			}
+			return baseTool.execute(toolCallId, params, signal, onUpdate, ctx);
+		},
+	};
 }
 
 /**
@@ -131,6 +171,10 @@ export function createPluginSecurityExtensions(
 					return redactToolResultEvent(event, redactor) as
 						| { content?: typeof event.content; details?: unknown }
 						| undefined;
+				});
+				pi.on("session_shutdown", async (_event, ctx) => {
+					const sessionId = ctx?.sessionManager?.getSessionId?.();
+					if (sessionId) await disposeSessionLsCompatShim(agentDir, sessionId);
 				});
 			},
 		},

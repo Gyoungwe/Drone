@@ -159,7 +159,7 @@ export async function attachSessionLsCompatShim(
 			agentKey: resolve(agentDir),
 			conversationId: sessionId,
 			shimPromise: startLsCompatShim({
-				completePrompt,
+				completePrompt: (prompt, opts) => completePrompt(prompt, { ...opts, sessionId }),
 				...(options.maxConcurrent !== undefined ? { maxConcurrent: options.maxConcurrent } : {}),
 				...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
 			}),

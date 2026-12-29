@@ -43,6 +43,17 @@ function assertSafeAssetName(rawName: string): string {
 	return ALLOWED_PDFJS_ASSETS[rawName] ?? rawName;
 }
 
+const PDFJS_SEMVER_RE = /^(\d+)\.(\d+)(?:\.(\d+))?/u;
+
+/** Strictly enforces `pdfjs-dist >= 4.10` to reject vulnerable 3.x and early 4.0–4.9 builds. */
+export function isSupportedPdfjsVersion(version: string): boolean {
+	const match = PDFJS_SEMVER_RE.exec(version.trim());
+	if (!match) return false;
+	const major = Number.parseInt(match[1] ?? "0", 10);
+	const minor = Number.parseInt(match[2] ?? "0", 10);
+	return major > 4 || (major === 4 && minor >= 10);
+}
+
 async function resolvePdfjsPackageInfo(overrideBuildDir?: string) {
 	if (overrideBuildDir) {
 		return { buildDir: await realpath(resolve(overrideBuildDir)), version: "override" };
@@ -52,9 +63,11 @@ async function resolvePdfjsPackageInfo(overrideBuildDir?: string) {
 	const pkgJsonPath = createRequire(import.meta.url).resolve("pdfjs-dist/package.json");
 	const raw = JSON.parse(await readFile(pkgJsonPath, "utf8")) as { version?: unknown };
 	const version = typeof raw.version === "string" ? raw.version : "unknown";
-	const major = Number.parseInt(version.split(".")[0] ?? "0", 10);
-	if (version === "3.4.120" || !Number.isFinite(major) || major < 4) {
-		throw new NshHostError("SECURITY_ERROR", `Refusing unsafe pdfjs-dist version: ${version}`);
+	if (!isSupportedPdfjsVersion(version)) {
+		throw new NshHostError(
+			"SECURITY_ERROR",
+			`Refusing unsafe pdfjs-dist version (requires >= 4.10): ${version}`,
+		);
 	}
 	const meta = { buildDir: await realpath(join(dirname(pkgJsonPath), "build")), version };
 	pkgMetaCache.set("default", meta);

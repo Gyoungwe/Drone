@@ -2,18 +2,17 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, open, realpath } from "node:fs/promises";
-import type { IncomingMessage, ServerResponse } from "node:http";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { hasControlChar } from "@gyoungwe/drone-contracts";
 import type { PluginViewerKind } from "@gyoungwe/drone-contracts/nsh-protocol";
 import * as sg from "../nsh-host/handlers/settings-guards";
 import { NshHostError } from "../nsh-host/types";
-import { buildSecurityHeaders } from "./asset-policy";
-import { rewriteAndAssertExternalSidecarHtml } from "./html-rewriter";
 import { timingSafeEqualUtf8 } from "./session-ticket";
 import { parseSafeJson } from "./viewers/citations-file-loader";
 
-const [MAX_UP_BYTES, MAX_INFO_BYTES] = [10 * 1024 * 1024, 16 * 1024];
+export { proxyExternalSidecarRequest } from "./external-proxy";
+
+const MAX_INFO_BYTES = 16 * 1024;
 const SAFE_ENV = "PATH,HOME,TMPDIR,TEMP,TMP,NODE_ENV,LANG,LC_ALL".split(",");
 const ALLOWED_CMDS = new Set(["node", "node.exe", "python", "python3", "python.exe", "uv", "uv.exe"]);
 const SAFE_NODE_FLAGS = new Set(["--no-warnings"]);
@@ -22,9 +21,6 @@ const TRUSTED_BIN_PREFIXES =
 	process.platform === "win32"
 		? ["C:\\Program Files", "C:\\Program Files (x86)", "C:\\Windows\\System32", dirname(process.execPath)]
 		: ["/usr/bin", "/usr/local/bin", "/opt/homebrew/bin", "/opt/local/bin", dirname(process.execPath)];
-const STRIP_RAW =
-	"host,cookie,authorization,forwarded,connection,keep-alive,transfer-encoding,content-length,x-drone-csrf,x-drone-instance,x-sidecar-token";
-const STRIP_HDRS = new Set(STRIP_RAW.split(","));
 export type ExternalSidecarServerInfo = {
 	readonly host: "127.0.0.1";
 	readonly port: number;
@@ -227,16 +223,25 @@ export class ExternalSidecarRunner {
 			windowsHide: true,
 		});
 		[this.child, this.exited] = [child, false];
-		let err = "";
+		let [err, spawnErr] = ["", null as Error | null];
+		child.stdout?.resume();
 		child.stderr?.on("data", (c: Buffer) => {
 			err = (err + c.toString("utf8")).slice(-1_024);
+		});
+		child.once("error", (e: Error) => {
+			[spawnErr, this.exited] = [e, true];
 		});
 		child.once("exit", () => {
 			this.exited = true;
 		});
 		try {
 			const [p, ms] = [join(this.dataDir, "server_info.json"), this.reg.startupTimeoutMs ?? 8_000];
-			const info = await this.waitReady(p, env.ANTIGRAVITY_SIDECAR_UI_TOKEN, ms, () => err.trim());
+			const info = await this.waitReady(
+				p,
+				env.ANTIGRAVITY_SIDECAR_UI_TOKEN,
+				ms,
+				() => spawnErr?.message || err.trim(),
+			);
 			this.info = info;
 			return info;
 		} catch (e) {
@@ -302,74 +307,4 @@ export class ExternalSidecarRunner {
 		child.stdout?.destroy();
 		child.stderr?.destroy();
 	}
-}
-
-async function readBoundedResponse(upRes: Response, maxBytes: number): Promise<Buffer> {
-	const cl = Number(upRes.headers.get("content-length"));
-	if (Number.isFinite(cl) && cl > maxBytes)
-		throw new NshHostError("PAYLOAD_TOO_LARGE", "Upstream response >10 MiB");
-	if (!upRes.body) return Buffer.alloc(0);
-	const reader = upRes.body.getReader();
-	const chunks: Buffer[] = [];
-	let total = 0;
-	try {
-		for (;;) {
-			const { done, value } = await reader.read();
-			if (done) return Buffer.concat(chunks, total);
-			total += value.byteLength;
-			if (total > maxBytes) {
-				await reader.cancel().catch(() => undefined);
-				throw new NshHostError("PAYLOAD_TOO_LARGE", "Upstream response >10 MiB");
-			}
-			chunks.push(Buffer.from(value));
-		}
-	} finally {
-		reader.releaseLock();
-	}
-}
-
-export async function proxyExternalSidecarRequest(
-	up: ExternalSidecarServerInfo,
-	req: IncomingMessage,
-	res: ServerResponse,
-	opts: { readonly nonce: string; readonly csrfToken: string; readonly rawBody?: Buffer },
-): Promise<void> {
-	const reqPath = req.url ?? "/";
-	if (
-		!reqPath.startsWith("/") ||
-		reqPath.startsWith("//") ||
-		hasControlChar(reqPath, { includeLineSeparators: true })
-	) {
-		throw new NshHostError("INVALID_PATH", "Invalid upstream request path");
-	}
-	const targetUrl = new URL(reqPath, `http://127.0.0.1:${up.port}`);
-	if (targetUrl.hostname !== "127.0.0.1" || targetUrl.port !== String(up.port)) {
-		throw new NshHostError("FORBIDDEN", "Upstream request target escapes loopback sidecar");
-	}
-	const headers: Record<string, string> = { "x-sidecar-token": up.token };
-	for (const [k, v] of Object.entries(req.headers)) {
-		const l = k.toLowerCase();
-		if (!STRIP_HDRS.has(l) && !l.startsWith("x-forwarded-") && typeof v === "string") headers[l] = v;
-	}
-	const m = (req.method ?? "GET").toUpperCase();
-	const bodyInit =
-		opts.rawBody?.length && m !== "GET" && m !== "HEAD" ? new Uint8Array(opts.rawBody) : undefined;
-	const upRes = await fetch(targetUrl, { method: m, headers, redirect: "manual", body: bodyInit });
-	const body = await readBoundedResponse(upRes, MAX_UP_BYTES);
-	const rawCt = (upRes.headers.get("content-type") ?? "application/octet-stream").trim();
-	const ct = hasControlChar(rawCt, { includeLineSeparators: true }) ? "application/octet-stream" : rawCt;
-	const sec = buildSecurityHeaders({ nonce: opts.nonce });
-	if (/^(?:text\/html|application\/xhtml\+xml)(?:\s*;|$)/iu.test(ct)) {
-		const rw = rewriteAndAssertExternalSidecarHtml(body.toString("utf8"), {
-			nonce: opts.nonce,
-			injectPreload: true,
-		});
-		const hdrs = { ...sec, "Content-Type": "text/html; charset=utf-8", "X-Drone-CSRF": opts.csrfToken };
-		res.writeHead(upRes.status, hdrs);
-		res.end(rw.html);
-		return;
-	}
-	const extra = /^image\/svg\+xml(?:\s*;|$)/iu.test(ct) ? { "Content-Disposition": "attachment" } : {};
-	res.writeHead(upRes.status, { ...sec, "Content-Type": ct, ...extra });
-	res.end(body);
 }

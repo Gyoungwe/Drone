@@ -3,7 +3,15 @@ import type { StructuredReviewPayload } from "../preload-bridge";
 import { resolveSafeArtifactDirSync } from "./citations-file-loader";
 import * as dl from "./dataset-file-loader";
 import { buildDatasetLivePipeline, type DatasetLiveSummary } from "./dataset-live-pipeline";
-import { buildSafeXlsx } from "./dataset-xlsx-export";
+import {
+	type BuildSafeCsvResult,
+	type BuildSafeXlsxResult,
+	buildSafeCsvWithMeta,
+	buildSafeXlsx,
+	buildSafeXlsxWithMeta,
+	type DatasetExportLimits,
+	MAX_DATASET_EXPORT_COLUMNS,
+} from "./dataset-xlsx-export";
 import * as vs from "./viewer-state";
 
 type OptStr<K extends string> = Readonly<Partial<Record<K, string>>>;
@@ -142,9 +150,14 @@ function normCols(
 		const [ck, cv] = [s(k, 128), s(v, 128)];
 		if (ck && cv && !isPrototypeKey(ck)) columnLabels[ck] = cv;
 	}
-	for (const r of rows)
-		for (const k of Object.keys(r.values)) if (!isPrototypeKey(k) && !columns.includes(k)) columns.push(k);
-	return { columns, columnLabels };
+	for (const r of rows) {
+		for (const k of Object.keys(r.values)) {
+			if (columns.length >= MAX_DATASET_EXPORT_COLUMNS) break;
+			if (!isPrototypeKey(k) && !columns.includes(k)) columns.push(k);
+		}
+		if (columns.length >= MAX_DATASET_EXPORT_COLUMNS) break;
+	}
+	return { columns: columns.slice(0, MAX_DATASET_EXPORT_COLUMNS), columnLabels };
 }
 function mergeView(
 	cur: DatasetViewConfig,
@@ -315,9 +328,24 @@ export class CuratedDatasetViewerEngine {
 		const base = { runId: st.runId, status: st.status, completed: st.completed, total: st.total };
 		return { ...base, message: st.message, revision: this.revision, live };
 	}
-	exportCsv(): string {
+	exportCsvWithMeta(limits?: DatasetExportLimits): BuildSafeCsvResult {
+		const columns = dl.resolveVisibleColumns(this.st.columns, this.st.view);
 		const rows = dl.applyDatasetView(this.st.rows, this.st.view).map((r) => r.values);
-		return vs.buildSafeCsv(dl.resolveVisibleColumns(this.st.columns, this.st.view), rows);
+		return buildSafeCsvWithMeta({ columns, rows, ...limits });
+	}
+	exportCsv(): string {
+		return this.exportCsvWithMeta().csv;
+	}
+	exportXlsxWithMeta(limits?: DatasetExportLimits): BuildSafeXlsxResult {
+		const columns = dl.resolveVisibleColumns(this.st.columns, this.st.view);
+		const rows = dl.applyDatasetView(this.st.rows, this.st.view).map((r) => r.values);
+		return buildSafeXlsxWithMeta({
+			columns,
+			columnLabels: this.st.columnLabels,
+			rows,
+			sheetName: this.st.title,
+			...limits,
+		});
 	}
 	exportXlsx(): Buffer {
 		const columns = dl.resolveVisibleColumns(this.st.columns, this.st.view);

@@ -25,11 +25,18 @@ export function extractMcpToolNamespace(toolName: string): string | undefined {
 	return match?.[1]?.toLowerCase();
 }
 
+const VIEWER_SERVER_EXTRA_ALIASES: Readonly<Record<string, readonly string[]>> = {
+	scientific_literature_citations_viewer_mcp: ["citations_viewer_mcp", "citations_viewer"],
+	scientific_literature_dataset_viewer: ["dataset_viewer", "curated_dataset_viewer"],
+};
+
 function serverAliases(name: string): string[] {
 	const ns = normalizeMcpNamespace(name);
 	if (!ns) return [];
 	const aliases = [ns];
 	if (ns.endsWith("_mcp") && ns.length > 6) aliases.push(ns.slice(0, -4));
+	const extra = VIEWER_SERVER_EXTRA_ALIASES[ns];
+	if (extra) aliases.push(...extra);
 	return aliases;
 }
 
