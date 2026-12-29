@@ -217,6 +217,7 @@ function executeInspectCatalog(
 	nshCtx: NshHostContext,
 	input: Record<string, unknown>,
 	deps: CapabilityAcquireBridgeDeps,
+	session: CapabilityAcquireSessionInfo,
 ): HostResponse {
 	const kinds = Array.isArray(input.kinds)
 		? input.kinds.filter(
@@ -225,11 +226,15 @@ function executeInspectCatalog(
 			)
 		: undefined;
 	const limit = typeof input.limit === "number" ? Math.min(25, Math.max(1, Math.trunc(input.limit))) : 10;
+	const isTrusted = deps.projectTrusted
+		? deps.projectTrusted(nshCtx.defaultCwd) === true
+		: session.projectTrusted === true;
 	const data = inspectResourceCatalog(deps.agentDir, nshCtx.defaultCwd, {
 		query: str(input.query),
 		domain: str(input.domain),
 		...(kinds?.length ? { kinds } : {}),
 		limit,
+		projectTrusted: isTrusted,
 	});
 	return { ok: true, data };
 }
@@ -240,6 +245,7 @@ async function executePropose(
 	deps: CapabilityAcquireBridgeDeps,
 	session: CapabilityAcquireSessionInfo,
 	proposalState: ResourceProposalSessionState,
+	signal?: AbortSignal,
 ): Promise<HostResponse> {
 	const isTrusted = deps.projectTrusted
 		? deps.projectTrusted(nshCtx.defaultCwd) === true
@@ -252,6 +258,7 @@ async function executePropose(
 			projectTrusted: isTrusted,
 			nshCtx,
 			confirm: deps.confirm,
+			...(signal ? { signal } : {}),
 			reloadResourceLoader: deps.reloadResourceLoader,
 			reloadMcpSessions: deps.reloadMcpSessions,
 			getLoadedSkills: deps.getLoadedSkills,
@@ -272,13 +279,14 @@ async function executeAction(
 	deps: CapabilityAcquireBridgeDeps,
 	session: CapabilityAcquireSessionInfo,
 	proposalState: ResourceProposalSessionState,
+	signal?: AbortSignal,
 ): Promise<HostResponse> {
 	let reloadFailure: string | undefined;
 	const nshCtx = buildNshContext(deps, session, (reason) => {
 		reloadFailure = reason;
 	});
-	if (action === "inspect_catalog") return executeInspectCatalog(nshCtx, input, deps);
-	if (action === "propose") return executePropose(nshCtx, input, deps, session, proposalState);
+	if (action === "inspect_catalog") return executeInspectCatalog(nshCtx, input, deps, session);
+	if (action === "propose") return executePropose(nshCtx, input, deps, session, proposalState, signal);
 	if (action === "search") {
 		const query = str(input.query) ?? "";
 		if (!query) return { ok: false, error: "search requires a non-empty query" };
@@ -327,7 +335,8 @@ export function attachCapabilityAcquireBridge(
 			p.input && typeof p.input === "object" && !Array.isArray(p.input)
 				? (p.input as Record<string, unknown>)
 				: {};
-		void executeAction(p.action, input, deps, session, proposalState)
+		const signal = p.signal instanceof AbortSignal ? p.signal : undefined;
+		void executeAction(p.action, input, deps, session, proposalState, signal)
 			.then(reply)
 			.catch((error) => reply({ ok: false, error: sanitizeError(error) }));
 	});

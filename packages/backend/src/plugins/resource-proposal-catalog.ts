@@ -30,6 +30,7 @@ export interface InspectCatalogInput {
 	readonly domain?: string;
 	readonly kinds?: readonly CatalogInspectKind[];
 	readonly limit?: number;
+	readonly projectTrusted?: boolean;
 }
 export interface CatalogCandidate {
 	readonly proposalTargetId: string;
@@ -142,8 +143,9 @@ function collectSkills(
 	rt: BioContextRuntimeAvailability,
 	q: string,
 	kws: readonly string[],
+	projectTrusted: boolean,
 ): CatalogCandidate[] {
-	const installed = scanInstalledSkillsSync(agentDir, cwd);
+	const installed = scanInstalledSkillsSync(agentDir, cwd, projectTrusted);
 	const out: CatalogCandidate[] = [];
 	for (const source of PRIMARY_SKILL_SOURCES) {
 		for (const item of getOfflineCuratedItems(source)) {
@@ -268,7 +270,7 @@ export function inspectResourceCatalog(agentDir: string, cwd: string, input: Ins
 	const installed = new Map(registry.plugins.map((p) => [p.pluginKey, p]));
 	const candidates: CatalogCandidate[] = [
 		...(kinds.has("pack") ? collectPacks(installed, cwd, rt, q, kws) : []),
-		...(kinds.has("skill") ? collectSkills(agentDir, cwd, rt, q, kws) : []),
+		...(kinds.has("skill") ? collectSkills(agentDir, cwd, rt, q, kws, input.projectTrusted === true) : []),
 		...(kinds.has("mcp") ? collectMcps(agentDir, rt, q, kws) : []),
 		...(kinds.has("update") ? collectUpdates(agentDir, registry.plugins, q, kws) : []),
 		...(kinds.has("redundancy") ? collectRedundancy(agentDir, q, kws) : []),

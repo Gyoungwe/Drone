@@ -95,10 +95,16 @@ async function readNoFollow(filePath: string, maxRead: number, maxSize = maxRead
 	}
 }
 
-async function countSubdirs(dir: string, marker: string, skip?: (n: string) => boolean): Promise<number> {
+async function countSubdirs(
+	realParent: string,
+	subName: string,
+	marker: string,
+	skip?: (n: string) => boolean,
+): Promise<number> {
+	const dir = join(realParent, subName);
 	const st = lstatSync(dir, { throwIfNoEntry: false });
 	if (!st || st.isSymbolicLink() || !st.isDirectory()) return 0;
-	const realDir = safeRealpath(dir);
+	const realDir = isDirectRealChild(dir, realParent, subName);
 	if (!realDir) return 0;
 	let count = 0;
 	for (const e of await readdir(realDir, { withFileTypes: true }).catch(() => [])) {
@@ -167,13 +173,17 @@ async function inspectPluginDir(
 	if (!realDir) return null;
 	const doc = parseJsonRecord(await readNoFollow(join(realDir, "plugin.json"), MAX_MANIFEST_BYTES));
 	if (!doc) return null;
-	const name = cleanText(doc.name, entryName, 128);
+	const rawName = cleanText(doc.name, entryName, 128);
+	const name =
+		!rawName || rawName.includes("/") || rawName.includes("\\") || rawName.includes("..")
+			? entryName
+			: rawName;
 	if (isPrototypeKey(name.toLowerCase())) return null;
 	const [license, skillCount, mcpCount, sidecarCount] = await Promise.all([
 		detectLocalLicense(realDir, doc.license),
-		countSubdirs(join(realDir, "skills"), "SKILL.md", isIsolatedCredentialSkill),
+		countSubdirs(realDir, "skills", "SKILL.md", isIsolatedCredentialSkill),
 		countMcpEntries(realDir),
-		countSubdirs(join(realDir, "sidecars"), "sidecar.json"),
+		countSubdirs(realDir, "sidecars", "sidecar.json"),
 	]);
 	return {
 		pluginId: name,

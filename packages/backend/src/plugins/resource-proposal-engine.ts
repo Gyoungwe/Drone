@@ -1,6 +1,10 @@
 import { basename } from "node:path";
 import type { ContextualDecisionEffect, ResourceProposalType } from "@gyoungwe/drone-contracts/nsh-protocol";
-import type { PermissionConfirm, PermissionContextualOutcome } from "@gyoungwe/drone-contracts/permissions";
+import type {
+	PermissionConfirm,
+	PermissionContextualOutcome,
+	PermissionRequestMeta,
+} from "@gyoungwe/drone-contracts/permissions";
 import type { SafeFetchOptions } from "../nsh-host/handlers/skills-fetch";
 import type { NshHostContext } from "../nsh-host/types";
 import { sanitizeApprovalFeedback } from "../permissions/contextual-decision";
@@ -33,12 +37,12 @@ const ALLOWED_APPROVE_EFFECTS: Readonly<Record<ResourceProposalType, ReadonlySet
 		update_upstream: new Set(["resource_update"]),
 		dedup_archive: new Set(["resource_dedup_archive"]),
 	};
-const DEFAULT_APPROVE_EFFECT: Readonly<Record<ResourceProposalType, ContextualDecisionEffect>> = {
-	install_missing: "resource_install_global",
-	enable_existing: "resource_enable_project",
-	update_upstream: "resource_update",
-	dedup_archive: "resource_dedup_archive",
-};
+type ConfirmWithSignal = (
+	title: string,
+	message: string,
+	meta?: PermissionRequestMeta,
+	signal?: AbortSignal,
+) => Promise<boolean>;
 export interface SessionLoaderRef {
 	current?: { reload(): Promise<void>; getSkills(): { skills: readonly { name: string }[] } };
 }
@@ -73,6 +77,7 @@ export interface ResourceProposalEngineDeps {
 	readonly projectTrusted: boolean;
 	readonly nshCtx: NshHostContext;
 	readonly confirm?: PermissionConfirm;
+	readonly signal?: AbortSignal;
 	readonly reloadResourceLoader?: () => Promise<void>;
 	readonly reloadMcpSessions?: (cwd?: string) => Promise<void>;
 	readonly getLoadedSkills?: () => readonly string[];
@@ -137,59 +142,105 @@ export async function executeResourceProposal(
 	const { proposalType, targetId, reason } = parsed;
 
 	// 1. Strict controlled whitelist validation BEFORE quota/UI/disk access.
-	const validated = resolveTrustedProposalTarget(deps.agentDir, deps.cwd, proposalType, targetId);
+	const validated = resolveTrustedProposalTarget(deps.agentDir, deps.cwd, proposalType, targetId, {
+		projectTrusted: deps.projectTrusted,
+	});
 	if (!validated.ok) {
 		return { proposed: false, applied: false, error: validated.code, message: validated.error, targetId };
 	}
+	const { target } = validated;
 
-	// 2. Session mute check: silently return { muted: true } without popping another card.
-	if (sessionState.mutedProposalTargets.has(targetId)) {
-		return { proposed: false, applied: false, muted: true, targetId, proposalType };
+	// 2. Session mute check (canonicalKey blocks case/whitespace/alias/proposalType bypasses).
+	if (sessionState.mutedProposalTargets.has(target.canonicalKey)) {
+		return { proposed: false, applied: false, muted: true, targetId: target.targetId, proposalType };
 	}
 
-	// 3. Per-turn card quota (MAX_PROPOSALS_PER_TURN = 1).
+	// 3. Per-turn card quota (MAX_PROPOSALS_PER_TURN = 1, checked synchronously before any await).
 	if (sessionState.turnProposalCount >= MAX_PROPOSALS_PER_TURN) {
 		return {
 			proposed: false,
 			applied: false,
 			skipped: true,
 			reason: "turn_card_quota_exceeded",
-			targetId,
+			targetId: target.targetId,
 			proposalType,
 		};
 	}
 
-	// 4. Zero silent mutation: if no interactive confirmation UI is available, return advisory only.
+	// 4. Zero silent mutation: if no interactive confirmation UI is available or already aborted, do not mutate.
 	if (!deps.confirm) {
 		return {
 			proposed: false,
 			applied: false,
 			advisoryOnly: true,
-			targetId,
+			targetId: target.targetId,
 			proposalType,
-			resourceProposalContext: validated.target.context,
+			resourceProposalContext: target.context,
 			message: "Interactive approval UI is unavailable; no resource changes were made.",
 		};
 	}
+	if (deps.signal?.aborted) {
+		return {
+			proposed: false,
+			applied: false,
+			cancelled: true,
+			muted: false,
+			targetId: target.targetId,
+			proposalType,
+		};
+	}
 
-	// 5. Dispatch calm inline contextual PermissionRequest (`scenario: "resource_proposal"`).
+	// 5. Synchronous quota reservation + contextual inline PermissionRequest (`scenario: "resource_proposal"`).
 	sessionState.turnProposalCount += 1;
-	let outcome: PermissionContextualOutcome | undefined;
-	const allowed = await deps.confirm(`resource_proposal:${targetId}`, reason, {
-		kind: "other",
-		explicit: true,
-		sessionOnly: true,
-		scenario: "resource_proposal",
-		allowDenyFeedback: true,
-		projectName: basename(deps.cwd) || deps.cwd,
-		resourceProposalContext: validated.target.context,
-		onContextualOutcome: (next) => {
-			outcome = next;
-		},
-	});
+	return await requestAndApplyProposal(target, reason, deps, sessionState);
+}
 
-	if (!allowed || outcome?.effect === "resource_dismiss_session" || outcome?.effect === "deny") {
-		sessionState.mutedProposalTargets.add(targetId);
+async function requestAndApplyProposal(
+	target: Extract<ReturnType<typeof resolveTrustedProposalTarget>, { ok: true }>["target"],
+	reason: string,
+	deps: ResourceProposalEngineDeps,
+	sessionState: ResourceProposalSessionState,
+): Promise<Record<string, unknown>> {
+	const { proposalType, targetId, canonicalKey } = target;
+	let outcome: PermissionContextualOutcome | undefined;
+	let allowed = false;
+	try {
+		const confirmFn = deps.confirm as ConfirmWithSignal;
+		allowed = await confirmFn(
+			`resource_proposal:${targetId}`,
+			reason,
+			{
+				kind: "other",
+				explicit: true,
+				sessionOnly: true,
+				scenario: "resource_proposal",
+				allowDenyFeedback: true,
+				projectName: basename(deps.cwd) || deps.cwd,
+				resourceProposalContext: target.context,
+				onContextualOutcome: (next) => {
+					outcome = next;
+				},
+			},
+			deps.signal,
+		);
+	} catch {
+		return {
+			proposed: true,
+			applied: false,
+			cancelled: true,
+			muted: false,
+			error: "APPROVAL_ERROR",
+			targetId,
+			proposalType,
+		};
+	}
+
+	if (
+		outcome?.effect === "resource_dismiss_session" ||
+		outcome?.effect === "deny" ||
+		outcome?.allowed === false
+	) {
+		sessionState.mutedProposalTargets.add(canonicalKey);
 		return {
 			proposed: true,
 			applied: false,
@@ -197,21 +248,23 @@ export async function executeResourceProposal(
 			muted: true,
 			targetId,
 			proposalType,
-			...(outcome?.feedback ? { feedback: outcome.feedback } : {}),
+			...(outcome.feedback ? { feedback: outcome.feedback } : {}),
 		};
 	}
-
-	const effect = outcome?.effect ?? DEFAULT_APPROVE_EFFECT[proposalType];
-	if (!ALLOWED_APPROVE_EFFECTS[proposalType].has(effect)) {
+	if (!allowed) {
+		return { proposed: true, applied: false, cancelled: true, muted: false, targetId, proposalType };
+	}
+	const effect = outcome?.effect;
+	if (!outcome?.allowed || !effect || !ALLOWED_APPROVE_EFFECTS[proposalType].has(effect)) {
 		return {
 			proposed: true,
 			applied: false,
 			error: "INVALID_APPROVAL_EFFECT",
-			message: `Approval effect "${effect}" is not valid for proposalType "${proposalType}"`,
+			message: `Approval effect "${String(effect ?? "missing")}" is not valid for proposalType "${proposalType}"`,
 			targetId,
 		};
 	}
 
-	const applied = await applyApprovedResourceProposal(validated.target, effect, deps);
+	const applied = await applyApprovedResourceProposal(target, effect, deps);
 	return { proposed: true, ...applied };
 }

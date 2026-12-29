@@ -1,3 +1,4 @@
+import { redactSecrets } from "@gyoungwe/drone-contracts";
 import type { ContextualDecisionEffect, PluginScope } from "@gyoungwe/drone-contracts/nsh-protocol";
 import { installCatalogConnector } from "../nsh-host/handlers/connectors-catalog-install";
 import { resolvePluginSource } from "../nsh-host/handlers/plugins-source";
@@ -14,8 +15,9 @@ import { type McpJsonTarget, trustedProjectMcpTarget, updateMcpJson } from "../s
 import type { GrantService } from "./grant-service";
 import { computePreviewDigest, PluginInstallTransactionManager } from "./install-transaction";
 import { archiveRedundant } from "./redundancy-archive";
-import type { ResolvedProposalTarget } from "./resource-proposal-whitelist";
+import { type ResolvedProposalTarget, resolveTrustedProposalTarget } from "./resource-proposal-whitelist";
 import type { ScienceArchiveFetcher, ScienceSkillFetcher } from "./science-fetch";
+import { getHostPluginSecurityContext } from "./session-skill-env";
 
 export interface ApplyProposalDeps {
 	readonly agentDir: string;
@@ -32,15 +34,57 @@ export interface ApplyProposalDeps {
 	readonly scienceArchiveFetcher?: ScienceArchiveFetcher;
 }
 
-export interface AppliedProposalResult {
-	readonly applied: true;
-	readonly targetId: string;
-	readonly proposalType: ResolvedProposalTarget["proposalType"];
-	readonly scope: PluginScope;
-	readonly reloaded: boolean;
-	readonly readyTools: readonly string[];
-	readonly readySkills: readonly string[];
-	readonly receipt: Record<string, unknown>;
+export type AppliedProposalResult =
+	| {
+			readonly applied: true;
+			readonly targetId: string;
+			readonly proposalType: ResolvedProposalTarget["proposalType"];
+			readonly scope: PluginScope;
+			readonly reloaded: boolean;
+			readonly reloadError?: string;
+			readonly readyTools: readonly string[];
+			readonly readySkills: readonly string[];
+			readonly receipt: Record<string, unknown>;
+	  }
+	| {
+			readonly applied: false;
+			readonly error: "UNTRUSTED_PROPOSAL_TARGET";
+			readonly message: string;
+			readonly targetId: string;
+			readonly proposalType: ResolvedProposalTarget["proposalType"];
+	  };
+
+function sanitizeReloadError(err: unknown): string {
+	return redactSecrets(err instanceof Error ? err.message : String(err), undefined, "[redacted]", {
+		highEntropy: false,
+	}).slice(0, 200);
+}
+
+function targetFingerprintMatches(a: ResolvedProposalTarget, b: ResolvedProposalTarget): boolean {
+	if (a.kind !== b.kind || a.canonicalKey !== b.canonicalKey || a.proposalType !== b.proposalType) {
+		return false;
+	}
+	if (a.kind === "mcp" && b.kind === "mcp") {
+		return (
+			a.item.transport === b.item.transport &&
+			a.item.url === b.item.url &&
+			a.item.command === b.item.command &&
+			JSON.stringify(a.item.args ?? []) === JSON.stringify(b.item.args ?? [])
+		);
+	}
+	if (
+		(a.kind === "update_plugin" && b.kind === "update_plugin") ||
+		(a.kind === "update_skill" && b.kind === "update_skill")
+	) {
+		return a.latestCommit === b.latestCommit;
+	}
+	if (a.kind === "dedup" && b.kind === "dedup") {
+		return a.item.id === b.item.id && a.item.relativePath === b.item.relativePath;
+	}
+	if (a.kind === "skill" && b.kind === "skill") {
+		return a.source.id === b.source.id && a.item.installSpec === b.item.installSpec;
+	}
+	return true;
 }
 
 function assertProjectTrusted(deps: ApplyProposalDeps, scope: PluginScope): void {
@@ -171,8 +215,9 @@ async function applyUpdatePlugin(
 		installId: target.record.installId,
 		...(resolved.upstream ? { upstream: resolved.upstream } : {}),
 	});
+	const grantService = deps.grantService ?? getHostPluginSecurityContext(deps.agentDir)?.grantService;
 	const driftedGrantsFrozen = await freezeDriftedGrantsOnUpdate(
-		deps.grantService,
+		grantService,
 		res.record.pluginKey,
 		res.record.installId,
 		target.record.manifest,
@@ -188,61 +233,104 @@ async function applyUpdatePlugin(
 	};
 }
 
-/** Executes the approved mutation atomically and immediately triggers Pi-native same-turn hot-reload. */
-export async function applyApprovedResourceProposal(
-	target: ResolvedProposalTarget,
-	effect: ContextualDecisionEffect,
+async function runSameTurnHotReload(
 	deps: ApplyProposalDeps,
-): Promise<AppliedProposalResult> {
-	const scope: PluginScope =
-		effect === "resource_install_project" || effect === "resource_enable_project" ? "project" : "global";
-	let receipt: Record<string, unknown>;
-	if (target.kind === "pack") {
-		receipt = await applyPack(target, scope, deps);
-	} else if (target.kind === "skill") {
+	reloadCwd: string | undefined,
+): Promise<{ readonly reloaded: boolean; readonly reloadError?: string }> {
+	const errors: string[] = [];
+	let attempted = false;
+	if (deps.reloadResourceLoader) {
+		attempted = true;
+		try {
+			await deps.reloadResourceLoader();
+		} catch (err) {
+			errors.push(`resourceLoader: ${sanitizeReloadError(err)}`);
+		}
+	}
+	if (deps.reloadMcpSessions) {
+		attempted = true;
+		try {
+			await deps.reloadMcpSessions(reloadCwd);
+		} catch (err) {
+			errors.push(`mcpSessions: ${sanitizeReloadError(err)}`);
+		}
+	}
+	if (!attempted) return { reloaded: false };
+	return errors.length > 0 ? { reloaded: false, reloadError: errors.join("; ") } : { reloaded: true };
+}
+
+async function executeVerifiedMutation(
+	verified: ResolvedProposalTarget,
+	scope: PluginScope,
+	deps: ApplyProposalDeps,
+): Promise<Record<string, unknown>> {
+	if (verified.kind === "pack") return applyPack(verified, scope, deps);
+	if (verified.kind === "skill") {
 		assertProjectTrusted(deps, scope);
 		const res = await createSkillInstaller(deps.nshCtx, deps.fetchOpts).installSkill({
-			source: target.item.installSpec,
-			slug: target.item.slug,
+			source: verified.item.installSpec,
+			slug: verified.item.slug,
 			scope,
 			...(scope === "project" ? { projectCwd: deps.cwd } : {}),
 			overwrite: false,
 			previewOnly: false,
 		});
-		receipt = { action: "skills.install", slug: res.slug, scope };
-	} else if (target.kind === "mcp") {
-		receipt = await applyMcp(target, scope, deps);
-	} else if (target.kind === "update_plugin") {
-		receipt = await applyUpdatePlugin(target, deps);
-	} else if (target.kind === "update_skill") {
+		return { action: "skills.install", slug: res.slug, scope };
+	}
+	if (verified.kind === "mcp") return applyMcp(verified, scope, deps);
+	if (verified.kind === "update_plugin") return applyUpdatePlugin(verified, deps);
+	if (verified.kind === "update_skill") {
 		const updater = createSkillRepoUpdater(deps.nshCtx, deps.fetchOpts);
-		const res = (await updater["skills.update"]?.({ ids: [target.slug], previewOnly: false })) as Record<
-			string,
-			unknown
-		>;
-		receipt = { action: "skills.update", slug: target.slug, ...res };
-	} else {
-		const archived = await archiveRedundant(deps.agentDir, [target.item.id]);
-		receipt = {
-			action: "skills.archiveRedundant",
-			archiveId: archived.archiveId,
-			archived: archived.archived,
+		const res = (await updater["skills.update"]?.({
+			ids: [verified.slug],
+			targetCommit: verified.latestCommit,
+			previewOnly: false,
+		})) as Record<string, unknown>;
+		return { action: "skills.update", slug: verified.slug, ...res };
+	}
+	const archived = await archiveRedundant(deps.agentDir, [verified.item.id]);
+	return { action: "skills.archiveRedundant", archiveId: archived.archiveId, archived: archived.archived };
+}
+
+/** Executes the approved mutation atomically after re-validating whitelist & TOCTOU invariants, then triggers Pi-native same-turn hot-reload. */
+export async function applyApprovedResourceProposal(
+	target: ResolvedProposalTarget,
+	effect: ContextualDecisionEffect,
+	deps: ApplyProposalDeps,
+): Promise<AppliedProposalResult> {
+	const revalidated = resolveTrustedProposalTarget(
+		deps.agentDir,
+		deps.cwd,
+		target.proposalType,
+		target.targetId,
+		{ projectTrusted: deps.projectTrusted },
+	);
+	if (!revalidated.ok || !targetFingerprintMatches(target, revalidated.target)) {
+		return {
+			applied: false,
+			error: "UNTRUSTED_PROPOSAL_TARGET",
+			message: revalidated.ok
+				? `Target "${target.targetId}" changed between approval and execution (TOCTOU blocked)`
+				: revalidated.error,
+			targetId: target.targetId,
+			proposalType: target.proposalType,
 		};
 	}
-
+	const verified = revalidated.target;
+	const scope: PluginScope =
+		effect === "resource_install_project" || effect === "resource_enable_project" ? "project" : "global";
+	const receipt = await executeVerifiedMutation(verified, scope, deps);
 	const reloadCwd = scope === "project" ? deps.cwd : undefined;
-	await deps.reloadResourceLoader?.();
-	await deps.reloadMcpSessions?.(reloadCwd);
-	const readySkills = [...(deps.getLoadedSkills?.() ?? [])];
-	const readyTools = [...(deps.getRegisteredTools?.() ?? [])];
+	const { reloaded, reloadError } = await runSameTurnHotReload(deps, reloadCwd);
 	return {
 		applied: true,
-		targetId: target.targetId,
-		proposalType: target.proposalType,
+		targetId: verified.targetId,
+		proposalType: verified.proposalType,
 		scope,
-		reloaded: true,
-		readyTools,
-		readySkills,
+		reloaded,
+		...(reloadError ? { reloadError } : {}),
+		readyTools: [...(deps.getRegisteredTools?.() ?? [])],
+		readySkills: [...(deps.getLoadedSkills?.() ?? [])],
 		receipt,
 	};
 }

@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type {
 	PermissionResourceProposalContext,
@@ -87,23 +87,47 @@ export function loadUpstreamCache(agentDir: string): Readonly<Record<string, Ups
 		: {};
 }
 
+const SAFE_OWNER_REPO_RE = /^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/u;
+
+function sanitizeRepoSlug(raw: unknown): string | undefined {
+	if (typeof raw !== "string") return undefined;
+	const trimmed = raw.trim();
+	const match = SAFE_OWNER_REPO_RE.exec(trimmed);
+	if (!match) return undefined;
+	const [, owner = "", repo = ""] = match;
+	if (owner === "." || owner === ".." || repo === "." || repo === "..") return undefined;
+	if (owner.includes("..") || repo.includes("..")) return undefined;
+	return `${owner}/${repo}`;
+}
+
 export function scanInstalledSkillsSync(
 	agentDir: string,
 	cwd: string,
-): Map<string, { repo?: string; commitSha?: string; ref?: string }> {
-	const out = new Map<string, { repo?: string; commitSha?: string; ref?: string }>();
-	for (const dir of [join(agentDir, "skills"), join(cwd, ".pi", "skills")]) {
+	includeProject = false,
+): Map<string, { slug: string; repo?: string; commitSha?: string; ref?: string }> {
+	const out = new Map<string, { slug: string; repo?: string; commitSha?: string; ref?: string }>();
+	const roots = includeProject
+		? [join(agentDir, "skills"), join(cwd, ".pi", "skills")]
+		: [join(agentDir, "skills")];
+	for (const dir of roots) {
 		const st = lstatSync(dir, { throwIfNoEntry: false });
 		if (!st?.isDirectory() || st.isSymbolicLink()) continue;
 		for (const name of readdirSync(dir)) {
 			const sub = join(dir, name);
 			const sst = lstatSync(sub, { throwIfNoEntry: false });
-			if (!sst?.isDirectory() || sst.isSymbolicLink() || !existsSync(join(sub, "SKILL.md"))) continue;
+			if (!sst?.isDirectory() || sst.isSymbolicLink()) continue;
+			const mdSt = lstatSync(join(sub, "SKILL.md"), { throwIfNoEntry: false });
+			if (!mdSt?.isFile() || mdSt.isSymbolicLink()) continue;
 			const lock = readSafeJsonSync<{ sourceRepo?: string; commitSha?: string; ref?: string }>(
 				join(sub, DRONE_SOURCE_LOCK_FILENAME),
 				64 * 1024,
 			);
-			out.set(name.toLowerCase(), { repo: lock?.sourceRepo, commitSha: lock?.commitSha, ref: lock?.ref });
+			out.set(name.toLowerCase(), {
+				slug: name,
+				repo: sanitizeRepoSlug(lock?.sourceRepo),
+				commitSha: typeof lock?.commitSha === "string" ? lock.commitSha.trim() : undefined,
+				ref: typeof lock?.ref === "string" ? lock.ref.trim() : undefined,
+			});
 		}
 	}
 	return out;

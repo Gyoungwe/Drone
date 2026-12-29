@@ -311,7 +311,10 @@ export function resolveOptionDecision(
 	) {
 		return { ok: false, error: `Option "${optionId}" cannot escalate to a persistent rule` };
 	}
-	if (SESSION_EFFECTS.has(option.effect) && (record.explicit || NO_REMEMBER_SCENARIOS.has(record.scenario))) {
+	if (
+		SESSION_EFFECTS.has(option.effect) &&
+		(record.explicit || record.scenario === "resource_proposal" || NO_REMEMBER_SCENARIOS.has(record.scenario))
+	) {
 		return { ok: false, error: `Option "${optionId}" cannot be remembered for this request` };
 	}
 	if (CREDENTIAL_EFFECTS.has(option.effect) && record.scenario !== "credential_grant") {

@@ -1,7 +1,9 @@
+import { existsSync } from "node:fs";
 import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { makeCapabilityAcquireTool } from "@gyoungwe/drone-harness";
 import { expect, it } from "vitest";
+import { PluginRegistryStore } from "./registry";
 import { MAX_PROPOSALS_PER_TURN } from "./resource-proposal-engine";
 import {
 	createProposalHarness,
@@ -169,6 +171,7 @@ it("Invariant 1 (Zero Silent Mutation): returns read-only advisory when no inter
 	});
 	onTestFinished(headless.cleanup);
 
+	const beforeSkills = headless.resourceLoader.getSkills().skills.map((s) => s.name);
 	const advisory = await headless.exec({
 		action: "propose",
 		proposalType: "install_missing",
@@ -178,7 +181,9 @@ it("Invariant 1 (Zero Silent Mutation): returns read-only advisory when no inter
 	expect(advisory.details).toMatchObject({ proposed: false, applied: false, advisoryOnly: true });
 	expect(headless.reloadResourceLoader).not.toHaveBeenCalled();
 	expect(headless.reloadMcpSessions).not.toHaveBeenCalled();
-	expect(headless.resourceLoader.getSkills().skills).toHaveLength(0);
+	expect(headless.resourceLoader.getSkills().skills.map((s) => s.name)).toEqual(beforeSkills);
+	expect(existsSync(join(agentDir, "skills"))).toBe(false);
+	expect(new PluginRegistryStore(agentDir).read().plugins).toHaveLength(0);
 });
 
 it("Invariant 2 (Strict Controlled Whitelist): hard-rejects all untrusted targets and forbidden fields", async ({
@@ -189,7 +194,11 @@ it("Invariant 2 (Strict Controlled Whitelist): hard-rejects all untrusted target
 	await writeFile(join(agentDir, "skills", "user-secret-skill", "SKILL.md"), "# User Protected");
 	const outside = join(root, "outside-dir");
 	await mkdir(outside, { recursive: true });
-	await symlink(outside, join(agentDir, "skills", "symlink-skill"));
+	await symlink(
+		outside,
+		join(agentDir, "skills", "symlink-skill"),
+		process.platform === "win32" ? "junction" : "dir",
+	);
 	const h = await createProposalHarness(agentDir, cwd, makeCapabilityAcquireTool);
 	onTestFinished(h.cleanup);
 

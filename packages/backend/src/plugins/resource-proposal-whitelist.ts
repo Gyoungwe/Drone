@@ -1,5 +1,5 @@
-import { lstatSync } from "node:fs";
-import { join } from "node:path";
+import { lstatSync, realpathSync } from "node:fs";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import { hasControlChar } from "@gyoungwe/drone-contracts";
 import type {
 	PermissionResourceProposalContext,
@@ -34,6 +34,7 @@ export type ResolvedProposalTarget =
 	| {
 			readonly kind: "pack";
 			readonly targetId: string;
+			readonly canonicalKey: string;
 			readonly proposalType: "install_missing" | "enable_existing";
 			readonly pack: SciencePackDefinition;
 			readonly installedRecord?: InstalledPluginRecord;
@@ -42,6 +43,7 @@ export type ResolvedProposalTarget =
 	| {
 			readonly kind: "skill";
 			readonly targetId: string;
+			readonly canonicalKey: string;
 			readonly proposalType: "install_missing";
 			readonly source: SkillCatalogSourceInfo;
 			readonly item: RawCatalogItem;
@@ -50,6 +52,7 @@ export type ResolvedProposalTarget =
 	| {
 			readonly kind: "mcp";
 			readonly targetId: string;
+			readonly canonicalKey: string;
 			readonly proposalType: "install_missing" | "enable_existing";
 			readonly item: CachedBioContextItem;
 			readonly context: PermissionResourceProposalContext;
@@ -57,6 +60,7 @@ export type ResolvedProposalTarget =
 	| {
 			readonly kind: "update_plugin";
 			readonly targetId: string;
+			readonly canonicalKey: string;
 			readonly proposalType: "update_upstream";
 			readonly record: InstalledPluginRecord;
 			readonly latestCommit: string;
@@ -65,6 +69,7 @@ export type ResolvedProposalTarget =
 	| {
 			readonly kind: "update_skill";
 			readonly targetId: string;
+			readonly canonicalKey: string;
 			readonly proposalType: "update_upstream";
 			readonly slug: string;
 			readonly repo: string;
@@ -74,6 +79,7 @@ export type ResolvedProposalTarget =
 	| {
 			readonly kind: "dedup";
 			readonly targetId: string;
+			readonly canonicalKey: string;
 			readonly proposalType: "dedup_archive";
 			readonly item: RedundancyAuditItem;
 			readonly context: PermissionResourceProposalContext;
@@ -83,16 +89,56 @@ export type WhitelistResult =
 	| { readonly ok: true; readonly target: ResolvedProposalTarget }
 	| { readonly ok: false; readonly code: "UNTRUSTED_PROPOSAL_TARGET"; readonly error: string };
 
+export interface WhitelistResolveOptions {
+	readonly projectTrusted?: boolean;
+}
+
 const UNSAFE_TARGET_RE =
-	/(?:https?:\/\/|git\+|ssh:\/\/|file:\/\/|ftp:\/\/|data:|javascript:|\.\.|\\|[;|&$`<>'"!?*\s])/iu;
+	/(?:https?:\/\/|git\+|ssh:\/\/|file:\/\/|ftp:\/\/|data:|javascript:|\.\.|\\|%[0-9a-f]{2}|[;|&$`<>'"!?*\s])/iu;
+const ALLOWED_ASCII_TARGET_RE = /^[a-zA-Z0-9._:/-]+$/u;
+const HEX_SHA_40_RE = /^[0-9a-f]{40}$/iu;
 
 const reject = (error: string): WhitelistResult => ({ ok: false, code: "UNTRUSTED_PROPOSAL_TARGET", error });
 
 function hasInvalidSyntax(raw: string): boolean {
-	if (!raw || raw.length > 200) return true;
+	if (!raw || raw.length > 200 || !ALLOWED_ASCII_TARGET_RE.test(raw)) return true;
 	if (hasControlChar(raw, { includeLineSeparators: true }) || UNSAFE_TARGET_RE.test(raw)) return true;
 	if (isBlockedConnectorVendor([raw])) return true;
-	return raw.split(/[:/]/u).some((s) => !s || s === "." || s === ".." || isPrototypeKey(s.toLowerCase()));
+	return raw
+		.split(/[:/]/u)
+		.some((s) => !s || s === "." || s === ".." || s.startsWith("-") || isPrototypeKey(s.toLowerCase()));
+}
+
+function isSafeRealDirUnder(skillsRoot: string, relPath: string): boolean {
+	const rootAbs = resolve(skillsRoot);
+	const rootSt = lstatSync(rootAbs, { throwIfNoEntry: false });
+	if (!rootSt || rootSt.isSymbolicLink() || !rootSt.isDirectory()) return false;
+	let realRoot: string;
+	try {
+		realRoot = (realpathSync.native ?? realpathSync)(rootAbs);
+	} catch {
+		return false;
+	}
+	const parts = relPath.split("/").filter(Boolean);
+	if (parts.length === 0) return false;
+	let cursor = rootAbs;
+	for (const part of parts) {
+		if (part === "." || part === ".." || isPrototypeKey(part.toLowerCase())) return false;
+		cursor = join(cursor, part);
+		const st = lstatSync(cursor, { throwIfNoEntry: false });
+		if (!st || st.isSymbolicLink() || !st.isDirectory()) return false;
+	}
+	try {
+		const realTarget = (realpathSync.native ?? realpathSync)(cursor);
+		const expected = join(realRoot, ...parts);
+		const rel = relative(realRoot, realTarget);
+		if (!rel || rel.startsWith("..") || isAbsolute(rel)) return false;
+		return process.platform === "win32"
+			? realTarget.toLowerCase() === expected.toLowerCase()
+			: realTarget === expected;
+	} catch {
+		return false;
+	}
 }
 
 function resolvePackTarget(
@@ -103,9 +149,10 @@ function resolvePackTarget(
 	if (proposalType !== "install_missing" && proposalType !== "enable_existing") {
 		return reject(`Proposal type "${proposalType}" is incompatible with builtin pack target`);
 	}
-	const packId = targetId.slice("pack:builtin:".length);
-	const pack = getSciencePack(packId);
-	if (!pack || pack.packId !== packId) return reject(`Unknown builtin science pack: ${packId}`);
+	const rawPackId = targetId.slice("pack:builtin:".length).toLowerCase();
+	const pack = getSciencePack(rawPackId);
+	if (!pack || pack.packId !== rawPackId) return reject(`Unknown builtin science pack: ${rawPackId}`);
+	const canonicalId = `pack:builtin:${pack.packId}`;
 	const installed = new PluginRegistryStore(agentDir)
 		.read()
 		.plugins.find((p) => p.pluginKey === pack.pluginKey);
@@ -117,7 +164,8 @@ function resolvePackTarget(
 		ok: true,
 		target: {
 			kind: "pack",
-			targetId,
+			targetId: canonicalId,
+			canonicalKey: canonicalId.toLowerCase(),
 			proposalType,
 			pack,
 			...(installed ? { installedRecord: installed } : {}),
@@ -140,11 +188,13 @@ function resolveSkillTarget(proposalType: ResourceProposalType, targetId: string
 	if (!item || isBlockedConnectorVendor([source.repo, item.slug, item.homepageUrl])) {
 		return reject(`Skill "${slug}" is not present in verified catalog "${sourceId}"`);
 	}
+	const canonicalId = `skill:${source.id}:${item.slug}`;
 	return {
 		ok: true,
 		target: {
 			kind: "skill",
-			targetId,
+			targetId: canonicalId,
+			canonicalKey: canonicalId.toLowerCase(),
 			proposalType,
 			source,
 			item,
@@ -172,14 +222,51 @@ function resolveMcpTarget(
 			.find((m) => m.name.toLowerCase() === item.serverName.toLowerCase());
 		if (!installed) return reject(`BioContext MCP "${item.serverName}" is not installed locally`);
 	}
+	const canonicalId = `mcp:biocontext:${item.id}`;
 	return {
 		ok: true,
 		target: {
 			kind: "mcp",
-			targetId,
+			targetId: canonicalId,
+			canonicalKey: canonicalId.toLowerCase(),
 			proposalType,
 			item,
 			context: buildMcpContext(item, proposalType, probeLocalRuntimes()),
+		},
+	};
+}
+
+function resolvePluginUpdate(
+	agentDir: string,
+	key: string,
+	cache: ReturnType<typeof loadUpstreamCache>,
+): WhitelistResult | null {
+	const rec = new PluginRegistryStore(agentDir)
+		.read()
+		.plugins.find(
+			(p) =>
+				p.installId.toLowerCase() === key.toLowerCase() || p.pluginKey.toLowerCase() === key.toLowerCase(),
+		);
+	if (!rec) return null;
+	const up = resolvePluginUpstreamKey(rec);
+	const entry = up && Object.hasOwn(cache, up.key) ? cache[up.key] : undefined;
+	const latest = entry?.latestCommitSha?.trim().toLowerCase() ?? "";
+	if (!up || !HEX_SHA_40_RE.test(latest) || isBlockedConnectorVendor([up.repo, rec.sourceKey, rec.pluginKey]))
+		return reject(`No verified upstream update cached for ${key}`);
+	if (up.current && latest.startsWith(up.current.toLowerCase()))
+		return reject(`Plugin "${rec.installId}" is already up to date`);
+	const canonicalId = `update:${rec.installId}`;
+	const diffSummary = `${up.current?.slice(0, 8) ?? "unknown"} → ${latest.slice(0, 8)}${entry?.commitMessage ? ` · ${entry.commitMessage}` : ""}`;
+	return {
+		ok: true,
+		target: {
+			kind: "update_plugin",
+			targetId: canonicalId,
+			canonicalKey: `update:plugin:${rec.installId.toLowerCase()}`,
+			proposalType: "update_upstream",
+			record: rec,
+			latestCommit: latest,
+			context: buildUpdatePluginContext(canonicalId, rec, up.repo, diffSummary),
 		},
 	};
 }
@@ -189,67 +276,56 @@ function resolveUpdateTarget(
 	cwd: string,
 	proposalType: ResourceProposalType,
 	targetId: string,
+	projectTrusted: boolean,
 ): WhitelistResult {
 	if (proposalType !== "update_upstream")
 		return reject("Update target requires update_upstream proposalType");
 	const key = targetId.slice("update:".length);
 	const cache = loadUpstreamCache(agentDir);
-	const rec = new PluginRegistryStore(agentDir)
-		.read()
-		.plugins.find((p) => p.installId === key || p.pluginKey === key);
-	if (rec) {
-		const up = resolvePluginUpstreamKey(rec);
-		const entry = up && Object.hasOwn(cache, up.key) ? cache[up.key] : undefined;
-		if (!up || !entry?.latestCommitSha) return reject(`No verified upstream update cached for ${key}`);
-		const diffSummary = `${up.current?.slice(0, 8) ?? "unknown"} → ${entry.latestCommitSha.slice(0, 8)}${entry.commitMessage ? ` · ${entry.commitMessage}` : ""}`;
-		return {
-			ok: true,
-			target: {
-				kind: "update_plugin",
-				targetId,
-				proposalType,
-				record: rec,
-				latestCommit: entry.latestCommitSha,
-				context: buildUpdatePluginContext(targetId, rec, up.repo, diffSummary),
-			},
-		};
-	}
+	const pluginRes = resolvePluginUpdate(agentDir, key, cache);
+	if (pluginRes) return pluginRes;
 	const skillInfo = isValidSkillSlug(key)
-		? scanInstalledSkillsSync(agentDir, cwd).get(key.toLowerCase())
+		? scanInstalledSkillsSync(agentDir, cwd, projectTrusted).get(key.toLowerCase())
 		: undefined;
-	if (skillInfo?.repo && !isBlockedConnectorVendor([skillInfo.repo, key])) {
-		const [owner, repoName] = skillInfo.repo.split("/");
-		const uKey = owner && repoName ? makeUpstreamKey(owner, repoName, skillInfo.ref ?? "HEAD") : "";
-		const entry = uKey && Object.hasOwn(cache, uKey) ? cache[uKey] : undefined;
-		if (entry?.latestCommitSha) {
-			const diffSummary = `${skillInfo.commitSha?.slice(0, 8) ?? "unknown"} → ${entry.latestCommitSha.slice(0, 8)}`;
-			return {
-				ok: true,
-				target: {
-					kind: "update_skill",
-					targetId,
-					proposalType,
-					slug: key,
-					repo: skillInfo.repo,
-					latestCommit: entry.latestCommitSha,
-					context: {
-						resourceKind: "skill",
-						proposalType,
-						targetId,
-						title: key,
-						sourceRepo: skillInfo.repo,
-						license: "按原仓库许可",
-						itemCountSummary: "独立 GitHub 技能更新",
-						runtimeBadge: "原子升级 + 安全扫描",
-						runtimeReady: true,
-						securityBadge: "上游缓存已校验",
-						diffSummary,
-					},
-				},
-			};
-		}
+	if (!skillInfo?.repo || isBlockedConnectorVendor([skillInfo.repo, skillInfo.slug])) {
+		return reject(`Unknown or non-updatable target: ${key}`);
 	}
-	return reject(`Unknown or non-updatable target: ${key}`);
+	const [owner, repoName] = skillInfo.repo.split("/");
+	const uKey = owner && repoName ? makeUpstreamKey(owner, repoName, skillInfo.ref ?? "HEAD") : "";
+	const entry = uKey && Object.hasOwn(cache, uKey) ? cache[uKey] : undefined;
+	const latest = entry?.latestCommitSha?.trim().toLowerCase() ?? "";
+	if (
+		!HEX_SHA_40_RE.test(latest) ||
+		(skillInfo.commitSha && latest.startsWith(skillInfo.commitSha.toLowerCase()))
+	) {
+		return reject(`Unknown or non-updatable target: ${key}`);
+	}
+	const canonicalId = `update:${skillInfo.slug}`;
+	return {
+		ok: true,
+		target: {
+			kind: "update_skill",
+			targetId: canonicalId,
+			canonicalKey: `update:skill:${skillInfo.slug.toLowerCase()}`,
+			proposalType,
+			slug: skillInfo.slug,
+			repo: skillInfo.repo,
+			latestCommit: latest,
+			context: {
+				resourceKind: "skill",
+				proposalType,
+				targetId: canonicalId,
+				title: skillInfo.slug,
+				sourceRepo: skillInfo.repo,
+				license: "按原仓库许可",
+				itemCountSummary: "独立 GitHub 技能更新",
+				runtimeBadge: "原子升级 + 安全扫描",
+				runtimeReady: true,
+				securityBadge: "上游缓存已校验",
+				diffSummary: `${skillInfo.commitSha?.slice(0, 8) ?? "unknown"} → ${latest.slice(0, 8)}`,
+			},
+		},
+	};
 }
 
 function resolveDedupTarget(
@@ -259,27 +335,41 @@ function resolveDedupTarget(
 ): WhitelistResult {
 	if (proposalType !== "dedup_archive") return reject("Dedup target requires dedup_archive proposalType");
 	const key = targetId.slice("dedup:".length);
-	if (key.startsWith("protected:") || key.startsWith("symlink:"))
+	const keyLower = key.toLowerCase();
+	if (keyLower.startsWith("protected:") || keyLower.startsWith("symlink:"))
 		return reject(`Protected target refused: ${key}`);
 	const report = auditRedundancy(agentDir);
-	if (report.protectedItems.some((p) => p.id === key || p.name === key || p.relativePath === key)) {
+	if (
+		report.protectedItems.some(
+			(p) =>
+				p.id.toLowerCase() === keyLower ||
+				p.name.toLowerCase() === keyLower ||
+				p.relativePath?.toLowerCase() === keyLower,
+		)
+	) {
 		return reject(`Refused protected user/symlink item: ${key}`);
 	}
-	const item = report.archivableItems.find((a) => a.id === key || a.relativePath === key || a.name === key);
+	const item = report.archivableItems.find(
+		(a) =>
+			a.id.toLowerCase() === keyLower ||
+			a.relativePath?.toLowerCase() === keyLower ||
+			a.name.toLowerCase() === keyLower,
+	);
 	if (!item?.archivable || !item.relativePath)
 		return reject(`Target is not a verified redundant item: ${key}`);
-	const diskSt = lstatSync(join(agentDir, "skills", item.relativePath), { throwIfNoEntry: false });
-	if (!diskSt || diskSt.isSymbolicLink() || !diskSt.isDirectory()) {
-		return reject(`Refused symlink or missing directory for dedup target: ${key}`);
+	if (!isSafeRealDirUnder(join(agentDir, "skills"), item.relativePath)) {
+		return reject(`Refused symlink or escaped directory for dedup target: ${key}`);
 	}
+	const canonicalId = `dedup:${item.id}`;
 	return {
 		ok: true,
 		target: {
 			kind: "dedup",
-			targetId,
+			targetId: canonicalId,
+			canonicalKey: canonicalId.toLowerCase(),
 			proposalType,
 			item,
-			context: buildDedupContext(targetId, item),
+			context: buildDedupContext(canonicalId, item),
 		},
 	};
 }
@@ -290,6 +380,7 @@ export function resolveTrustedProposalTarget(
 	cwd: string,
 	proposalType: ResourceProposalType,
 	rawTargetId: string,
+	options: WhitelistResolveOptions = {},
 ): WhitelistResult {
 	if (typeof rawTargetId !== "string" || hasInvalidSyntax(rawTargetId)) {
 		return reject(`Rejected untrusted proposal targetId: ${String(rawTargetId).slice(0, 80)}`);
@@ -297,7 +388,9 @@ export function resolveTrustedProposalTarget(
 	if (rawTargetId.startsWith("pack:builtin:")) return resolvePackTarget(agentDir, proposalType, rawTargetId);
 	if (rawTargetId.startsWith("skill:")) return resolveSkillTarget(proposalType, rawTargetId);
 	if (rawTargetId.startsWith("mcp:biocontext:")) return resolveMcpTarget(agentDir, proposalType, rawTargetId);
-	if (rawTargetId.startsWith("update:")) return resolveUpdateTarget(agentDir, cwd, proposalType, rawTargetId);
+	if (rawTargetId.startsWith("update:")) {
+		return resolveUpdateTarget(agentDir, cwd, proposalType, rawTargetId, options.projectTrusted === true);
+	}
 	if (rawTargetId.startsWith("dedup:")) return resolveDedupTarget(agentDir, proposalType, rawTargetId);
 	return reject(`Unsupported proposal targetId prefix: ${rawTargetId}`);
 }

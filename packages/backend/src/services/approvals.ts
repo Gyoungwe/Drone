@@ -90,7 +90,10 @@ function attachContextualFields(
 function isExplicitOnlyApproval(built: BuiltContextualApproval | undefined): boolean {
 	return Boolean(
 		built &&
-			(built.explicit || built.scenario === "bash_irreversible" || built.scenario === "protected_write"),
+			(built.explicit ||
+				built.scenario === "bash_irreversible" ||
+				built.scenario === "protected_write" ||
+				built.scenario === "resource_proposal"),
 	);
 }
 
@@ -260,6 +263,7 @@ export class ApprovalService {
 			const effectiveMeta: PermissionRequestMeta | undefined = request.meta
 				? {
 						...request.meta,
+						...(built.explicit ? { explicit: true } : {}),
 						...(built.sessionOnly ? { sessionOnly: true } : {}),
 						...(built.scenario ? { scenario: built.scenario } : {}),
 					}
