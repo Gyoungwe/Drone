@@ -1,16 +1,22 @@
 import { redactSecrets } from "@gyoungwe/drone-contracts";
+import type { McpReloadReceipt } from "@gyoungwe/drone-contracts/nsh-protocol";
 import type { PermissionConfirm } from "@gyoungwe/drone-contracts/permissions";
+import { auditBioContextStdioConfig } from "../nsh-host/handlers/biocontext-stdio-audit";
 import {
 	browseConnectorCatalog,
 	installCatalogConnector,
 	resolveMcpServerName,
 } from "../nsh-host/handlers/connectors-catalog";
 import { isBlockedConnectorVendor } from "../nsh-host/handlers/connectors-registry-parsers";
+import { validateHttpsUrl } from "../nsh-host/handlers/mcp-validation";
 import { createSkillCatalogBrowser } from "../nsh-host/handlers/skills-catalog";
+import { PRESET_SKILL_CATALOG_SOURCES } from "../nsh-host/handlers/skills-catalog-data";
 import type { SafeFetchOptions } from "../nsh-host/handlers/skills-fetch";
 import { createSkillInstaller } from "../nsh-host/handlers/skills-install";
+import { parseOwnerRepo } from "../nsh-host/handlers/skills-repo-update";
 import type { ConnectorCatalogItem, NshHostContext, RemoteSkillCatalogItem } from "../nsh-host/types";
 import type { GrantService } from "../plugins/grant-service";
+import { isIsolatedCredentialSkill } from "../plugins/managed-env-hint";
 import {
 	type CatalogInspectKind,
 	createResourceProposalSessionState,
@@ -53,13 +59,14 @@ export interface CapabilityAcquireBridgeDeps {
 	readonly reloadResourceLoader?: () => Promise<void>;
 	readonly getLoadedSkills?: () => readonly string[];
 	readonly getRegisteredTools?: () => readonly string[];
-	readonly reloadMcpSessions?: (cwd?: string) => Promise<void>;
+	readonly reloadMcpSessions?: (cwd?: string) => Promise<McpReloadReceipt | undefined>;
 	readonly hasPendingReload?: (cwd?: string) => boolean;
 	readonly getLastReloadError?: (cwd?: string) => string | undefined;
 	readonly fetchOpts?: SafeFetchOptions;
 	readonly grantService?: GrantService;
 	readonly sciencePackFetcher?: ScienceSkillFetcher;
 	readonly scienceArchiveFetcher?: ScienceArchiveFetcher;
+	readonly localAgPluginsDir?: string;
 	readonly onRegisterTurnReset?: (reset: () => void) => () => void;
 }
 
@@ -83,10 +90,26 @@ const sanitizeError = (error: unknown): string =>
 
 const str = (v: unknown): string | undefined => (typeof v === "string" ? v.trim() || undefined : undefined);
 
+const TRUSTED_SKILL_REPOS = new Set(PRESET_SKILL_CATALOG_SOURCES.map((s) => s.repo.toLowerCase()));
+
+function validateWhitelistedSkillSource(source: string, slug?: string): string | null {
+	const atIdx = source.indexOf("@");
+	const repoPart = (atIdx > 0 ? source.slice(0, atIdx) : source).replace(/\/(?:tree|blob)\/.*$/iu, "");
+	const embeddedSlug = atIdx > 0 ? source.slice(atIdx + 1).trim() : undefined;
+	if (isIsolatedCredentialSkill(slug ?? "") || isIsolatedCredentialSkill(embeddedSlug ?? "")) {
+		return "Isolated credentials skill cannot be installed via capability_acquire";
+	}
+	const parsed = parseOwnerRepo(repoPart);
+	if (!parsed || !TRUSTED_SKILL_REPOS.has(parsed.normalized.toLowerCase())) {
+		return `Skill source "${source}" is not in the trusted catalog whitelist`;
+	}
+	return null;
+}
+
 function buildNshContext(
 	deps: CapabilityAcquireBridgeDeps,
 	session: CapabilityAcquireSessionInfo,
-	onReloadError: (reason: string) => void,
+	onReloadOutcome: (receipt?: McpReloadReceipt, err?: string) => void,
 ): NshHostContext {
 	const targetCwd = session.cwd || deps.defaultCwd;
 	// Fail-closed: trust decision always comes from host-side callback or session, never from payload.
@@ -99,8 +122,17 @@ function buildNshContext(
 			...(reloadMcpSessions
 				? {
 						sessions: {
-							reloadMcpSessions: (scopeCwd?: string) =>
-								reloadMcpSessions(scopeCwd).catch((err) => onReloadError(sanitizeError(err))),
+							reloadMcpSessions: async (scopeCwd?: string) => {
+								try {
+									const res = await reloadMcpSessions(scopeCwd);
+									if (res) onReloadOutcome(res, undefined);
+									return res;
+								} catch (err) {
+									const msg = sanitizeError(err);
+									onReloadOutcome(undefined, msg);
+									return { reloaded: 0, deferred: 0, failed: [{ sessionId: "host", error: msg }] };
+								}
+							},
 						} as unknown as NonNullable<NshHostContext["backend"]["sessions"]>,
 					}
 				: {}),
@@ -165,13 +197,17 @@ function installReply(
 	data: unknown,
 	deps: CapabilityAcquireBridgeDeps,
 	scopeCwd: string | undefined,
-	reloadFailure: string | undefined,
+	reloadState: { receipt?: McpReloadReceipt; error?: string },
 ): HostResponse {
-	const failureReason = reloadFailure ?? deps.getLastReloadError?.(scopeCwd);
+	const receiptErr =
+		reloadState.receipt?.failed.map((f) => `${f.sessionId}: ${f.error}`).join("; ") || undefined;
+	const failureReason = reloadState.error ?? receiptErr ?? deps.getLastReloadError?.(scopeCwd);
+	const deferred =
+		reloadState.receipt !== undefined ? reloadState.receipt.deferred > 0 : deps.hasPendingReload?.(scopeCwd);
 	return {
 		ok: true,
 		data: data as Record<string, unknown>,
-		...(deps.hasPendingReload ? { reloadDeferred: deps.hasPendingReload(scopeCwd) } : {}),
+		...(deferred !== undefined ? { reloadDeferred: deferred } : {}),
 		...(failureReason ? { failureReason } : {}),
 	};
 }
@@ -180,8 +216,10 @@ async function executeInstallMcp(
 	nshCtx: NshHostContext,
 	input: Record<string, unknown>,
 	deps: CapabilityAcquireBridgeDeps,
-	getReloadFailure: () => string | undefined,
+	reloadState: { receipt?: McpReloadReceipt; error?: string },
+	signal?: AbortSignal,
 ): Promise<HostResponse> {
+	if (signal?.aborted) return { ok: false, error: "Operation cancelled" };
 	const [rawId, rawName] = [str(input.id), str(input.name)];
 	const transport =
 		input.transport === "streamable-http" || input.transport === "stdio" ? input.transport : undefined;
@@ -193,6 +231,13 @@ async function executeInstallMcp(
 	const [url, command] = [typeof input.url === "string" ? input.url : undefined, str(input.command)];
 	if (isBlockedConnectorVendor([rawId, rawName, url, command, ...(args ?? [])]))
 		return { ok: false, error: "Blocked proprietary MCP vendor (Augmented-Nature)" };
+	if (transport === "streamable-http") {
+		if (!url) return { ok: false, error: "install_mcp streamable-http requires a valid HTTPS url" };
+		validateHttpsUrl(url, { allowLoopback: false });
+	} else {
+		const audited = auditBioContextStdioConfig(command ?? "", args ?? []);
+		if (!audited.ok) return { ok: false, error: `Untrusted MCP stdio command: ${audited.reason}` };
+	}
 	const serverName = resolveMcpServerName(rawId, rawName);
 	const catalogId = rawId || serverName;
 	const isTu = catalogId.toLowerCase() === "tooluniverse" || serverName.toLowerCase() === "tooluniverse";
@@ -210,7 +255,7 @@ async function executeInstallMcp(
 		...(env !== undefined ? { env } : {}),
 		exposure: isTu || input.exposure === "codemode" ? "codemode" : "deferred",
 	});
-	return installReply(result, deps, undefined, getReloadFailure());
+	return installReply(result, deps, undefined, reloadState);
 }
 
 function executeInspectCatalog(
@@ -267,6 +312,7 @@ async function executePropose(
 			grantService: deps.grantService,
 			sciencePackFetcher: deps.sciencePackFetcher,
 			scienceArchiveFetcher: deps.scienceArchiveFetcher,
+			localAgPluginsDir: deps.localAgPluginsDir,
 		},
 		proposalState,
 	);
@@ -281,9 +327,10 @@ async function executeAction(
 	proposalState: ResourceProposalSessionState,
 	signal?: AbortSignal,
 ): Promise<HostResponse> {
-	let reloadFailure: string | undefined;
-	const nshCtx = buildNshContext(deps, session, (reason) => {
-		reloadFailure = reason;
+	const reloadState: { receipt?: McpReloadReceipt; error?: string } = {};
+	const nshCtx = buildNshContext(deps, session, (receipt, err) => {
+		if (receipt) reloadState.receipt = receipt;
+		if (err) reloadState.error = err;
 	});
 	if (action === "inspect_catalog") return executeInspectCatalog(nshCtx, input, deps, session);
 	if (action === "propose") return executePropose(nshCtx, input, deps, session, proposalState, signal);
@@ -299,11 +346,14 @@ async function executeAction(
 		return { ok: true, data: { action: "search", query, kind, skills, mcps } };
 	}
 	if (action === "preview_skill" || action === "install_skill") {
+		if (signal?.aborted) return { ok: false, error: "Operation cancelled" };
 		const [source, slug] = [str(input.source) ?? "", str(input.slug)];
 		if (!source) return { ok: false, error: "install_skill requires a non-empty source" };
 		if (isBlockedConnectorVendor([source, slug])) {
 			return { ok: false, error: "Blocked proprietary vendor (Augmented-Nature)" };
 		}
+		const whitelistErr = validateWhitelistedSkillSource(source, slug);
+		if (whitelistErr) return { ok: false, error: whitelistErr };
 		const scope = input.scope === "project" ? ("project" as const) : ("global" as const);
 		const result = await createSkillInstaller(nshCtx, deps.fetchOpts).installSkill({
 			source,
@@ -313,9 +363,9 @@ async function executeAction(
 			overwrite: Boolean(input.overwrite),
 			previewOnly: action === "preview_skill",
 		});
-		return installReply(result, deps, scope === "project" ? nshCtx.defaultCwd : undefined, reloadFailure);
+		return installReply(result, deps, scope === "project" ? nshCtx.defaultCwd : undefined, reloadState);
 	}
-	return executeInstallMcp(nshCtx, input, deps, () => reloadFailure);
+	return executeInstallMcp(nshCtx, input, deps, reloadState, signal);
 }
 
 /** Attaches the host-side `drone:capability-acquire/v1` event bridge to a session bus. */

@@ -1,14 +1,18 @@
+import { lstatSync } from "node:fs";
 import type {
 	PluginsCheckUpdatesInput,
 	PluginsCheckUpdatesResult,
 	PluginUpdateCheckItemDto,
 } from "@gyoungwe/drone-contracts/nsh-protocol";
 import {
+	computePreviewDigest,
 	type DronePluginManifest,
 	getSciencePack,
 	type InstalledPluginRecord,
 	makeUpstreamKey,
 	type PluginInstallTransactionManager,
+	parsePluginManifestFromTree,
+	readSafeSourceTree,
 	SCIENCE_SKILLS_BASELINE_COMMIT,
 	SCIENCE_SKILLS_DEFAULT_REF,
 	SCIENCE_SKILLS_REPO,
@@ -17,6 +21,7 @@ import {
 } from "../../plugins";
 import type { GrantService } from "../../plugins/grant-service";
 import { canonicalizeProviderId, getTrustedProvider } from "../../plugins/provider-registry";
+import { assertNoSymlinkAncestors } from "./settings-guards";
 import type { SafeFetchOptions } from "./skills-fetch";
 
 export function parseUpdateSourceFromSourceKey(sourceKey: string): {
@@ -99,6 +104,68 @@ function isCommitOutdated(currentCommit: string | null, latestCommit: string | n
 	return !latestCommit.toLowerCase().startsWith(currentCommit.toLowerCase());
 }
 
+async function checkLocalDirPluginUpdate(record: InstalledPluginRecord): Promise<PluginUpdateCheckItemDto> {
+	const dirPath = record.sourceKey.startsWith("local:") ? record.sourceKey.slice("local:".length) : "";
+	if (!dirPath) {
+		return {
+			installId: record.installId,
+			pluginKey: record.pluginKey,
+			repo: record.sourceKey,
+			currentCommit: record.revision,
+			latestCommit: null,
+			updateAvailable: false,
+			error: "Missing local plugin source path",
+		};
+	}
+	try {
+		const st = lstatSync(dirPath, { throwIfNoEntry: false });
+		if (!st || st.isSymbolicLink() || !st.isDirectory()) {
+			return {
+				installId: record.installId,
+				pluginKey: record.pluginKey,
+				repo: record.sourceKey,
+				currentCommit: record.revision,
+				latestCommit: null,
+				updateAvailable: false,
+				error: "Local plugin directory unavailable",
+			};
+		}
+		await assertNoSymlinkAncestors(dirPath);
+		const files = await readSafeSourceTree(dirPath);
+		const manifest = parsePluginManifestFromTree({
+			sourceKind: "local_dir",
+			sourceKey: record.sourceKey,
+			files,
+		});
+		const latestRevision = computePreviewDigest({
+			manifest,
+			files,
+			scope: record.scope,
+			projectCwd: record.projectCwd,
+		}).slice(0, 16);
+		const changed = latestRevision !== record.revision;
+		return {
+			installId: record.installId,
+			pluginKey: record.pluginKey,
+			repo: record.sourceKey,
+			currentCommit: record.revision,
+			latestCommit: latestRevision,
+			updateAvailable: changed,
+			...(changed ? { commitMessage: "本地插件目录已变更，可重新同步" } : {}),
+		};
+	} catch (err) {
+		return {
+			installId: record.installId,
+			pluginKey: record.pluginKey,
+			repo: record.sourceKey,
+			currentCommit: record.revision,
+			latestCommit: null,
+			updateAvailable: false,
+			error: err instanceof Error ? err.message : String(err),
+		};
+	}
+}
+
 export async function checkPluginUpdates(
 	agentDir: string,
 	tx: PluginInstallTransactionManager,
@@ -112,11 +179,13 @@ export async function checkPluginUpdates(
 	const filtered = input?.installId
 		? reg.plugins.filter((p) => p.installId === input.installId)
 		: reg.plugins;
+	const localRecords = filtered.filter((rec) => rec.sourceKind === "local_dir");
 	const resolved = filtered
 		.map((rec) => resolvePluginUpstream(rec))
 		.filter((item): item is ResolvedPluginUpstream => item !== null);
 	const checkedAt = new Date().toISOString();
-	if (resolved.length === 0) return { checkedAt, items: [] };
+	const localItems = await Promise.all(localRecords.map((rec) => checkLocalDirPluginUpdate(rec)));
+	if (resolved.length === 0) return { checkedAt, items: localItems };
 
 	const tracker = deps.upstreamTracker ?? new UpstreamCommitTracker(agentDir, deps.upstreamFetchOpts);
 	const targets: UpstreamRepoTarget[] = resolved.map((r) => ({
@@ -127,7 +196,7 @@ export async function checkPluginUpdates(
 	const results = await tracker.checkMany(targets, { force: Boolean(input?.force) });
 
 	let rateLimited = false;
-	const items: PluginUpdateCheckItemDto[] = resolved.map((r) => {
+	const remoteItems: PluginUpdateCheckItemDto[] = resolved.map((r) => {
 		const key = makeUpstreamKey(r.owner, r.repoName, r.ref);
 		const check = results.get(key);
 		if (check?.rateLimited) rateLimited = true;
@@ -143,7 +212,7 @@ export async function checkPluginUpdates(
 			...(check?.error ? { error: check.error } : {}),
 		};
 	});
-	return { checkedAt, ...(rateLimited ? { rateLimited: true } : {}), items };
+	return { checkedAt, ...(rateLimited ? { rateLimited: true } : {}), items: [...remoteItems, ...localItems] };
 }
 
 export async function freezeDriftedGrantsOnUpdate(

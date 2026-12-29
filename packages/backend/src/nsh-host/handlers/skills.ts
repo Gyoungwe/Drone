@@ -315,16 +315,16 @@ function createRedundancyHandlers(ctx: NshHostContext): Record<string, RpcHandle
 				ctx.agentDir,
 				parseIdList(assertPlainRecord(p, ["itemIds"]).itemIds, true) ?? [],
 			);
-			await reload();
-			return res;
+			const reloadReceipt = await reload();
+			return reloadReceipt ? { ...res, reloadReceipt } : res;
 		},
 		"skills.restoreArchive": async (p?: unknown) => {
 			const rec = assertPlainRecord(p, ["archiveId", "itemIds"]);
 			if (typeof rec.archiveId !== "string" || !rec.archiveId.trim())
 				throw new NshHostError("INVALID_ARGS", "archiveId required");
 			const res = await restoreArchive(ctx.agentDir, rec.archiveId.trim(), parseIdList(rec.itemIds, false));
-			await reload();
-			return res;
+			const reloadReceipt = await reload();
+			return reloadReceipt ? { ...res, reloadReceipt } : res;
 		},
 	};
 }

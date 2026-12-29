@@ -3,8 +3,23 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
+import { buildBuiltinPackManifest } from "./command-index";
+import { computePreviewDigest, PluginInstallTransactionManager } from "./install-transaction";
 import { archiveRedundant, listArchives, restoreArchive } from "./redundancy-archive";
 import { auditRedundancy } from "./redundancy-auditor";
+import { getSciencePack } from "./science-packs";
+
+async function seedEnabledGenomics(agentDir: string) {
+	const genomics = getSciencePack("genomics");
+	if (!genomics) throw new Error("missing genomics pack");
+	const manifest = buildBuiltinPackManifest(genomics);
+	await new PluginInstallTransactionManager(agentDir).install({
+		manifest,
+		files: [],
+		scope: "global",
+		expectedPreviewDigest: computePreviewDigest({ manifest, files: [], scope: "global" }),
+	});
+}
 
 async function setupArchiveEnv(onTestFinished: (fn: () => Promise<void> | void) => void) {
 	const root = await mkdtemp(join(tmpdir(), "drone-redundancy-arch-"));
@@ -28,6 +43,7 @@ it("atomically archives redundant skills with manifest.json and restores them 10
 	onTestFinished,
 }) => {
 	const { agentDir, skillsRoot } = await setupArchiveEnv(onTestFinished);
+	await seedEnabledGenomics(agentDir);
 	await seedSkill(join(skillsRoot, "alphagenome_single_variant_analysis"), {
 		"SKILL.md": "---\nname: alphagenome_single_variant_analysis\n---\n# Old\n",
 		"scripts/run.py": "print('v1')\n",
@@ -80,6 +96,7 @@ it("red-team: refuses archiving user-authored skills, symlinks, MCP advisories, 
 	onTestFinished,
 }) => {
 	const { root, agentDir, skillsRoot } = await setupArchiveEnv(onTestFinished);
+	await seedEnabledGenomics(agentDir);
 	await seedSkill(join(skillsRoot, "ppt-master"), { "SKILL.md": "# User custom\n" });
 	await seedSkill(join(skillsRoot, "research-packs/bioskills/clinvar-lookup"), { "SKILL.md": "# Dup\n" });
 	await writeFile(join(agentDir, "mcp.json"), JSON.stringify({ mcpServers: { pubmed: { command: "npx" } } }));
@@ -123,6 +140,7 @@ it("red-team: blocks tampered archiveId, checksum corruption, restore conflicts,
 	onTestFinished,
 }) => {
 	const { root, agentDir, skillsRoot } = await setupArchiveEnv(onTestFinished);
+	await seedEnabledGenomics(agentDir);
 	await seedSkill(join(skillsRoot, "alphagenome_single_variant_analysis"), {
 		"SKILL.md": "# Old\n",
 		".drone-source.json": JSON.stringify({ version: 1, sourceUrl: "https://example.org" }),
@@ -161,6 +179,7 @@ it("red-team: blocks prefix-swapped protected IDs, control chars, non-items/over
 	onTestFinished,
 }) => {
 	const { agentDir, skillsRoot } = await setupArchiveEnv(onTestFinished);
+	await seedEnabledGenomics(agentDir);
 	await seedSkill(join(skillsRoot, "ppt-master"), { "SKILL.md": "# User\n" });
 	await seedSkill(join(skillsRoot, "alphagenome_single_variant_analysis"), {
 		"SKILL.md": "# Old\n",
@@ -203,6 +222,7 @@ it("F4: refuses archiving a legacy research pack that contains a nested protecte
 	onTestFinished,
 }) => {
 	const { root, agentDir, skillsRoot } = await setupArchiveEnv(onTestFinished);
+	await seedEnabledGenomics(agentDir);
 	const packDir = join(skillsRoot, "research-packs/bioskills");
 	await seedSkill(join(packDir, "clinvar-lookup"), { "SKILL.md": "# ClinVar\n" });
 	const extTarget = join(root, "protected-external");

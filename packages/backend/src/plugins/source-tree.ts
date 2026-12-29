@@ -32,7 +32,7 @@ export const DEFAULT_SOURCE_TREE_LIMITS: Required<SourceTreeLimits> = {
 const PROTO_SEGMENT_RE = /^(?:__proto__|constructor|prototype)$/iu;
 const DRIVE_PREFIX_RE = /^[A-Za-z]:/u;
 const ENCODED_UNSAFE_RE = /(?:%2f|%5c|%00|%25(?:2f|5c|00|2e))/iu;
-const IGNORED_SOURCE_NAMES = new Set(["__pycache__", ".ds_store"]);
+const IGNORED_SOURCE_NAMES = new Set(["__pycache__", ".ds_store", ".git", ".venv", "venv", "node_modules"]);
 const IGNORED_SOURCE_EXT_RE = /\.(?:pyc|pyo)$/iu;
 const LICENSE_TEXT_RULES: ReadonlyArray<readonly [RegExp, string]> = [
 	[/\bapache\s+license\b[\s\S]{0,120}\bversion\s+2\.0\b|\bapache-2\.0\b/iu, "Apache-2.0"],

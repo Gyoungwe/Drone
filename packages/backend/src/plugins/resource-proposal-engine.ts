@@ -1,5 +1,9 @@
 import { basename } from "node:path";
-import type { ContextualDecisionEffect, ResourceProposalType } from "@gyoungwe/drone-contracts/nsh-protocol";
+import type {
+	ContextualDecisionEffect,
+	McpReloadReceipt,
+	ResourceProposalType,
+} from "@gyoungwe/drone-contracts/nsh-protocol";
 import type {
 	PermissionConfirm,
 	PermissionContextualOutcome,
@@ -79,13 +83,14 @@ export interface ResourceProposalEngineDeps {
 	readonly confirm?: PermissionConfirm;
 	readonly signal?: AbortSignal;
 	readonly reloadResourceLoader?: () => Promise<void>;
-	readonly reloadMcpSessions?: (cwd?: string) => Promise<void>;
+	readonly reloadMcpSessions?: (cwd?: string) => Promise<McpReloadReceipt | undefined>;
 	readonly getLoadedSkills?: () => readonly string[];
 	readonly getRegisteredTools?: () => readonly string[];
 	readonly fetchOpts?: SafeFetchOptions;
 	readonly grantService?: GrantService;
 	readonly sciencePackFetcher?: ScienceSkillFetcher;
 	readonly scienceArchiveFetcher?: ScienceArchiveFetcher;
+	readonly localAgPluginsDir?: string;
 }
 
 function sanitizeReason(raw: unknown): string {
@@ -144,6 +149,7 @@ export async function executeResourceProposal(
 	// 1. Strict controlled whitelist validation BEFORE quota/UI/disk access.
 	const validated = resolveTrustedProposalTarget(deps.agentDir, deps.cwd, proposalType, targetId, {
 		projectTrusted: deps.projectTrusted,
+		localAgPluginsDir: deps.localAgPluginsDir,
 	});
 	if (!validated.ok) {
 		return { proposed: false, applied: false, error: validated.code, message: validated.error, targetId };
@@ -195,6 +201,20 @@ export async function executeResourceProposal(
 	return await requestAndApplyProposal(target, reason, deps, sessionState);
 }
 
+function cancelledProposal(targetId: string, proposalType: ResourceProposalType, error?: string) {
+	return {
+		proposed: true,
+		applied: false,
+		cancelled: true,
+		muted: false,
+		reloaded: false,
+		pendingReload: false,
+		...(error ? { error } : {}),
+		targetId,
+		proposalType,
+	};
+}
+
 async function requestAndApplyProposal(
 	target: Extract<ReturnType<typeof resolveTrustedProposalTarget>, { ok: true }>["target"],
 	reason: string,
@@ -224,17 +244,8 @@ async function requestAndApplyProposal(
 			deps.signal,
 		);
 	} catch {
-		return {
-			proposed: true,
-			applied: false,
-			cancelled: true,
-			muted: false,
-			error: "APPROVAL_ERROR",
-			targetId,
-			proposalType,
-		};
+		return cancelledProposal(targetId, proposalType, "APPROVAL_ERROR");
 	}
-
 	if (
 		outcome?.effect === "resource_dismiss_session" ||
 		outcome?.effect === "deny" ||
@@ -251,20 +262,19 @@ async function requestAndApplyProposal(
 			...(outcome.feedback ? { feedback: outcome.feedback } : {}),
 		};
 	}
-	if (!allowed) {
-		return { proposed: true, applied: false, cancelled: true, muted: false, targetId, proposalType };
-	}
+	if (!allowed || deps.signal?.aborted) return cancelledProposal(targetId, proposalType);
 	const effect = outcome?.effect;
 	if (!outcome?.allowed || !effect || !ALLOWED_APPROVE_EFFECTS[proposalType].has(effect)) {
 		return {
 			proposed: true,
 			applied: false,
+			reloaded: false,
+			pendingReload: false,
 			error: "INVALID_APPROVAL_EFFECT",
 			message: `Approval effect "${String(effect ?? "missing")}" is not valid for proposalType "${proposalType}"`,
 			targetId,
 		};
 	}
-
 	const applied = await applyApprovedResourceProposal(target, effect, deps);
 	return { proposed: true, ...applied };
 }

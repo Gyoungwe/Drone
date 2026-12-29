@@ -18,6 +18,7 @@ import type { BioContextRuntimeAvailability, SkillCatalogSourceInfo } from "../n
 import { droneDir } from "../storage/drone-dir";
 import type { RedundancyAuditItem } from "./redundancy-auditor";
 import type { InstalledPluginRecord } from "./registry";
+import { describePackEffectiveSource } from "./science-bundled-source";
 import {
 	SCIENCE_SKILLS_BASELINE_COMMIT,
 	SCIENCE_SKILLS_DEFAULT_REF,
@@ -169,24 +170,41 @@ function runtimeForMcp(item: CachedBioContextItem, rt: BioContextRuntimeAvailabi
 	return { badge: `本地 ${cmd || "stdio"}`, ready: false };
 }
 
+export function normalizeProposalLicense(raw: string | undefined): string {
+	const trimmed = typeof raw === "string" ? raw.trim() : "";
+	if (!trimmed || /^(?:unknown|unspecified|none|n\/a)$/iu.test(trimmed)) return "待核验";
+	return trimmed;
+}
+
 export function buildPackContext(
 	pack: SciencePackDefinition,
 	proposalType: "install_missing" | "enable_existing",
 	rt: BioContextRuntimeAvailability,
+	extra?: {
+		readonly localPluginRoots?: readonly string[];
+		readonly metadata?: Readonly<Record<string, string>>;
+	},
 ): PermissionResourceProposalContext {
 	const views = pack.views.length ? ` + ${pack.views.length} 视图` : "";
 	const mcps = pack.mcpServers.length ? ` + ${pack.mcpServers.length} MCP` : "";
+	const effective = describePackEffectiveSource(pack, extra?.localPluginRoots);
 	return {
 		resourceKind: "pack",
 		proposalType,
 		targetId: `pack:builtin:${pack.packId}`,
 		title: pack.name[0],
-		sourceRepo: pack.skills.length ? SCIENCE_SKILLS_REPO : pack.sourceDisplay,
-		license: pack.license,
+		sourceRepo: effective.sourceRepo,
+		license: normalizeProposalLicense(pack.license),
 		itemCountSummary: `含 ${pack.skills.length} 项技能${mcps}${views}`,
 		runtimeBadge: rt.uv ? "uv（已就绪）" : "需安装 uv",
 		runtimeReady: rt.uv,
 		securityBadge: "内置科研包 · 安全校验通过",
+		metadata: {
+			sourceOrigin: effective.sourceOrigin,
+			bundleSha256: effective.bundleSha256,
+			upstreamCommit: SCIENCE_SKILLS_BASELINE_COMMIT,
+			...(extra?.metadata ?? {}),
+		},
 	};
 }
 
@@ -201,7 +219,7 @@ export function buildSkillContext(
 		targetId: `skill:${source.id}:${item.slug}`,
 		title: item.name || item.slug,
 		sourceRepo: source.repo,
-		license: item.license || source.license,
+		license: normalizeProposalLicense(item.license || source.license),
 		itemCountSummary: item.hasScripts ? "含可执行脚本（经安全扫描）" : "纯文档技能",
 		runtimeBadge: item.hasScripts ? (rt.uv ? "uv（已就绪）" : "需安装 uv") : "零外部依赖",
 		runtimeReady: !item.hasScripts || rt.uv,
@@ -213,6 +231,7 @@ export function buildMcpContext(
 	item: CachedBioContextItem,
 	proposalType: "install_missing" | "enable_existing",
 	rt: BioContextRuntimeAvailability,
+	metadata?: Readonly<Record<string, string>>,
 ): PermissionResourceProposalContext {
 	const runtime = runtimeForMcp(item, rt);
 	return {
@@ -221,11 +240,12 @@ export function buildMcpContext(
 		targetId: `mcp:biocontext:${item.id}`,
 		title: item.name,
 		sourceRepo: item.codeRepository || item.homepage,
-		license: item.license || "MIT",
+		license: normalizeProposalLicense(item.license),
 		itemCountSummary: `BioContext MCP · 含 ${item.toolCount} 个工具（${item.defaultExposure}）`,
 		runtimeBadge: runtime.badge,
 		runtimeReady: runtime.ready,
 		securityBadge: "BioContext 安全审计通过",
+		...(metadata ? { metadata } : {}),
 	};
 }
 
@@ -241,12 +261,45 @@ export function buildUpdatePluginContext(
 		targetId,
 		title: rec.manifest.name[0] ?? rec.pluginKey,
 		sourceRepo: repo,
-		license: rec.manifest.license,
+		license: normalizeProposalLicense(rec.manifest.license),
 		itemCountSummary: `含 ${rec.manifest.skills.length} 项技能`,
 		runtimeBadge: "原子升级 + 域名漂移保护",
 		runtimeReady: true,
 		securityBadge: "上游缓存已校验",
 		diffSummary,
+	};
+}
+
+export function buildLocalAgContext(
+	targetId: string,
+	info: {
+		readonly pluginId: string;
+		readonly displayName: string;
+		readonly version: string;
+		readonly license: string;
+		readonly skillCount: number;
+		readonly mcpCount: number;
+		readonly effectiveConfigDigest: string;
+	},
+	rt: BioContextRuntimeAvailability,
+): PermissionResourceProposalContext {
+	const mcps = info.mcpCount ? ` + ${info.mcpCount} MCP` : "";
+	return {
+		resourceKind: "local_antigravity",
+		proposalType: "install_missing",
+		targetId,
+		title: info.displayName,
+		sourceRepo: `.gemini/config/plugins/${info.pluginId}`,
+		license: normalizeProposalLicense(info.license),
+		itemCountSummary: `含 ${info.skillCount} 项技能${mcps}（v${info.version}）`,
+		runtimeBadge: rt.uv ? "uv（已就绪）" : "需安装 uv",
+		runtimeReady: rt.uv,
+		securityBadge: "本机 Antigravity · 安全快照同步",
+		metadata: {
+			sourceOrigin: "local_ag",
+			version: info.version,
+			effectiveConfigDigest: info.effectiveConfigDigest,
+		},
 	};
 }
 

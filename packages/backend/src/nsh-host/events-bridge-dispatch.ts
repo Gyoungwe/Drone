@@ -109,8 +109,62 @@ export function mapResolvedDecision(res: SharedPermissionResolved): PermissionDe
 	return res.answer === "allowSession" ? "session" : "once";
 }
 
+const PROPOSAL_PREFIX_BY_TYPE: Readonly<Record<string, RegExp>> = {
+	install_missing: /^(?:pack:builtin:|skill:|mcp:biocontext:|local_ag:).+$/iu,
+	enable_existing: /^(?:pack:builtin:|mcp:biocontext:).+$/iu,
+	update_upstream: /^update:.+$/iu,
+	dedup_archive: /^dedup:.+$/iu,
+};
+const PROPOSAL_EFFECTS_BY_TYPE: Readonly<Record<string, ReadonlySet<string>>> = {
+	install_missing: new Set(["resource_install_global", "resource_install_project"]),
+	enable_existing: new Set(["resource_enable_project", "resource_enable_global"]),
+	update_upstream: new Set(["resource_update"]),
+	dedup_archive: new Set(["resource_dedup_archive"]),
+};
+const PROPOSAL_SAFE_TARGET_RE = /^[A-Za-z0-9._:/-]+$/u;
+const PROPOSAL_UNSAFE_TARGET_RE =
+	/(?:https?:\/\/|git\+|ssh:\/\/|ftp:\/\/|file:\/\/|javascript:|data:|%|\.\.|\\|(?:^|:)(?:protected|symlink):|augmented-nature|__proto__|constructor|prototype)/iu;
+const PROPOSAL_UNSAFE_BADGE_RE =
+	/\b(?:blocked|failed|untrusted|rejected|denied|unsafe|malicious|high[- ]?risk|unverified)\b|拦截|未通过|不安全|高危|拒绝|未验证/iu;
+
+function resolveResourceProposalRisk(req: SharedPermissionRequest): PermissionRequest["risk"] {
+	const ctx = req.resourceProposalContext;
+	const pType = typeof ctx?.proposalType === "string" ? ctx.proposalType : "";
+	const targetId = typeof ctx?.targetId === "string" ? ctx.targetId.trim() : "";
+	const prefixRe = PROPOSAL_PREFIX_BY_TYPE[pType];
+	const allowedEffects = PROPOSAL_EFFECTS_BY_TYPE[pType];
+	if (req.kind !== "other" || !ctx || !prefixRe || !allowedEffects) return "high";
+	if (
+		!targetId ||
+		targetId.length > 200 ||
+		!PROPOSAL_SAFE_TARGET_RE.test(targetId) ||
+		PROPOSAL_UNSAFE_TARGET_RE.test(targetId) ||
+		!prefixRe.test(targetId)
+	) {
+		return "high";
+	}
+	if (typeof ctx.securityBadge === "string" && PROPOSAL_UNSAFE_BADGE_RE.test(ctx.securityBadge)) {
+		return "high";
+	}
+	if (Array.isArray(req.options)) {
+		for (const opt of req.options) {
+			if (opt.effect === "deny" || opt.effect === "resource_dismiss_session") continue;
+			if (!allowedEffects.has(opt.effect)) return "high";
+		}
+	}
+	if (
+		pType === "enable_existing" ||
+		pType === "dedup_archive" ||
+		/^pack:builtin:|^local_ag:/iu.test(targetId)
+	) {
+		return "low";
+	}
+	return "medium";
+}
+
 function resolvePermissionRisk(req: SharedPermissionRequest): PermissionRequest["risk"] {
 	if (req.scenario === "credential_grant") return "low";
+	if (req.scenario === "resource_proposal") return resolveResourceProposalRisk(req);
 	if (req.scenario === "bash_irreversible" || req.scenario === "protected_write") return "high";
 	if ((req.scenario === "mcp_read" || req.scenario === "bash_read") && !req.sessionOnly && !req.explicit) {
 		return "low";

@@ -170,6 +170,18 @@ function copyDirClean(srcDir, dstDir, visited = new Set(), options = {}) {
 	}
 }
 
+function copyBundledScienceArchive(repoRoot, outDir) {
+	const src = join(repoRoot, "packages/backend/assets/science-skills-locked.tar.gz");
+	if (!existsSync(src)) {
+		throw new Error(`Required bundled science archive not found: ${src}`);
+	}
+	const dstDir = join(outDir, "assets");
+	mkdirSync(dstDir, { recursive: true });
+	const content = readFileSync(src);
+	writeFileSync(join(dstDir, "science-skills-locked.tar.gz"), content);
+	return sha256Buffer(content);
+}
+
 function copyHarnessAgents(repoRoot, outDir) {
 	const srcAgentsDir = join(repoRoot, "packages/harness/agents");
 	const dstAgentsDir = join(outDir, "harness/agents");
@@ -331,12 +343,13 @@ export async function buildNshHostBundle(options = {}) {
 	}
 
 	const agents = copyHarnessAgents(repoRoot, outDir);
+	const scienceArchiveSha256 = copyBundledScienceArchive(repoRoot, outDir);
 	const extensionsStaged = copyExtensionPackages(repoRoot, outDir, Boolean(options.allowUnstagedExtensions));
 	const entrySha256 = sha256Buffer(readFileSync(entryOutPath));
 	const manifestPath = join(outDir, "host-manifest.json");
 	writeFileSync(
 		manifestPath,
-		`${JSON.stringify({ schemaVersion: 1, entry: "nsh-host.mjs", entrySha256, agents, builtAt: new Date().toISOString() }, null, 2)}\n`,
+		`${JSON.stringify({ schemaVersion: 1, entry: "nsh-host.mjs", entrySha256, agents, scienceArchiveSha256, builtAt: new Date().toISOString() }, null, 2)}\n`,
 		"utf8",
 	);
 	const selfCheck = runBundledSelfCheck(outDir, entryOutPath, entrySha256);
