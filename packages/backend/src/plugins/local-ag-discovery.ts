@@ -2,7 +2,7 @@ import { constants, lstatSync, realpathSync } from "node:fs";
 import { open, readdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
-import { isPrototypeKey } from "../nsh-host/handlers/settings-guards";
+import { assertNoSymlinkAncestors, isPrototypeKey } from "../nsh-host/handlers/settings-guards";
 import { safeJsonParse } from "../nsh-host/handlers/skills-fetch";
 import { isIsolatedCredentialSkill } from "./managed-env-hint";
 import { PluginRegistryStore } from "./registry";
@@ -96,7 +96,7 @@ async function countMcpEntries(pluginDir: string): Promise<number> {
 	const doc = parseJsonRecord(await readNoFollow(join(pluginDir, "mcp_config.json"), MAX_MANIFEST_BYTES));
 	if (!doc) return 0;
 	const table = isRecord(doc.mcpServers) ? doc.mcpServers : doc;
-	return Object.entries(table).filter(([k, v]) => !isPrototypeKey(k) && isRecord(v)).length;
+	return Object.entries(table).filter(([k, v]) => !isPrototypeKey(k.toLowerCase()) && isRecord(v)).length;
 }
 
 async function detectLocalLicense(pluginDir: string, explicit: unknown): Promise<string> {
@@ -131,7 +131,10 @@ async function inspectPluginDir(
 	entryName: string,
 	importedDirs: ReadonlySet<string>,
 ): Promise<LocalAgPluginSummary | null> {
-	const realDir = safeRealpath(join(realRoot, entryName));
+	const entryPath = join(realRoot, entryName);
+	const entrySt = lstatSync(entryPath, { throwIfNoEntry: false });
+	if (!entrySt || entrySt.isSymbolicLink() || !entrySt.isDirectory()) return null;
+	const realDir = safeRealpath(entryPath);
 	if (!realDir || !isInside(realDir, realRoot)) return null;
 	const doc = parseJsonRecord(await readNoFollow(join(realDir, "plugin.json"), MAX_MANIFEST_BYTES));
 	if (!doc) return null;
@@ -164,7 +167,12 @@ export async function discoverLocalAntigravityPlugins(
 ): Promise<readonly LocalAgPluginSummary[]> {
 	const rawRoot = resolve(options.pluginsDir ?? defaultLocalAgPluginsDir());
 	const rootSt = lstatSync(rawRoot, { throwIfNoEntry: false });
-	const realRoot = rootSt && !rootSt.isSymbolicLink() && rootSt.isDirectory() ? safeRealpath(rawRoot) : null;
+	if (!rootSt || rootSt.isSymbolicLink() || !rootSt.isDirectory()) return [];
+	const safeAncestors = await assertNoSymlinkAncestors(rawRoot).then(
+		() => true,
+		() => false,
+	);
+	const realRoot = safeAncestors ? safeRealpath(rawRoot) : null;
 	if (!realRoot) return [];
 	const importedDirs = collectImportedDirs(options);
 	const limit = Math.max(1, Math.min(options.maxPlugins ?? 64, 256));

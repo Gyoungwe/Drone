@@ -8,12 +8,13 @@ import type {
 	PluginSourceKind,
 	PluginViewerKind,
 } from "@gyoungwe/drone-contracts/nsh-protocol";
-import { isPrototypeKey } from "../nsh-host/handlers/settings-guards";
+import { isBlockedEnvKey, isPrototypeKey } from "../nsh-host/handlers/settings-guards";
 import { safeJsonParse } from "../nsh-host/handlers/skills-fetch";
 import { isExecutableScriptPath } from "../nsh-host/handlers/skills-security";
 import { NshHostError } from "../nsh-host/types";
 import { isIsolatedCredentialSkill } from "./managed-env-hint";
 import { normalizeSuggestedPrompts } from "./science-prompts";
+import { isHijackEnvKey } from "./secret-injector";
 import { assertSafeTreeRelativePath, detectLicenseFromTree } from "./source-tree";
 
 export type ManifestFormat = "antigravity" | "claude" | "drone_builtin";
@@ -80,6 +81,7 @@ const SIDECAR_VIEW_ALIASES: Readonly<Record<string, PluginViewerKind>> = {
 	dataset_viewer: "dataset",
 };
 const VALID_DELIVERIES = new Set<string>(["bearer", "env", "header", "email_param"]);
+const SAFE_AUTH_ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/u;
 
 function parseJsonFile(files: Map<string, ManifestTreeFile>, path: string): Record<string, unknown> | null {
 	const file = files.get(path);
@@ -127,13 +129,23 @@ function parseAuthProviders(authObj: Record<string, unknown> | null): PluginProv
 	const table = isRecord(authObj.providers) ? authObj.providers : authObj;
 	const out: PluginProviderRequirementDto[] = [];
 	for (const [provider, cfg] of Object.entries(table)) {
-		if (isPrototypeKey(provider) || !isRecord(cfg)) continue;
+		if (isPrototypeKey(provider) || isPrototypeKey(provider.toLowerCase()) || !isRecord(cfg)) continue;
 		const domains = Array.isArray(cfg.domains) ? cfg.domains.filter((d): d is string => Boolean(str(d))) : [];
 		const envSrc = cfg.envKeys ?? cfg.env;
-		const rawKeys = Array.isArray(envSrc) ? envSrc : isRecord(envSrc) ? Object.keys(envSrc) : [];
+		const rawKeys = Array.isArray(envSrc)
+			? envSrc.filter((k): k is string => typeof k === "string")
+			: isRecord(envSrc)
+				? Object.entries(envSrc).flatMap(([k, v]) => (typeof v === "string" ? [k] : []))
+				: [];
 		const envKeys = rawKeys
-			.filter((k): k is string => Boolean(str(k)) && !isPrototypeKey(k))
-			.map((k) => k.trim());
+			.map((k) => k.trim())
+			.filter(
+				(k) =>
+					SAFE_AUTH_ENV_KEY_RE.test(k) &&
+					!isPrototypeKey(k.toLowerCase()) &&
+					!isBlockedEnvKey(k) &&
+					!isHijackEnvKey(k),
+			);
 		const rawM = String(cfg.method ?? cfg.type ?? "api_key").toLowerCase();
 		const method: PluginAuthMethod = rawM === "oauth" ? "oauth" : rawM === "email" ? "email" : "api_key";
 		const rawDel = str(cfg.delivery)?.toLowerCase();

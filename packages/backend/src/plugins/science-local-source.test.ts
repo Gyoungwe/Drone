@@ -1,9 +1,10 @@
+import { existsSync } from "node:fs";
 import { link, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { afterEach, expect, it, vi } from "vitest";
-import { materializeBuiltinPackFiles } from "./science-fetch";
+import { materializeBuiltinPackFiles, projectManagedSkills } from "./science-fetch";
 import { readLocalScienceSkill } from "./science-local-source";
 import { getSciencePack } from "./science-packs";
 
@@ -91,7 +92,49 @@ it("blocks isolated credentials skill and rejects path traversal, symlinks, and 
 	await writeFile(outsideFile, "TOP_SECRET", "utf8");
 
 	await seedLocalSkill(pluginRoot, "credentials");
-	await expect(readLocalScienceSkill("credentials", [pluginRoot])).resolves.toBeNull();
+	for (const credVariant of ["credentials", "CREDENTIALS", "Credentials"]) {
+		await expect(readLocalScienceSkill(credVariant, [pluginRoot])).resolves.toBeNull();
+	}
+
+	// Defense-in-depth: projectManagedSkills must refuse to write credentials even if componentOwners is tampered
+	const projRoot = join(root, "projected-skills");
+	const credContent = Buffer.from("# never write ~/.env\n", "utf8");
+	const projected = await projectManagedSkills(
+		projRoot,
+		[
+			{
+				relativePath: "skills/credentials/SKILL.md",
+				content: credContent,
+				sizeBytes: credContent.byteLength,
+				sha256: "0".repeat(64),
+			},
+			{
+				relativePath: "skills/CREDENTIALS/SKILL.md",
+				content: credContent,
+				sizeBytes: credContent.byteLength,
+				sha256: "0".repeat(64),
+			},
+		],
+		{
+			"skill:credentials": {
+				key: "skill:credentials",
+				kind: "skill",
+				componentId: "credentials",
+				owners: ["inst"],
+				managedByDrone: true,
+			},
+			"skill:CREDENTIALS": {
+				key: "skill:CREDENTIALS",
+				kind: "skill",
+				componentId: "CREDENTIALS",
+				owners: ["inst"],
+				managedByDrone: true,
+			},
+		},
+	);
+	expect(projected).toEqual([]);
+	expect(existsSync(join(projRoot, "credentials"))).toBe(false);
+	expect(existsSync(join(projRoot, "CREDENTIALS"))).toBe(false);
 
 	for (const badId of ["../etc", "a/b", "..", "__proto__", "constructor", "foo\\bar"]) {
 		await expect(readLocalScienceSkill(badId, [pluginRoot])).rejects.toMatchObject({ code: "INVALID_PATH" });

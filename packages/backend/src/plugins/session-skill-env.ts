@@ -75,8 +75,10 @@ export function registerHostPluginSecurityContext(
 	const key = resolve(agentDir);
 	hostSecurityContexts.set(key, context);
 	return () => {
-		if (hostSecurityContexts.get(key) === context) hostSecurityContexts.delete(key);
-		void disposeAllSessionLsCompatShims(agentDir);
+		if (hostSecurityContexts.get(key) === context) {
+			hostSecurityContexts.delete(key);
+			void disposeAllSessionLsCompatShims(agentDir);
+		}
 	};
 }
 
@@ -106,11 +108,10 @@ export function isPluginEnabledInProject(
 	return globalRec ? evalRecord(globalRec) : false;
 }
 
-/** True only when `builtin:literature` or an enabled plugin with `citation_checker`/`paper_finder` is active in `cwd`. */
+/** True only when an enabled plugin with `citation_checker`/`paper_finder` is active in `cwd`. */
 export function requiresLsCompatShim(registry: PluginRegistryStore, cwd: string): boolean {
 	for (const plugin of registry.read().plugins) {
 		if (!isPluginEnabledInProject(registry, plugin.installId, cwd)) continue;
-		if (plugin.pluginKey === "builtin:literature") return true;
 		const disabled = new Set(plugin.disabledSkillIds);
 		if (plugin.manifest.skills.some((s) => LS_COMPAT_SKILL_IDS.has(s.id) && !disabled.has(s.id))) {
 			return true;
@@ -148,6 +149,11 @@ export async function attachSessionLsCompatShim(
 	const sessionId = options.sessionId?.trim() || `ephemeral-${randomUUID()}`;
 	const key = sessionShimKey(agentDir, sessionId);
 	let entry = activeSessionShims.get(key);
+	if (entry?.shim?.closed) {
+		activeSessionShims.delete(key);
+		entry.unregisterRedaction?.();
+		entry = undefined;
+	}
 	if (!entry) {
 		const created: ActiveSessionShimEntry = {
 			agentKey: resolve(agentDir),

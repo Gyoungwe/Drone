@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { hasControlChar } from "@gyoungwe/drone-contracts";
 import type { PluginScope } from "@gyoungwe/drone-contracts/nsh-protocol";
 import { isBlockedMcpHost, isLoopbackHttpUrl, isPrototypeKey } from "../nsh-host/handlers/settings-guards";
@@ -59,7 +59,9 @@ export const VIRTUAL_VIEWER_MCP_IDS: ReadonlySet<string> = new Set([
 	"dataset_viewer",
 ]);
 const SAFE_MCP_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/u;
-const FLAG_ASSIGN_RE = /^(--?[A-Za-z0-9_-]+=)(.+)$/u;
+const FLAG_ASSIGN_RE = /^(--?[A-Za-z0-9_.-]+=)(.+)$/u;
+const SAFE_FLAG_RE = /^(?:-[A-Za-z0-9]+|--[A-Za-z0-9][A-Za-z0-9_.-]*)$/u;
+const SAFE_SCOPED_PKG_RE = /^@[a-z0-9][a-z0-9._-]*\/[a-z0-9][a-z0-9._-]*(?:@[A-Za-z0-9._^~+-]+)?$/u;
 const DRIVE_PREFIX_RE = /^[A-Za-z]:/u;
 const PLUGIN_ROOT_TOKEN = ["$", "{PLUGIN_ROOT}"].join("");
 const PLUGIN_DATA_TOKEN = ["$", "{PLUGIN_DATA}"].join("");
@@ -126,10 +128,25 @@ function safeRealpath(p: string): string | null {
 	}
 }
 
+const DARWIN_OS_ROOT_SYMLINKS = new Set(["/var", "/tmp", "/etc"]);
+
+function hasSymlinkAncestorSync(targetPath: string): boolean {
+	let cur = resolve(targetPath);
+	for (;;) {
+		const parent = dirname(cur);
+		if (parent === cur) return false;
+		cur = parent;
+		if (process.platform === "darwin" && DARWIN_OS_ROOT_SYMLINKS.has(cur)) continue;
+		const st = lstatSync(cur, { throwIfNoEntry: false });
+		if (st?.isSymbolicLink()) return true;
+	}
+}
+
 function resolveRegularDirRoot(dirPath: string | undefined, requireExists: boolean): string | null {
 	if (!dirPath || hasControlChar(dirPath, { includeLineSeparators: true }) || !isAbsolute(dirPath))
 		return null;
 	const resolved = resolve(dirPath);
+	if (hasSymlinkAncestorSync(resolved)) return null;
 	const st = lstatSync(resolved, { throwIfNoEntry: false });
 	if (!st) return requireExists ? null : resolved;
 	return st.isSymbolicLink() || !st.isDirectory() ? null : safeRealpath(resolved);
@@ -160,10 +177,20 @@ function confineRelativeUnderRoot(rootDir: string, rawRel: string): string | nul
 function expandPlaceholder(value: string, token: string, baseDir: string | null): string | null {
 	if (!baseDir) return null;
 	if (value === token) return baseDir;
-	return value.startsWith(`${token}/`)
-		? confineRelativeUnderRoot(baseDir, value.slice(token.length + 1))
-		: null;
+	if (!value.startsWith(`${token}/`)) return null;
+	const rest = value.slice(token.length + 1);
+	if (rest.includes("${")) return null;
+	return confineRelativeUnderRoot(baseDir, rest);
 }
+
+const hasUnsafePathSyntax = (value: string): boolean =>
+	value === ".." ||
+	value.startsWith("../") ||
+	value.includes("/../") ||
+	value.endsWith("/..") ||
+	value.includes("\\") ||
+	DRIVE_PREFIX_RE.test(value) ||
+	isAbsolute(value);
 
 function resolveSingleMcpArg(
 	arg: string,
@@ -174,23 +201,28 @@ function resolveSingleMcpArg(
 	const flagMatch = FLAG_ASSIGN_RE.exec(arg);
 	const prefix = flagMatch?.[1] ?? "";
 	const body = flagMatch?.[2] ?? arg;
-	const hasRoot = body.includes(PLUGIN_ROOT_TOKEN);
-	const hasData = body.includes(PLUGIN_DATA_TOKEN);
-	if (hasRoot && hasData) return null;
-	if (hasRoot || hasData) {
+	if (body.includes("${")) {
+		const hasRoot = body.startsWith(PLUGIN_ROOT_TOKEN);
+		const hasData = body.startsWith(PLUGIN_DATA_TOKEN);
+		if (!hasRoot && !hasData) return null;
 		const expanded = hasRoot
 			? expandPlaceholder(body, PLUGIN_ROOT_TOKEN, realRevisionDir)
 			: expandPlaceholder(body, PLUGIN_DATA_TOKEN, resolvedDataDir);
 		return expanded ? `${prefix}${expanded}` : null;
 	}
-	if (!realRevisionDir || prefix) return arg;
-	if (body === ".." || body.includes("\\") || DRIVE_PREFIX_RE.test(body) || isAbsolute(body)) return null;
-	if (body.startsWith("-") || body.startsWith("@") || /^https?:\/\//iu.test(body)) return arg;
-	if (body.startsWith("./") || body.startsWith("../") || body.includes("/")) {
-		return confineRelativeUnderRoot(realRevisionDir, body.startsWith("./") ? body.slice(2) : body);
+	if (hasUnsafePathSyntax(body)) return null;
+	if (!prefix && body.startsWith("-")) return !body.includes("..") && SAFE_FLAG_RE.test(body) ? arg : null;
+	if (body.startsWith("@")) return !body.includes("..") && SAFE_SCOPED_PKG_RE.test(body) ? arg : null;
+	if (/^https?:\/\//iu.test(body)) return arg;
+	if (body.startsWith("./") || body.includes("/")) {
+		if (!realRevisionDir) return null;
+		const confined = confineRelativeUnderRoot(realRevisionDir, body.startsWith("./") ? body.slice(2) : body);
+		return confined ? `${prefix}${confined}` : null;
 	}
+	if (!realRevisionDir) return arg;
 	const st = lstatSync(resolve(realRevisionDir, body), { throwIfNoEntry: false });
 	if (st?.isSymbolicLink()) return null;
+	if (prefix) return arg;
 	return st?.isFile() ? confineRelativeUnderRoot(realRevisionDir, body) : arg;
 }
 
@@ -224,7 +256,8 @@ function buildControlledMcpEntry(
 	}
 	if (!server.command) return null;
 	const rawCmd = server.command.trim();
-	if (!rawCmd || hasControlChar(rawCmd, { includeLineSeparators: true })) return null;
+	if (!rawCmd || rawCmd.startsWith("-") || hasControlChar(rawCmd, { includeLineSeparators: true }))
+		return null;
 	const resolvedCmd = resolveControlledMcpArgs([rawCmd], options)?.[0];
 	const args = resolveControlledMcpArgs(server.args?.map(String) ?? [], options);
 	if (!resolvedCmd || !args) return null;

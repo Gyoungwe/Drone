@@ -21,7 +21,16 @@ export const ISOLATED_CREDENTIAL_SKILL_IDS: ReadonlySet<string> = new Set(
 );
 
 export function isIsolatedCredentialSkill(skillId: string): boolean {
-	return ISOLATED_CREDENTIAL_SKILL_IDS.has(skillId.trim().toLowerCase());
+	const clean = skillId
+		.trim()
+		.toLowerCase()
+		.replaceAll("\\", "/")
+		.replaceAll(/^\/+|\/+$/gu, "");
+	if (!clean) return false;
+	return clean.split("/").some((seg) => {
+		const norm = seg.replaceAll("-", "_");
+		return ISOLATED_CREDENTIAL_SKILL_IDS.has(norm) || /^_*credentials_*$/u.test(norm);
+	});
 }
 
 const DRONE_CREDENTIALS_NOTICE_MARKER = "<!-- drone-host-managed-credentials -->";

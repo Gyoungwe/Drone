@@ -32,7 +32,7 @@ export const DEFAULT_SOURCE_TREE_LIMITS: Required<SourceTreeLimits> = {
 const PROTO_SEGMENT_RE = /^(?:__proto__|constructor|prototype)$/iu;
 const DRIVE_PREFIX_RE = /^[A-Za-z]:/u;
 const ENCODED_UNSAFE_RE = /(?:%2f|%5c|%00|%25(?:2f|5c|00|2e))/iu;
-const IGNORED_SOURCE_NAMES = new Set(["__pycache__", ".DS_Store"]);
+const IGNORED_SOURCE_NAMES = new Set(["__pycache__", ".ds_store"]);
 const IGNORED_SOURCE_EXT_RE = /\.(?:pyc|pyo)$/iu;
 const LICENSE_TEXT_RULES: ReadonlyArray<readonly [RegExp, string]> = [
 	[/\bapache\s+license\b[\s\S]{0,120}\bversion\s+2\.0\b|\bapache-2\.0\b/iu, "Apache-2.0"],
@@ -47,7 +47,7 @@ const LICENSE_TEXT_RULES: ReadonlyArray<readonly [RegExp, string]> = [
 const LICENSE_CANDIDATE_FILES = ["LICENSE", "LICENSE.md", "LICENSE.txt", "COPYING", "SKILL_LICENSES.md"];
 
 export const isIgnoredSourceEntry = (name: string): boolean =>
-	IGNORED_SOURCE_NAMES.has(name) || IGNORED_SOURCE_EXT_RE.test(name);
+	IGNORED_SOURCE_NAMES.has(name.toLowerCase()) || IGNORED_SOURCE_EXT_RE.test(name);
 
 export const isIgnoredSourcePath = (relPath: string): boolean =>
 	relPath.split("/").some((seg) => isIgnoredSourceEntry(seg));

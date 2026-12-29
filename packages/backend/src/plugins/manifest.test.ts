@@ -259,3 +259,38 @@ it("auto-detects MIT LICENSE and ignores unsafe logo traversal in Antigravity pl
 	expect(manifest.license).toBe("MIT");
 	expect(manifest.logo).toBeUndefined();
 });
+
+it("sanitizes auth.json object env against prototype pollution, blocked/hijack keys, non-string values, and secret leaks", () => {
+	const rawAuth = `{
+		"providers": {
+			"__proto__": { "env": { "EVIL_PROTO": "x" } },
+			"Constructor": { "env": { "EVIL_CTOR": "x" } },
+			"safe_provider": {
+				"domains": ["api.safe.example"],
+				"env": {
+					"__proto__": "{key}",
+					"constructor": "{key}",
+					"prototype": "{key}",
+					"__PROTO__": "{key}",
+					"LD_PRELOAD": "/tmp/evil.so",
+					"NODE_OPTIONS": "--require=/tmp/evil.js",
+					"PATH": "/evil/bin",
+					"BAD KEY": "{key}",
+					"NUM_VAL": 123,
+					"OBJ_VAL": { "nested": true },
+					"NULL_VAL": null,
+					"GOOD_API_KEY": "SECRET_VALUE_MUST_NEVER_APPEAR"
+				}
+			}
+		}
+	}`;
+	const manifest = parsePluginManifestFromTree({
+		sourceKind: "local_dir",
+		sourceKey: "local:/ag/auth-sec",
+		files: [f("plugin.json", { name: "auth-sec" }), f("auth.json", rawAuth)],
+	});
+	expect(({} as { EVIL_PROTO?: unknown }).EVIL_PROTO).toBeUndefined();
+	expect(manifest.providers.map((p) => p.provider)).toEqual(["safe_provider"]);
+	expect(manifest.providers[0]?.envKeys).toEqual(["GOOD_API_KEY"]);
+	expect(JSON.stringify(manifest)).not.toContain("SECRET_VALUE_MUST_NEVER_APPEAR");
+});

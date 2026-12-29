@@ -2,15 +2,18 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
+import { createDefaultPluginAccountsDeps } from "../nsh-host/handlers/plugins-accounts";
 import { buildBuiltinPackManifest } from "./command-index";
 import type { DronePluginManifest } from "./manifest";
 import { PluginRegistryStore } from "./registry";
 import { getSciencePack } from "./science-packs";
+import { SecretInjector } from "./secret-injector";
 import {
 	attachSessionLsCompatShim,
 	buildSessionSkillChildEnv,
 	disposeAllSessionLsCompatShims,
 	disposeSessionLsCompatShim,
+	registerHostPluginSecurityContext,
 	requiresLsCompatShim,
 	resolveSessionSkillEnv,
 	resolveSessionSkillEnvSync,
@@ -224,4 +227,67 @@ it("activates for custom plugins containing enabled citation_checker or paper_fi
 	expect(handle?.shim.closed).toBe(false);
 	await handle?.dispose();
 	expect(handle?.shim.closed).toBe(true);
+});
+
+it("respects disabledSkillIds on builtin:literature, rebuilds after closed shim, and guards stale context unregister", async () => {
+	const { agentDir, projectA, registry } = await makeSandbox();
+	const litPack = getSciencePack("literature");
+	if (!litPack) throw new Error("missing literature pack");
+
+	// Disabling both citation_checker and paper_finder on builtin:literature disables shim injection
+	writePlugin(registry, {
+		installId: "builtin-lit-disabled-skills",
+		manifest: buildBuiltinPackManifest(litPack),
+		disabledSkillIds: ["citation_checker", "paper_finder"],
+	});
+	expect(requiresLsCompatShim(registry, projectA)).toBe(false);
+	const skipped = await resolveSessionSkillEnv(
+		agentDir,
+		projectA,
+		{ registry },
+		{ sessionId: "s-disabled", completePrompt: async () => "unused" },
+	);
+	expect(skipped.env.ANTIGRAVITY_LS_ADDRESS).toBeUndefined();
+
+	// Enable citation_checker -> attach -> directly close shim -> rebuild must spawn a live replacement shim
+	writePlugin(registry, { installId: "builtin-lit-active", manifest: buildBuiltinPackManifest(litPack) });
+	const first = await attachSessionLsCompatShim(
+		agentDir,
+		projectA,
+		{ sessionId: "s-rebuild", completePrompt: async () => "v1" },
+		{ registry },
+	);
+	expect(first).not.toBeNull();
+	await first?.shim.close();
+	expect(first?.shim.closed).toBe(true);
+
+	const rebuilt = await attachSessionLsCompatShim(
+		agentDir,
+		projectA,
+		{ sessionId: "s-rebuild", completePrompt: async () => "v2" },
+		{ registry },
+	);
+	expect(rebuilt).not.toBeNull();
+	expect(rebuilt?.shim.closed).toBe(false);
+	expect(rebuilt?.shim.port).not.toBe(first?.shim.port);
+
+	// Replacing security context and calling old unregister must NOT dispose the active shim
+	const deps = createDefaultPluginAccountsDeps(agentDir);
+	const redactor = new SecretRedactor();
+	const injector = new SecretInjector(deps.accountStore, deps.grantService, redactor);
+	const baseCtx = {
+		accountStore: deps.accountStore,
+		grantService: deps.grantService,
+		injector,
+		redactor,
+		registry,
+	};
+	const unregisterOld = registerHostPluginSecurityContext(agentDir, { ...baseCtx });
+	const unregisterNew = registerHostPluginSecurityContext(agentDir, { ...baseCtx });
+	unregisterOld();
+	await new Promise((r) => setTimeout(r, 20));
+	expect(rebuilt?.shim.closed).toBe(false);
+	unregisterNew();
+	await new Promise((r) => setTimeout(r, 20));
+	expect(rebuilt?.shim.closed).toBe(true);
 });

@@ -7,7 +7,7 @@ import { assertNoSymlinkAncestors } from "../nsh-host/handlers/settings-guards";
 import type { FetchedSkillBundle } from "../nsh-host/handlers/skills-fetch";
 import { NshHostError } from "../nsh-host/types";
 import { type ComponentKey, type ComponentOwnersTable, makeComponentKey } from "./component-owners";
-import { withManagedCredentialsNotice } from "./managed-env-hint";
+import { isIsolatedCredentialSkill, withManagedCredentialsNotice } from "./managed-env-hint";
 import {
 	assertValidScienceCommit,
 	fetchScienceSkillsArchive,
@@ -203,7 +203,8 @@ async function materializeFromArchiveOrLocal(
 	const preferLocal = options.preferLocalUpgrade ?? options.archiveFetcher === undefined;
 	try {
 		const archiveSkills = await fetchScienceSkillsArchive(options.archiveFetcher, commitSha);
-		for (const [skillId, files] of archiveSkills) await atomicReplaceDir(skillsCacheDir, skillId, files);
+		for (const [skillId, files] of archiveSkills)
+			if (!isIsolatedCredentialSkill(skillId)) await atomicReplaceDir(skillsCacheDir, skillId, files);
 		await pruneOldScienceCacheDirs(agentDir, commitSha);
 		for (const skillId of missingSkillIds) {
 			const localFiles =
@@ -345,7 +346,7 @@ export async function projectManagedSkills(
 		if (!m) continue;
 		const skillId = m[1] ?? "";
 		const innerPath = m[2] ?? "";
-		if (!isValidScienceSkillSlug(skillId) || !innerPath) continue;
+		if (!isValidScienceSkillSlug(skillId) || !innerPath || isIsolatedCredentialSkill(skillId)) continue;
 		const list = bySkill.get(skillId) ?? [];
 		list.push(
 			withManagedCredentialsNotice(skillId, { ...file, relativePath: assertSafeTreeRelativePath(innerPath) }),

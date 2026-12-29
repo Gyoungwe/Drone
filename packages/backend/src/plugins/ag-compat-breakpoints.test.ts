@@ -266,9 +266,17 @@ describe("B6: managed-env-hint notice coverage & credentials isolation", () => {
 		);
 	});
 
-	it("marks credentials skill as isolated regardless of case", () => {
-		expect(isIsolatedCredentialSkill("credentials")).toBe(true);
-		expect(isIsolatedCredentialSkill("CREDENTIALS")).toBe(true);
+	it("marks credentials skill as isolated regardless of case, underscore, or path variants", () => {
+		for (const v of [
+			"credentials",
+			"CREDENTIALS",
+			"Credentials",
+			"_credentials",
+			"skills/credentials",
+			"skills/CREDENTIALS/SKILL.md",
+		]) {
+			expect(isIsolatedCredentialSkill(v)).toBe(true);
+		}
 		expect(isIsolatedCredentialSkill("citation_checker")).toBe(false);
 	});
 });
@@ -328,4 +336,7 @@ it("Local AG discovery scans read-only, detects licenses, tracks alreadyImported
 	const symRoot = join(root, "sym-plugins-root");
 	await symlink(pluginsDir, symRoot);
 	expect(await discoverLocalAntigravityPlugins({ pluginsDir: symRoot })).toEqual([]);
+	const symParent = join(root, "sym-parent");
+	await symlink(root, symParent);
+	expect(await discoverLocalAntigravityPlugins({ pluginsDir: join(symParent, "plugins") })).toEqual([]);
 });
