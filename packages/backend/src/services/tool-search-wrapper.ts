@@ -14,6 +14,11 @@ import {
 	TOOL_SEARCH_TOOL_NAME,
 } from "../session-engine/sdk";
 import {
+	createMcpEvictionTracker,
+	isPositiveInt,
+	type McpEvictionTracker,
+} from "./tool-search-eviction-policy";
+import {
 	extractMcpToolNamespace,
 	normalizeMcpNamespace,
 	readConfiguredMcpServers,
@@ -21,58 +26,15 @@ import {
 	type TargetMcpNamespace,
 } from "./tool-search-namespace";
 
+export { DRONE_MCP_IDLE_EVICT_TURNS, isCollapseSystemMessagesModel } from "./tool-search-eviction-policy";
 export const DRONE_TOOL_SEARCH_DEFAULT_LIMIT = 3;
 export const DRONE_TOOL_SEARCH_MAX_LIMIT = 5;
-export const DRONE_MCP_IDLE_EVICT_TURNS = 10;
 
 export interface DroneToolSearchOptions {
 	readonly listConfiguredMcpServers?: (cwd?: string) => readonly string[];
 	readonly idleEvictTurns?: number;
-}
-
-type McpEvictionTracker = ReturnType<typeof createMcpEvictionTracker>;
-
-const isExternalMcpTool = (name: string): boolean => extractMcpToolNamespace(name) !== undefined;
-
-function createMcpEvictionTracker(rawIdleTurns: number = DRONE_MCP_IDLE_EVICT_TURNS) {
-	const idleEvictTurns = isPositiveInt(rawIdleTurns) ? rawIdleTurns : DRONE_MCP_IDLE_EVICT_TURNS;
-	const activated = new Set<string>();
-	const lastUsedTurn = new Map<string, number>();
-	let currentTurn = 0;
-	return {
-		recordActivated(names: readonly string[], alreadyActive: ReadonlySet<string>) {
-			for (const name of names) if (isExternalMcpTool(name) && !alreadyActive.has(name)) activated.add(name);
-		},
-		recordUsed(toolName: string) {
-			if (activated.has(toolName)) lastUsedTurn.set(toolName, currentTurn);
-		},
-		nextTurn() {
-			currentTurn += 1;
-		},
-		evictUnused(pi: Pick<ExtensionAPI, "getActiveTools" | "setActiveTools">): string[] {
-			if (!activated.size) return [];
-			const toEvict = new Set(
-				[...activated].filter((n) => {
-					const usedAt = lastUsedTurn.get(n);
-					return usedAt === undefined || currentTurn - usedAt >= idleEvictTurns;
-				}),
-			);
-			if (!toEvict.size) return [];
-			const current = pi.getActiveTools();
-			const next = current.filter((name) => !toEvict.has(name));
-			for (const name of toEvict) {
-				activated.delete(name);
-				lastUsedTurn.delete(name);
-			}
-			if (next.length !== current.length) pi.setActiveTools(next);
-			return [...toEvict];
-		},
-		reset: () => {
-			activated.clear();
-			lastUsedTurn.clear();
-			currentTurn = 0;
-		},
-	};
+	/** Enable mid-session turn-boundary idle eviction on non-collapsing providers (always disabled on collapseSystemMessages models). */
+	readonly midSessionEvict?: boolean;
 }
 
 function readToolGatePolicy(pi: ExtensionAPI, sessionId: string): TurnGatePolicy | undefined {
@@ -105,8 +67,6 @@ const tokenizeQuery = (query: string): string[] => [
 			.filter((tok) => tok.length >= 2),
 	),
 ];
-const isPositiveInt = (value: unknown): value is number =>
-	typeof value === "number" && Number.isInteger(value) && value > 0;
 const clampSearchLimit = (rawLimit: unknown): unknown =>
 	rawLimit === undefined
 		? DRONE_TOOL_SEARCH_DEFAULT_LIMIT
@@ -382,8 +342,14 @@ export function createDroneToolSearchExtension(options?: DroneToolSearchOptions)
 			pi.on("session_start", resetAll);
 			pi.on("tool_call", (event) => tracker.recordUsed(event.toolName));
 			pi.on("tool_execution_start", (event) => tracker.recordUsed(event.toolName));
-			pi.on("turn_start", () => tracker.nextTurn());
-			pi.on("session_compact", () => void tracker.evictUnused(pi));
+			pi.on("turn_start", (_event, ctx) => {
+				tracker.nextTurn();
+				if (options?.midSessionEvict) tracker.evictUnused(pi, { boundary: "turn", model: ctx?.model });
+			});
+			pi.on(
+				"session_compact",
+				(_event, ctx) => void tracker.evictUnused(pi, { boundary: "compact", model: ctx?.model }),
+			);
 			pi.on("session_shutdown", resetAll);
 			pi.registerTool({
 				...captured,

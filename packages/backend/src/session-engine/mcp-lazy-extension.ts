@@ -14,12 +14,17 @@ import {
 	runAbortableSubStart,
 } from "./mcp-lazy-abort";
 import {
+	buildMcpTailUpdateContext,
+	createFrozenMcpPromptState,
+	type FrozenMcpPromptState,
 	formatCombinedMcpStatus,
 	isDeferredOnlyMcpServer,
 	matchLazyServerForToolName,
 	matchLazyServersForQuery,
 	mergeLazyBeforeAgentStart,
+	noteActivatedLazyServers,
 	readLazyTurnGatePolicy,
+	resetFrozenMcpPromptState,
 	selectWakeTargetsForCommand,
 } from "./mcp-lazy-matching";
 import { McpResourceToolAggregator } from "./mcp-lazy-resources";
@@ -41,7 +46,11 @@ import {
 	type ToolDefinition,
 } from "./sdk";
 
-export { isDeferredOnlyMcpServer } from "./mcp-lazy-matching";
+export {
+	isDeferredOnlyMcpServer,
+	MCP_TAIL_UPDATE_CUSTOM_TYPE,
+	stripTransientConnectingText,
+} from "./mcp-lazy-matching";
 export interface LazyMcpExtensionOptions extends McpExtensionOptions {
 	readonly transportPool?: HostMcpTransportPool;
 }
@@ -64,6 +73,7 @@ interface LazyMcpState {
 	readonly desktopCompactor: DesktopOutputCompactor;
 	readonly eagerServerNames: Set<string>;
 	readonly aborts: LazyAbortScope;
+	readonly frozenPrompt: FrozenMcpPromptState;
 	unbindSessionScope?: () => void;
 	unbindAbortHook?: () => void;
 	eagerServerCount: number;
@@ -155,7 +165,13 @@ async function activateLazyMcpServers(
 		for (const entry of toStart) state.inFlightActivations.set(entry.name, act);
 		waiters.push(act);
 	}
-	if (waiters.length > 0) await raceWithAbort(Promise.all(waiters), sig);
+	if (waiters.length > 0) {
+		await raceWithAbort(Promise.all(waiters), sig);
+		noteActivatedLazyServers(
+			state.frozenPrompt,
+			targets.map((entry) => entry.name),
+		);
+	}
 }
 
 function wrapMcpCommand(
@@ -222,6 +238,7 @@ function createMainProxyPi(
 								await disposeAllSubInstances(state);
 								state.resources.unregisterOwner("main");
 								state.desktopCompactor.clear();
+								resetFrozenMcpPromptState(state.frozenPrompt);
 								await pool.disposeScope(state.scopeId);
 								await h(e, ctx);
 							});
@@ -317,8 +334,10 @@ function attachLazyHooks(
 		loadConfig: baseLoad ? (ctx) => loadPartitionedConfig(baseLoad, state, ctx) : undefined,
 	})(createMainProxyPi(pi, state, pool, options));
 	pi.on("before_agent_start", (ev, ctx) =>
-		mergeLazyBeforeAgentStart(pi, state.subInstances, state.lazyPending, ev, ctx),
+		mergeLazyBeforeAgentStart(pi, state.subInstances, state.lazyPending, ev, ctx, state.frozenPrompt),
 	);
+	pi.on("context", (ev) => buildMcpTailUpdateContext(state.frozenPrompt, ev.messages));
+	pi.on("session_compact", () => resetFrozenMcpPromptState(state.frozenPrompt));
 	pi.on("session_shutdown", async () => {
 		state.aborts.abortAll("Session shutdown", true);
 		state.unbindAbortHook?.();
@@ -328,6 +347,7 @@ function attachLazyHooks(
 		state.lazyPending.clear();
 		state.inFlightActivations.clear();
 		state.desktopCompactor.clear();
+		resetFrozenMcpPromptState(state.frozenPrompt);
 		await disposeAllSubInstances(state);
 		state.resources.unregisterOwner("main");
 		await pool.disposeScope(state.scopeId);
@@ -353,6 +373,7 @@ export function createLazyMcpExtension(options: LazyMcpExtensionOptions = {}): E
 				desktopCompactor: new DesktopOutputCompactor(),
 				eagerServerNames: new Set(),
 				aborts: new LazyAbortScope(),
+				frozenPrompt: createFrozenMcpPromptState(),
 				eagerServerCount: 0,
 			},
 			pool,

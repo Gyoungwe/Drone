@@ -1,4 +1,5 @@
 import { createRequire } from "node:module";
+import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { mcpNamespace } from "@earendil-works/pi-mcp";
 import {
 	isMcpServerAllowedByPolicy,
@@ -16,6 +17,11 @@ const piMcpModule: {
 } = requirePi("./extensions/mcp/index.js");
 
 export const MCP_SERVERS_SECTION_KEY = piMcpModule.MCP_SERVERS_SECTION;
+export const MCP_TAIL_UPDATE_CUSTOM_TYPE = "drone-mcp-update";
+const CODEMODE_SECTION_KEY = "codemode";
+const CONNECTING_BULLET_RE = /^(\s*[-*]\s+[^\s:(]+)\s*\(connecting:[^)\n]*\)/gmu;
+const CONNECTING_INLINE_RE = /\s*\(connecting:\s*its tools are not listed yet[^)\n]*\)/giu;
+const CONNECTING_NS_RE = /^\s*[-*]\s+([^\s:(]+)\s*\(connecting:[^)\n]*\)/gmu;
 
 export const RESOURCE_TOOLS = new Set([
 	"list_mcp_resources",
@@ -245,6 +251,89 @@ export function readLazyTurnGatePolicy(pi: ExtensionAPI, ctx: ExtensionContext):
 	return req.policy;
 }
 
+export interface FrozenMcpPromptState {
+	captured: boolean;
+	mcpServers: string | undefined;
+	codemode: string | undefined;
+	readonly connectingNamespaces: Set<string>;
+	readonly announcedServers: Set<string>;
+	readonly pendingTailNotices: Set<string>;
+}
+
+export function createFrozenMcpPromptState(): FrozenMcpPromptState {
+	return {
+		captured: false,
+		mcpServers: undefined,
+		codemode: undefined,
+		connectingNamespaces: new Set(),
+		announcedServers: new Set(),
+		pendingTailNotices: new Set(),
+	};
+}
+
+export function resetFrozenMcpPromptState(frozen: FrozenMcpPromptState): void {
+	frozen.captured = false;
+	frozen.mcpServers = undefined;
+	frozen.codemode = undefined;
+	frozen.connectingNamespaces.clear();
+	frozen.announcedServers.clear();
+	frozen.pendingTailNotices.clear();
+}
+
+/** Strip transient `(connecting: its tools are not listed yet...)` annotations from top system sections. */
+export function stripTransientConnectingText(section: string | undefined): string | undefined {
+	if (section === undefined) return undefined;
+	return section.replaceAll(CONNECTING_BULLET_RE, "$1").replaceAll(CONNECTING_INLINE_RE, "");
+}
+
+function extractConnectingNamespaces(section: string | undefined): Set<string> {
+	const result = new Set<string>();
+	if (!section) return result;
+	for (const match of section.matchAll(CONNECTING_NS_RE)) {
+		if (match[1]) result.add(match[1]);
+	}
+	return result;
+}
+
+export function noteActivatedLazyServers(frozen: FrozenMcpPromptState, names: readonly string[]): void {
+	if (!frozen.captured) return;
+	for (const name of names) {
+		const label = mcpNamespace(name);
+		if (!frozen.announcedServers.has(label)) frozen.pendingTailNotices.add(label);
+	}
+}
+
+export function buildMcpTailUpdateContext(
+	frozen: FrozenMcpPromptState,
+	messages: readonly AgentMessage[],
+): { messages: AgentMessage[] } | undefined {
+	if (frozen.pendingTailNotices.size === 0) return undefined;
+	const labels = [...frozen.pendingTailNotices].sort((a, b) => a.localeCompare(b));
+	for (const label of labels) frozen.announcedServers.add(label);
+	frozen.pendingTailNotices.clear();
+	const filtered = messages.filter(
+		(msg) => !(msg.role === "custom" && msg.customType === MCP_TAIL_UPDATE_CUSTOM_TYPE),
+	);
+	const notice = {
+		role: "custom" as const,
+		customType: MCP_TAIL_UPDATE_CUSTOM_TYPE,
+		display: false,
+		content: `[MCP update] Newly ready MCP server(s): ${labels.join(", ")}. Discover or call their tools via tool_search or codemode.`,
+		details: { servers: labels },
+		timestamp: Date.now(),
+	};
+	return { messages: [...filtered, notice] };
+}
+
+function applySectionValue(
+	sections: Record<string, string | undefined>,
+	key: string,
+	value: string | undefined,
+): void {
+	if (value !== undefined) sections[key] = value;
+	else delete sections[key];
+}
+
 export async function mergeLazyBeforeAgentStart(
 	pi: ExtensionAPI,
 	subInstances: readonly {
@@ -253,9 +342,28 @@ export async function mergeLazyBeforeAgentStart(
 	lazyPending: ReadonlyMap<string, McpServerEntry>,
 	event: { systemPromptOptions: { sections: Record<string, string | undefined> } },
 	ctx: ExtensionContext,
+	frozen?: FrozenMcpPromptState,
 ): Promise<void> {
 	const policy = readLazyTurnGatePolicy(pi, ctx);
 	const sections = event.systemPromptOptions.sections;
+	const liveConnecting = new Set([
+		...extractConnectingNamespaces(sections[CODEMODE_SECTION_KEY]),
+		...extractConnectingNamespaces(sections[MCP_SERVERS_SECTION_KEY]),
+	]);
+	if (frozen?.captured) {
+		for (const ns of [...frozen.connectingNamespaces]) {
+			if (!liveConnecting.has(ns)) {
+				frozen.connectingNamespaces.delete(ns);
+				if (!frozen.announcedServers.has(ns)) frozen.pendingTailNotices.add(ns);
+			}
+		}
+		const mcpValue = policy
+			? filterServersSectionByPolicy(frozen.mcpServers, (s) => isMcpServerAllowedByPolicy(s, policy))
+			: frozen.mcpServers;
+		applySectionValue(sections, MCP_SERVERS_SECTION_KEY, mcpValue);
+		applySectionValue(sections, CODEMODE_SECTION_KEY, frozen.codemode);
+		return;
+	}
 	let merged = sections[MCP_SERVERS_SECTION_KEY];
 	for (const sub of subInstances) {
 		const subSections: Record<string, string> =
@@ -273,6 +381,14 @@ export async function mergeLazyBeforeAgentStart(
 		merged = mergeLazyServersSection(merged, allowed);
 	}
 	if (policy) merged = filterServersSectionByPolicy(merged, (s) => isMcpServerAllowedByPolicy(s, policy));
-	if (merged) sections[MCP_SERVERS_SECTION_KEY] = merged;
-	else delete sections[MCP_SERVERS_SECTION_KEY];
+	const cleanMcp = stripTransientConnectingText(merged);
+	const cleanCodemode = stripTransientConnectingText(sections[CODEMODE_SECTION_KEY]);
+	if (frozen) {
+		frozen.captured = true;
+		frozen.mcpServers = cleanMcp;
+		frozen.codemode = cleanCodemode;
+		for (const ns of liveConnecting) frozen.connectingNamespaces.add(ns);
+	}
+	applySectionValue(sections, MCP_SERVERS_SECTION_KEY, cleanMcp);
+	applySectionValue(sections, CODEMODE_SECTION_KEY, cleanCodemode);
 }
