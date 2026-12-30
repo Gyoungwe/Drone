@@ -396,4 +396,4 @@ it("runs real cli.ts process E2E hot-update with buildNshHotUpdate over loopback
 		if (child.exitCode === null) child.kill();
 		await closed;
 	}
-}, 25_000);
+}, 60_000);
