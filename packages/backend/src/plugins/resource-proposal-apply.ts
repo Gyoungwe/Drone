@@ -1,4 +1,3 @@
-import { redactSecrets } from "@gyoungwe/drone-contracts";
 import type {
 	ContextualDecisionEffect,
 	McpReloadReceipt,
@@ -11,8 +10,15 @@ import { NshHostError } from "../nsh-host/types";
 import type { GrantService } from "./grant-service";
 import { executeVerifiedMutation, type MutationOutcome } from "./resource-proposal-apply-mutations";
 import { approvalBindingsEqual } from "./resource-proposal-binding";
+import {
+	buildProposalApplyReceipt,
+	sanitizeMcpReloadReceipt,
+	sanitizeReceiptErrorText,
+} from "./resource-proposal-receipt";
 import { type ResolvedProposalTarget, resolveTrustedProposalTarget } from "./resource-proposal-whitelist";
 import type { ScienceArchiveFetcher, ScienceSkillFetcher } from "./science-fetch";
+
+export { buildProposalApplyReceipt, sanitizeMcpReloadReceipt, sanitizeReceiptErrorText };
 
 export interface ApplyProposalDeps {
 	readonly agentDir: string;
@@ -45,6 +51,7 @@ export type AppliedProposalResult =
 			readonly scope: PluginScope;
 			readonly reloaded: boolean;
 			readonly pendingReload: boolean;
+			readonly reloadSkippedByCancel?: boolean;
 			readonly matchedSessions?: number;
 			readonly reloadError?: string;
 			readonly failedItems?: readonly FailedProposalItem[];
@@ -81,31 +88,6 @@ export type AppliedProposalResult =
 			readonly failedItems?: readonly FailedProposalItem[];
 			readonly receipt?: Record<string, unknown>;
 	  };
-
-const LOCAL_ABS_PATH_RE =
-	/(?:[A-Za-z]:[\\/][^\s"'`<>|]+|(?<![A-Za-z0-9_.:/-])\/(?:Users|home|private|var|tmp|opt|etc|root|Volumes|mnt|Library|Applications|srv|usr|bin|sbin|lib|data)\/[^\s"'`<>|]+)/gu;
-// biome-ignore lint/suspicious/noControlCharactersInRegex: strip ANSI escape sequences before control chars
-const RECEIPT_ANSI_RE = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))/gu;
-const RECEIPT_CTRL_OR_FORMAT_RE = /[\p{Cc}\p{Cf}]/gu;
-
-export function sanitizeReceiptErrorText(raw: unknown): string {
-	const text = (raw instanceof Error ? raw.message : String(raw ?? ""))
-		.replaceAll(RECEIPT_ANSI_RE, "")
-		.replaceAll(/[\r\n\t]+/gu, " ")
-		.replaceAll(RECEIPT_CTRL_OR_FORMAT_RE, "")
-		.replaceAll(LOCAL_ABS_PATH_RE, "[path]");
-	return redactSecrets(text, undefined, "[redacted]", { highEntropy: false }).trim().slice(0, 200);
-}
-
-export function sanitizeMcpReloadReceipt(receipt: McpReloadReceipt): McpReloadReceipt {
-	return {
-		...receipt,
-		failed: receipt.failed.map((f) => ({
-			sessionId: sanitizeReceiptErrorText(f.sessionId),
-			error: sanitizeReceiptErrorText(f.error),
-		})),
-	};
-}
 
 function sanitizeReloadError(err: unknown): string {
 	return sanitizeReceiptErrorText(err);
@@ -280,7 +262,8 @@ async function finalizeAppliedMutation(
 			proposalType: verified.proposalType,
 			scope: effectiveScope,
 			reloaded: false,
-			pendingReload: true,
+			pendingReload: false,
+			reloadSkippedByCancel: true,
 			reloadError: "Cancelled before hot reload completed",
 			...(mutation.sourceOrigin ? { sourceOrigin: mutation.sourceOrigin } : {}),
 			...(mutation.bundleSha256 ? { bundleSha256: mutation.bundleSha256 } : {}),

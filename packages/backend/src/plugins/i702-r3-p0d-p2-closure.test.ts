@@ -23,6 +23,7 @@ import { resolveTrustedProposalTarget } from "./resource-proposal-engine";
 import { BUNDLED_SCIENCE_ARCHIVE_SHA256 } from "./science-bundled-source";
 import { materializeBuiltinPackFiles, resolveScienceCacheDir } from "./science-fetch";
 import { getSciencePack } from "./science-packs";
+import { validateSourceTreeEntries } from "./source-tree";
 
 async function makeSandbox(onTestFinished: (fn: () => Promise<void> | void) => void, prefix: string) {
 	const root = await mkdtemp(join(tmpdir(), prefix));
@@ -201,7 +202,16 @@ it("P2-3: viewer-dataset-ui skips in-page Blob download when host bridge exists 
 			INSTANCE_ID: "ds-inst-1",
 			conflictMsg: "",
 			renderBanner: () => undefined,
-			window: withBridge ? { __droneSidecarBridge: { postToHost: (msg: unknown) => posted.push(msg) } } : {},
+			window: withBridge
+				? {
+						__droneSidecarBridge: {
+							postToHost: (msg: unknown) => {
+								posted.push(msg);
+								return true;
+							},
+						},
+					}
+				: {},
 			document: {
 				getElementById: () => makeMockDomElement(),
 				createElement: () => makeMockDomElement(),
@@ -321,11 +331,17 @@ it("Security review R2-P0-C: cwd-scoped archiveRedundant blocks archiving when g
 	if (!genPack) throw new Error("missing genomics pack");
 	const tx = new PluginInstallTransactionManager(agentDir);
 	const manifest = buildBuiltinPackManifest(genPack);
+	const files = validateSourceTreeEntries(
+		manifest.skills.map((s) => ({
+			relativePath: `skills/${s.id}/SKILL.md`,
+			content: Buffer.from(`---\nname: ${s.id}\n---\n# ${s.id}\n`),
+		})),
+	);
 	const inst = await tx.install({
 		manifest,
-		files: [],
+		files,
 		scope: "global",
-		expectedPreviewDigest: computePreviewDigest({ manifest, files: [], scope: "global" }),
+		expectedPreviewDigest: computePreviewDigest({ manifest, files, scope: "global" }),
 	});
 	const leafDir = join(agentDir, "skills", "research-packs/bioskills/clinvar-lookup");
 	await mkdir(leafDir, { recursive: true });

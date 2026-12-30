@@ -117,7 +117,13 @@ it("fails closed on bypassed confirm without outcome, thrown confirm, and forged
 		},
 		state,
 	);
-	expect(errored).toMatchObject({ proposed: true, applied: false, cancelled: true, muted: false });
+	expect(errored).toMatchObject({
+		proposed: true,
+		applied: false,
+		cancelled: false,
+		errorCode: "APPROVAL_ERROR",
+		muted: false,
+	});
 	expect(state.mutedProposalTargets.size).toBe(0);
 
 	const built = buildContextualApproval({

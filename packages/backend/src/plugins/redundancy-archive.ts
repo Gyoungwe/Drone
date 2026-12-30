@@ -1,26 +1,28 @@
-import { createHash, randomBytes } from "node:crypto";
-import {
-	closeSync,
-	constants,
-	fstatSync,
-	lstatSync,
-	openSync,
-	readdirSync,
-	readFileSync,
-	realpathSync,
-} from "node:fs";
-import { copyFile, mkdir, rename, rmdir, unlink } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { lstatSync, readdirSync, realpathSync } from "node:fs";
+import { mkdir } from "node:fs/promises";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import { atomicWriteFileSync } from "../atomic-write";
 import { assertNoSymlinkAncestors, isPrototypeKey } from "../nsh-host/handlers/settings-guards";
 import { safeJsonParse } from "../nsh-host/handlers/skills-fetch";
 import { NshHostError } from "../nsh-host/types";
+import {
+	assertRealpathUnder,
+	dirSha256,
+	type MoveDirFn,
+	moveDir,
+	readRegularNoFollow,
+	realNative,
+	removeTreeNoFollow,
+	reserveUniqueArchiveDir,
+} from "./redundancy-archive-fs";
 import { auditRedundancy, type RedundancyClassification } from "./redundancy-auditor";
+import { sanitizeReceiptErrorText } from "./resource-proposal-receipt";
+
+export { assertRealpathUnder };
 
 const ID_RE = /^dedup-\d{8}-\d{6}(?:-[a-z0-9]{1,8})?$/u;
 const SHA256_RE = /^[0-9a-f]{64}$/u;
-// biome-ignore lint/suspicious/noControlCharactersInRegex: reject path traversal, backslashes, and control characters
-const BAD_RE = /(?:^|\/)\.\.(?:\/|$)|\\|[\u0000-\u001f\u007f]/u;
+const BAD_RE = /(?:^|\/)\.\.(?:\/|$)|\\|[\p{Cc}\p{Cf}]/u;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: reject control chars in stored originalPath
 const CTRL_RE = /[\u0000-\u001f\u007f]/u;
 const VALID_CLS = new Set<RedundancyClassification>([
@@ -31,7 +33,6 @@ const VALID_CLS = new Set<RedundancyClassification>([
 	"user_authored_protected",
 	"system_symlink_protected",
 ]);
-const SAFE_READ_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
 const ARCHIVE_LOCKS = new Map<string, Promise<unknown>>();
 const stat = (p: string) => lstatSync(p, { throwIfNoEntry: false });
 const fail = (c: string, m: string): never => {
@@ -41,7 +42,6 @@ const save = (p: string, d: unknown) =>
 	atomicWriteFileSync(p, `${JSON.stringify(d, null, 2)}\n`, { mode: 0o600, dirMode: 0o700 });
 const badRel = (r: string) =>
 	!r || isAbsolute(r) || BAD_RE.test(r) || r.split("/").some((s) => !s || s === "." || isPrototypeKey(s));
-const realNative = (p: string): Promise<string> => Promise.resolve((realpathSync.native ?? realpathSync)(p));
 
 async function withArchiveLock<T>(archRoot: string, fn: () => Promise<T>): Promise<T> {
 	const key = process.platform === "win32" ? archRoot.toLowerCase() : archRoot;
@@ -74,103 +74,17 @@ export interface ArchiveManifestEntry {
 }
 type Manifest = { schemaVersion: 1; archiveId: string; createdAt: string; entries: ArchiveManifestEntry[] };
 
-export async function assertRealpathUnder(target: string, root: string): Promise<string> {
-	await Promise.all([assertNoSymlinkAncestors(root), assertNoSymlinkAncestors(target)]);
-	const [rr, rt] = await Promise.all([realNative(root), realNative(target)]);
-	const rel = relative(rr, rt);
-	return !rel || rel.startsWith("..") || isAbsolute(rel) ? fail("INVALID_PATH", `Escapes: ${target}`) : rt;
+export interface RestoreArchiveResult {
+	readonly archiveId: string;
+	readonly restored: readonly ArchiveManifestEntry[];
+	readonly remainingCount: number;
+	readonly status: "restored" | "partial_restore";
+	readonly errorCode?: "PARTIAL_RESTORE";
+	readonly restoredItems: readonly string[];
+	readonly remainingItems: readonly string[];
+	readonly cleanupError?: string;
 }
-function readRegularNoFollow(filePath: string): Buffer {
-	const fd = openSync(filePath, SAFE_READ_FLAGS);
-	try {
-		if (!fstatSync(fd).isFile()) fail("INVALID_PATH", `Refused non-regular file: ${filePath}`);
-		return readFileSync(fd);
-	} finally {
-		closeSync(fd);
-	}
-}
-function dirSha256(dir: string): string {
-	const h = createHash("sha256");
-	for (const r of readdirSync(dir, { recursive: true, encoding: "utf8" }).sort()) {
-		const [full, norm, st] = [join(dir, r), r.replaceAll("\\", "/"), lstatSync(join(dir, r))];
-		if (st.isSymbolicLink() || (!st.isDirectory() && !st.isFile()))
-			fail("INVALID_PATH", `Refused unsafe entry: ${norm}`);
-		if (st.isFile() && st.nlink > 1) fail("INVALID_PATH", `Refused hardlink entry: ${norm}`);
-		h.update(st.isDirectory() ? `D:${norm}\n` : `F:${norm}:${st.size}\n`);
-		if (st.isFile()) h.update(readRegularNoFollow(full));
-	}
-	return h.digest("hex");
-}
-async function copyTreeNoFollow(src: string, dest: string): Promise<void> {
-	await mkdir(dest, { recursive: true, mode: 0o700 });
-	for (const n of readdirSync(src)) {
-		const [s, d, st] = [join(src, n), join(dest, n), lstatSync(join(src, n))];
-		if (st.isSymbolicLink() || (!st.isDirectory() && !st.isFile()))
-			fail("INVALID_PATH", `Refused unsafe entry: ${n}`);
-		await (st.isDirectory() ? copyTreeNoFollow(s, d) : copyFile(s, d, constants.COPYFILE_EXCL));
-	}
-}
-async function removeTreeNoFollow(dir: string): Promise<void> {
-	const rootSt = stat(dir);
-	if (!rootSt || rootSt.isSymbolicLink() || !rootSt.isDirectory()) return;
-	for (const n of readdirSync(dir)) {
-		const [p, st] = [join(dir, n), lstatSync(join(dir, n))];
-		if (st.isSymbolicLink() || !st.isDirectory()) await unlink(p);
-		else await removeTreeNoFollow(p);
-	}
-	await rmdir(dir);
-}
-async function moveDir(
-	src: string,
-	dest: string,
-	onDestCommitted?: () => void,
-	onVerifiedDest?: () => void,
-): Promise<{ readonly crossDevicePartialCleanupError?: unknown }> {
-	await mkdir(dirname(dest), { recursive: true, mode: 0o700 });
-	try {
-		await rename(src, dest);
-		onDestCommitted?.();
-		onVerifiedDest?.();
-		return {};
-	} catch (e) {
-		if ((e as NodeJS.ErrnoException)?.code !== "EXDEV") throw e;
-		const expectedHash = dirSha256(src);
-		try {
-			await copyTreeNoFollow(src, dest);
-			if (dirSha256(dest) !== expectedHash) fail("INTEGRITY_MISMATCH", "Cross-device copy checksum mismatch");
-		} catch (copyErr) {
-			await removeTreeNoFollow(dest).catch(() => undefined);
-			throw copyErr;
-		}
-		// Destination copy is SHA-256 verified: record it before removing source so a half-delete never loses manifest tracking.
-		onDestCommitted?.();
-		onVerifiedDest?.();
-		try {
-			await removeTreeNoFollow(src);
-			return {};
-		} catch (cleanupErr) {
-			return { crossDevicePartialCleanupError: cleanupErr };
-		}
-	}
-}
-async function reserveUniqueArchiveDir(
-	archRoot: string,
-	timestamp: string,
-): Promise<{ archiveId: string; archiveDir: string }> {
-	const base = `dedup-${timestamp.replaceAll(/[-:]/gu, "").replace("T", "-").slice(0, 15)}`;
-	for (let attempt = 0; attempt < 16; attempt += 1) {
-		const archiveId = attempt === 0 ? base : `${base}-${randomBytes(4).toString("hex")}`;
-		const archiveDir = join(archRoot, archiveId);
-		try {
-			await mkdir(archiveDir, { mode: 0o700 });
-			return { archiveId, archiveDir };
-		} catch (err) {
-			if ((err as NodeJS.ErrnoException)?.code === "EEXIST") continue;
-			throw err;
-		}
-	}
-	return fail("IO_ERROR", "Unable to reserve unique archive directory");
-}
+
 const hasOverlap = (rels: readonly string[]) =>
 	rels.some((a, i) => rels.some((b, j) => i !== j && (a === b || a.startsWith(`${b}/`))));
 function isEntryShape(e: unknown): e is ArchiveManifestEntry {
@@ -295,7 +209,7 @@ export async function archiveRedundant(
 				if (res.crossDevicePartialCleanupError) {
 					fail(
 						"PARTIAL_ARCHIVE_CLEANUP",
-						`Archived safely to ${archiveId} (manifest saved), but source cleanup failed: ${String(res.crossDevicePartialCleanupError)}`,
+						`Archived safely to ${archiveId} (manifest saved), but source cleanup failed: ${sanitizeReceiptErrorText(res.crossDevicePartialCleanupError) || "cleanup failed"}`,
 					);
 				}
 			}
@@ -314,7 +228,70 @@ export async function archiveRedundant(
 		}
 	});
 }
-export async function restoreArchive(agentDir: string, archiveId: string, itemIds?: readonly string[]) {
+
+async function buildRestorePlan(
+	pending: readonly ArchiveManifestEntry[],
+	archiveDir: string,
+	skillsRoot: string,
+	realSkillsRoot: string,
+): Promise<Array<[string, string, string]>> {
+	const itemsRoot = join(archiveDir, "items");
+	const plan: Array<[string, string, string]> = [];
+	const origRels: string[] = [];
+	const conflictPaths: string[] = [];
+	for (const e of pending) {
+		if (!isSafeEntryPath(e, skillsRoot)) fail("INVALID_PATH", e.id);
+		const origRel = e.archivedRelativePath.slice(6);
+		origRels.push(origRel);
+		const [src, dest] = [resolve(archiveDir, e.archivedRelativePath), resolve(realSkillsRoot, origRel)];
+		const relDest = relative(realSkillsRoot, dest);
+		if (!relDest || relDest.startsWith("..") || isAbsolute(relDest)) fail("INVALID_PATH", e.id);
+		if (!stat(src)?.isDirectory() || stat(src)?.isSymbolicLink()) fail("INVALID_PATH", e.id);
+		await Promise.all([assertRealpathUnder(src, itemsRoot), assertNoSymlinkAncestors(dest)]);
+		if (stat(dest)) {
+			conflictPaths.push(sanitizeReceiptErrorText(origRel) || "[path]");
+			continue;
+		}
+		if (dirSha256(src) !== e.sha256) fail("INTEGRITY_MISMATCH", `Checksum mismatch: ${e.id}`);
+		plan.push([e.id, src, dest]);
+	}
+	if (hasOverlap(origRels)) fail("INVALID_PATH", "Overlapping archive restore targets");
+	if (conflictPaths.length > 0) {
+		throw Object.assign(
+			new NshHostError(
+				"RESTORE_NAME_CONFLICT",
+				`Restore aborted (no files moved): target already exists: ${conflictPaths.join(", ")}`,
+			),
+			{ conflictPaths },
+		);
+	}
+	return plan;
+}
+
+function formatRestoreResult(
+	archiveId: string,
+	restored: readonly ArchiveManifestEntry[],
+	remaining: readonly ArchiveManifestEntry[],
+	cleanupErr?: unknown,
+): RestoreArchiveResult {
+	return {
+		archiveId,
+		restored,
+		remainingCount: remaining.length,
+		status: cleanupErr ? "partial_restore" : "restored",
+		...(cleanupErr ? { errorCode: "PARTIAL_RESTORE" as const } : {}),
+		restoredItems: restored.map((e) => e.id),
+		remainingItems: remaining.map((e) => e.id),
+		...(cleanupErr ? { cleanupError: sanitizeReceiptErrorText(cleanupErr) || "Source cleanup failed" } : {}),
+	};
+}
+
+export async function restoreArchive(
+	agentDir: string,
+	archiveId: string,
+	itemIds?: readonly string[],
+	opts?: { readonly moveDirImpl?: MoveDirFn },
+): Promise<RestoreArchiveResult> {
 	if (typeof archiveId !== "string" || !ID_RE.test(archiveId)) fail("INVALID_ARGS", `Bad id: ${archiveId}`);
 	if (itemIds !== undefined) {
 		if (!Array.isArray(itemIds) || !itemIds.length) fail("INVALID_ARGS", "itemIds must be non-empty");
@@ -322,6 +299,7 @@ export async function restoreArchive(agentDir: string, archiveId: string, itemId
 			if (typeof id !== "string" || !id.trim() || BAD_RE.test(id) || isAbsolute(id)) fail("INVALID_PATH", id);
 		}
 	}
+	const moveFn = opts?.moveDirImpl ?? moveDir;
 	const [skillsRoot, archRoot] = [resolve(agentDir, "skills"), resolve(agentDir, "drone", "archive")];
 	return withArchiveLock(archRoot, async () => {
 		const archiveDir = resolve(archRoot, archiveId);
@@ -333,48 +311,35 @@ export async function restoreArchive(agentDir: string, archiveId: string, itemId
 		if (!pending.length || (filter && pending.length !== filter.size)) fail("NOT_FOUND", "Items missing");
 		await mkdir(skillsRoot, { recursive: true, mode: 0o700 });
 		await assertNoSymlinkAncestors(skillsRoot);
-		const realSkillsRoot = await realNative(skillsRoot);
-		const itemsRoot = join(archiveDir, "items");
-		const plan: Array<[string, string, string]> = [];
-		const origRels: string[] = [];
-		for (const e of pending) {
-			if (!isSafeEntryPath(e, skillsRoot)) fail("INVALID_PATH", e.id);
-			const origRel = e.archivedRelativePath.slice(6);
-			origRels.push(origRel);
-			const [src, dest] = [resolve(archiveDir, e.archivedRelativePath), resolve(realSkillsRoot, origRel)];
-			const relDest = relative(realSkillsRoot, dest);
-			if (!relDest || relDest.startsWith("..") || isAbsolute(relDest)) fail("INVALID_PATH", e.id);
-			if (!stat(src)?.isDirectory() || stat(src)?.isSymbolicLink()) fail("INVALID_PATH", e.id);
-			await Promise.all([assertRealpathUnder(src, itemsRoot), assertNoSymlinkAncestors(dest)]);
-			if (stat(dest)) fail("RESTORE_CONFLICT", `Target exists: ${origRel}`);
-			if (dirSha256(src) !== e.sha256) fail("INTEGRITY_MISMATCH", `Checksum mismatch: ${e.id}`);
-			plan.push([e.id, src, dest]);
-		}
-		if (hasOverlap(origRels)) fail("INVALID_PATH", "Overlapping archive restore targets");
+		const plan = await buildRestorePlan(pending, archiveDir, skillsRoot, await realNative(skillsRoot));
 		const moved: Array<[string, string]> = [];
 		const restoredIds = new Set<string>();
 		const restoredAt = new Date().toISOString();
+		const persistRestored = () => {
+			const entries = mf.entries.map((e) => (restoredIds.has(e.id) ? { ...e, restoredAt } : e));
+			save(join(archiveDir, "manifest.json"), { ...mf, entries });
+			return {
+				restored: entries.filter((e) => restoredIds.has(e.id)),
+				remaining: entries.filter((e) => !e.restoredAt),
+			};
+		};
 		try {
 			for (const [entryId, s, d] of plan) {
-				const res = await moveDir(s, d, () => {
+				const res = await moveFn(s, d, () => {
 					moved.push([s, d]);
 					restoredIds.add(entryId);
 				});
 				if (res.crossDevicePartialCleanupError) {
-					const entries = mf.entries.map((e) => (restoredIds.has(e.id) ? { ...e, restoredAt } : e));
-					save(join(archiveDir, "manifest.json"), { ...mf, entries });
-					fail("PARTIAL_RESTORE", `Restored target but archive cleanup failed for ${d}`);
+					const { restored, remaining } = persistRestored();
+					return formatRestoreResult(archiveId, restored, remaining, res.crossDevicePartialCleanupError);
 				}
 			}
-			const entries = mf.entries.map((e) => (restoredIds.has(e.id) ? { ...e, restoredAt } : e));
-			save(join(archiveDir, "manifest.json"), { ...mf, entries });
-			const remainingCount = entries.filter((e) => !e.restoredAt).length;
-			return { archiveId, restored: entries.filter((e) => restoredIds.has(e.id)), remainingCount };
+			const { restored, remaining } = persistRestored();
+			return formatRestoreResult(archiveId, restored, remaining);
 		} catch (err) {
-			if (err instanceof NshHostError && err.code === "PARTIAL_RESTORE") throw err;
 			const rollbackErrors: string[] = [];
 			for (const [s, d] of moved.reverse())
-				await moveDir(d, s).catch((re) => rollbackErrors.push(`${d}: ${String(re)}`));
+				await moveFn(d, s).catch((re) => rollbackErrors.push(`${d}: ${String(re)}`));
 			if (rollbackErrors.length > 0)
 				fail(
 					"RESTORE_ROLLBACK_FAILED",

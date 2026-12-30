@@ -22,6 +22,7 @@ import {
 } from "./resource-proposal-engine";
 import { loadBundledScienceSkills } from "./science-bundled-source";
 import { getSciencePack } from "./science-packs";
+import { validateSourceTreeEntries } from "./source-tree";
 import { makeUpstreamKey, resolveUpstreamCachePath } from "./upstream-tracker";
 
 async function makeSandbox(onTestFinished: (fn: () => Promise<void> | void) => void, prefix: string) {
@@ -332,11 +333,17 @@ it("R2-P0-C: protects unowned and user-edited research-packs/* leaves while allo
 	const genPack = getSciencePack("genomics");
 	if (!genPack) throw new Error("missing genomics pack");
 	const manifest = buildBuiltinPackManifest(genPack);
+	const files = validateSourceTreeEntries(
+		manifest.skills.map((s) => ({
+			relativePath: `skills/${s.id}/SKILL.md`,
+			content: Buffer.from(`---\nname: ${s.id}\n---\n# ${s.id}\n`),
+		})),
+	);
 	await new PluginInstallTransactionManager(agentDir).install({
 		manifest,
-		files: [],
+		files,
 		scope: "global",
-		expectedPreviewDigest: computePreviewDigest({ manifest, files: [], scope: "global" }),
+		expectedPreviewDigest: computePreviewDigest({ manifest, files, scope: "global" }),
 	});
 	const rel = "research-packs/bioskills/clinvar-lookup";
 	const unownedDir = join(agentDir, "skills", rel);
@@ -363,11 +370,13 @@ it("R2-P0-C: protects unowned and user-edited research-packs/* leaves while allo
 	await writeFile(join(unownedDir, "SKILL.md"), origMd);
 	expect(auditRedundancy(agentDir).archivableItems.some((i) => i.relativePath === rel)).toBe(true);
 
-	const bundledClinvar = loadBundledScienceSkills()
-		.get("clinvar_database")
-		?.find((f) => f.relativePath === "SKILL.md");
-	expect(bundledClinvar).toBeDefined();
-	await rm(join(unownedDir, ".drone-source.json"), { force: true });
-	if (bundledClinvar) await writeFile(join(unownedDir, "SKILL.md"), bundledClinvar.content);
+	const bundledClinvarFiles = loadBundledScienceSkills().get("clinvar_database") ?? [];
+	expect(bundledClinvarFiles.length).toBeGreaterThan(0);
+	await rm(unownedDir, { recursive: true, force: true });
+	for (const f of bundledClinvarFiles) {
+		const dest = join(unownedDir, f.relativePath);
+		await mkdir(join(dest, ".."), { recursive: true });
+		await writeFile(dest, f.content);
+	}
 	expect(auditRedundancy(agentDir).archivableItems.some((i) => i.relativePath === rel)).toBe(true);
 });

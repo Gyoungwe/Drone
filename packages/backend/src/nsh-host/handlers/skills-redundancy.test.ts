@@ -6,6 +6,7 @@ import { expect, it, vi } from "vitest";
 import { buildBuiltinPackManifest } from "../../plugins/command-index";
 import { computePreviewDigest, PluginInstallTransactionManager } from "../../plugins/install-transaction";
 import { getSciencePack } from "../../plugins/science-packs";
+import { validateSourceTreeEntries } from "../../plugins/source-tree";
 import type { NshHostContext } from "../types";
 import { skillSettings } from "./skills";
 import { createSkillInstaller } from "./skills-install";
@@ -59,19 +60,29 @@ function makeGitHubMock(files: Record<string, string>) {
 	}) as unknown as typeof fetch;
 }
 
+async function seedGenomics(agentDir: string) {
+	const genomics = getSciencePack("genomics");
+	if (!genomics) throw new Error("missing genomics pack");
+	const manifest = buildBuiltinPackManifest(genomics);
+	const files = validateSourceTreeEntries(
+		manifest.skills.map((s) => ({
+			relativePath: `skills/${s.id}/SKILL.md`,
+			content: Buffer.from(`---\nname: ${s.id}\n---\n# ${s.id}\n`),
+		})),
+	);
+	await new PluginInstallTransactionManager(agentDir).install({
+		manifest,
+		files,
+		scope: "global",
+		expectedPreviewDigest: computePreviewDigest({ manifest, files, scope: "global" }),
+	});
+}
+
 it("exposes skills.auditRedundancy, skills.archiveRedundant, and skills.restoreArchive with reload and strict validation", async ({
 	onTestFinished,
 }) => {
 	const { agentDir, ctx, reloadMcpSessions } = await makeCtx(onTestFinished);
-	const genomics = getSciencePack("genomics");
-	if (!genomics) throw new Error("missing genomics pack");
-	const genomicsManifest = buildBuiltinPackManifest(genomics);
-	await new PluginInstallTransactionManager(agentDir).install({
-		manifest: genomicsManifest,
-		files: [],
-		scope: "global",
-		expectedPreviewDigest: computePreviewDigest({ manifest: genomicsManifest, files: [], scope: "global" }),
-	});
+	await seedGenomics(agentDir);
 	const skillsRoot = join(agentDir, "skills");
 	await mkdir(join(skillsRoot, "alphagenome_single_variant_analysis"), { recursive: true });
 	await writeFile(join(skillsRoot, "alphagenome_single_variant_analysis/SKILL.md"), "# Old AG\n");

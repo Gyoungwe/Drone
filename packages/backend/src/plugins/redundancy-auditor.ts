@@ -1,4 +1,4 @@
-import { lstatSync, readdirSync, readFileSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { isPrototypeKey } from "../nsh-host/handlers/settings-guards";
 import { safeJsonParse } from "../nsh-host/handlers/skills-fetch";
@@ -7,6 +7,8 @@ import type { ComponentOwnersTable } from "./component-owners";
 import * as conflict from "./install-conflict-check";
 import {
 	collectKnownManagedSkillHashes,
+	hasRealSkillOnDisk,
+	isValidPackJsonFileSync,
 	isVerifiedManagedPackLeaf,
 	type SkillFileHashMap,
 	verifySourceLockIntegrity,
@@ -108,7 +110,20 @@ function add(
 	out.push({ ...core, ...rPath, ...rep, ...extra });
 }
 
-/** Collects skill IDs that are genuinely enabled and reachable via active plugins or live top-level skill dirs. */
+const realpathNative = (p: string): string => (realpathSync.native ?? realpathSync)(p);
+const normPath = (p: string): string => (process.platform === "win32" ? p.toLowerCase() : p);
+
+function sameProjectPath(a: string, b: string): boolean {
+	const [ra, rb] = [resolve(a), resolve(b)];
+	if (normPath(ra) === normPath(rb)) return true;
+	try {
+		return normPath(realpathNative(ra)) === normPath(realpathNative(rb));
+	} catch {
+		return false;
+	}
+}
+
+/** Collects skill IDs genuinely active in scope AND backed by a real non-empty SKILL.md on disk. */
 function buildActiveReachableSkills(
 	skillsRoot: string,
 	plugins: readonly InstalledPluginRecord[],
@@ -116,26 +131,33 @@ function buildActiveReachableSkills(
 	cwd?: string,
 ): Set<string> {
 	const active = new Set<string>();
+	const enabledManaged = new Set<string>();
 	const disabledManaged = new Set<string>();
 	for (const p of plugins) {
-		const pluginActive = p.scope === "global" && p.enabled && (!cwd || !p.disabledProjects.includes(cwd));
+		const pluginActive =
+			p.scope === "global" &&
+			p.enabled &&
+			(cwd ? !p.disabledProjects.some((dp) => sameProjectPath(dp, cwd)) : p.disabledProjects.length === 0);
 		for (const s of p.manifest.skills) {
-			if (pluginActive && !p.disabledSkillIds.includes(s.id)) active.add(s.id);
+			if (pluginActive && !p.disabledSkillIds.includes(s.id)) enabledManaged.add(s.id);
 			else disabledManaged.add(s.id);
 		}
 	}
-	for (const id of active) disabledManaged.delete(id);
-	if (stat(skillsRoot)?.isDirectory() && !stat(skillsRoot)?.isSymbolicLink()) {
-		for (const name of readdirSync(skillsRoot)) {
-			if (name.startsWith(".") || name === "research-packs") continue;
-			const full = join(skillsRoot, name);
-			const st = stat(full);
-			if (!st?.isDirectory() || st.isSymbolicLink()) continue;
-			if (!stat(join(full, "SKILL.md"))?.isFile()) continue;
-			const ownerRec = Object.hasOwn(owners, `skill:${name}`) ? owners[`skill:${name}`] : undefined;
-			if (ownerRec?.managedByDrone && disabledManaged.has(name)) continue;
-			active.add(name);
-		}
+	for (const id of enabledManaged) disabledManaged.delete(id);
+	const rootSt = stat(skillsRoot);
+	if (!rootSt?.isDirectory() || rootSt.isSymbolicLink()) return active;
+	let realSkillsRoot: string;
+	try {
+		realSkillsRoot = realpathNative(skillsRoot);
+	} catch {
+		return active;
+	}
+	for (const name of readdirSync(skillsRoot)) {
+		if (name.startsWith(".") || name === "research-packs") continue;
+		if (!hasRealSkillOnDisk(skillsRoot, realSkillsRoot, name)) continue;
+		const ownerRec = Object.hasOwn(owners, `skill:${name}`) ? owners[`skill:${name}`] : undefined;
+		if (disabledManaged.has(name) && ownerRec?.managedByDrone !== false) continue;
+		active.add(name);
 	}
 	return active;
 }
@@ -144,7 +166,7 @@ function hasTopLevelManagedMarker(dir: string): boolean {
 	if (stat(join(dir, DRONE_SOURCE_LOCK_FILENAME))?.isFile()) {
 		return verifySourceLockIntegrity(dir, { requireFiles: false });
 	}
-	return Boolean(stat(join(dir, ".drone-pack.json"))?.isFile());
+	return isValidPackJsonFileSync(join(dir, ".drone-pack.json"));
 }
 
 interface PackWalkResult {
@@ -165,19 +187,26 @@ function walkPackTree(
 		return;
 	}
 	for (const e of readdirSync(dir).sort()) {
-		if (e.startsWith(".")) continue;
 		const [full, rel, st] = [join(dir, e), `${pfx}/${e}`, stat(join(dir, e))];
 		if (st?.isSymbolicLink()) {
 			acc.hasSymlink = true;
 			add(out, "system_symlink_protected", rel);
+		} else if (e.startsWith(".")) {
+			const okMeta =
+				depth === 0 &&
+				((e === DRONE_SOURCE_LOCK_FILENAME && verifySourceLockIntegrity(dir, { requireFiles: false })) ||
+					(e === ".drone-pack.json" && isValidPackJsonFileSync(full)));
+			if (!okMeta) acc.hasUnknownDirOrFile = true;
 		} else if (st?.isDirectory()) {
 			const md = stat(join(full, "SKILL.md"));
 			if (md?.isFile() && !md.isSymbolicLink()) acc.skills.push([e, rel, full]);
-			else walkPackTree(full, rel, depth + 1, acc, out);
-		} else if (st?.isFile()) {
-			if (!/^(?:readme\.md|license(?:\.[a-z]+)?|manifest\.json|package\.json)$/iu.test(e)) {
-				acc.hasUnknownDirOrFile = true;
+			else {
+				const before = acc.skills.length;
+				walkPackTree(full, rel, depth + 1, acc, out);
+				if (acc.skills.length === before) acc.hasUnknownDirOrFile = true;
 			}
+		} else {
+			acc.hasUnknownDirOrFile = true;
 		}
 	}
 }

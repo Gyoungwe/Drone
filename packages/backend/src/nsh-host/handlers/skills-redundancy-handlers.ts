@@ -64,9 +64,12 @@ export function createRedundancyHandlers(ctx: NshHostContext): Record<string, Rp
 			const rec = assertPlainRecord(p, ["archiveId", "itemIds"]);
 			if (typeof rec.archiveId !== "string" || !rec.archiveId.trim())
 				throw new NshHostError("INVALID_ARGS", "archiveId required");
+			const res = await restoreArchive(ctx.agentDir, rec.archiveId.trim(), parseIdList(rec.itemIds, false));
+			const reloadExtra = res.restored.length > 0 ? await reload() : {};
 			return {
-				...(await restoreArchive(ctx.agentDir, rec.archiveId.trim(), parseIdList(rec.itemIds, false))),
-				...(await reload()),
+				...res,
+				...(res.cleanupError ? { cleanupError: sanitizeReceiptErrorText(res.cleanupError) } : {}),
+				...reloadExtra,
 			};
 		},
 	};

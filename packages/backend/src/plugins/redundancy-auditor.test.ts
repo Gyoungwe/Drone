@@ -7,6 +7,7 @@ import { buildBuiltinPackManifest } from "./command-index";
 import { computePreviewDigest, PluginInstallTransactionManager } from "./install-transaction";
 import { auditRedundancy } from "./redundancy-auditor";
 import { getSciencePack } from "./science-packs";
+import { validateSourceTreeEntries } from "./source-tree";
 
 async function writeSkill(dir: string, name: string, body = "# Skill\n", withLock = false) {
 	await mkdir(dir, { recursive: true });
@@ -30,19 +31,30 @@ async function setupFixture(onTestFinished: (fn: () => Promise<void> | void) => 
 	return { root, agentDir, skillsRoot };
 }
 
+async function installPack(
+	tx: PluginInstallTransactionManager,
+	packId: "genomics" | "literature" | "compute",
+) {
+	const pack = getSciencePack(packId);
+	if (!pack) throw new Error(`Missing builtin ${packId} pack`);
+	const manifest = buildBuiltinPackManifest(pack);
+	const files = validateSourceTreeEntries(
+		manifest.skills.map((s) => ({
+			relativePath: `skills/${s.id}/SKILL.md`,
+			content: Buffer.from(`---\nname: ${s.id}\n---\n# ${s.id}\n`),
+		})),
+	);
+	await tx.install({
+		manifest,
+		files,
+		scope: "global",
+		expectedPreviewDigest: computePreviewDigest({ manifest, files, scope: "global" }),
+	});
+}
+
 async function seedRedundantFixture(agentDir: string, skillsRoot: string) {
 	const tx = new PluginInstallTransactionManager(agentDir);
-	for (const packId of ["genomics", "literature", "compute"] as const) {
-		const pack = getSciencePack(packId);
-		if (!pack) throw new Error(`Missing builtin ${packId} pack`);
-		const manifest = buildBuiltinPackManifest(pack);
-		await tx.install({
-			manifest,
-			files: [],
-			scope: "global",
-			expectedPreviewDigest: computePreviewDigest({ manifest, files: [], scope: "global" }),
-		});
-	}
+	for (const packId of ["genomics", "literature", "compute"] as const) await installPack(tx, packId);
 	await writeSkill(
 		join(skillsRoot, "alphagenome_single_variant_analysis"),
 		"alphagenome_single_variant_analysis",
