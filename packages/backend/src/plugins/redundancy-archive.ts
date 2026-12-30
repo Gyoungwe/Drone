@@ -145,7 +145,7 @@ function readManifest(dir: string, id: string, strictPaths = false, skillsRoot?:
 function selectArchivableItems(agentDir: string, itemIds: readonly string[], cwd?: string) {
 	const { archivableItems, protectedItems } = auditRedundancy(agentDir, cwd ? { cwd } : {});
 	const arch = new Map(archivableItems.map((i) => [i.id, i]));
-	const prot = new Set(protectedItems.flatMap((i) => [i.id, i.name, i.relativePath ?? ""]));
+	const prot = new Set(protectedItems.flatMap((i) => [i.id, i.relativePath || i.name]));
 	const protRels = protectedItems.map((i) => i.relativePath).filter((r): r is string => Boolean(r));
 	return [...new Set(itemIds)].map((id) => {
 		if (typeof id !== "string" || !id.trim() || BAD_RE.test(id) || isAbsolute(id)) fail("INVALID_PATH", id);

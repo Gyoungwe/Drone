@@ -92,9 +92,10 @@ function add(
 	dir?: string,
 	repl?: string,
 	meta?: number | boolean,
+	kindOverride?: RedundancyAuditItem["kind"],
 ) {
 	const name = rel.split("/").at(-1) ?? rel;
-	const kind = c === "legacy_pack_bloat" ? "pack" : c === "redundant_mcp" ? "mcp" : "skill";
+	const kind = kindOverride ?? (c === "legacy_pack_bloat" ? "pack" : c === "redundant_mcp" ? "mcp" : "skill");
 	const pfx =
 		c === "system_symlink_protected" ? "symlink" : c === "user_authored_protected" ? "protected" : kind;
 	const archivable =
@@ -222,7 +223,8 @@ function scanPacks(
 	for (const pack of readdirSync(packsRoot).sort()) {
 		if (pack.startsWith(".")) continue;
 		const [dir, rel, st] = [join(packsRoot, pack), `research-packs/${pack}`, stat(join(packsRoot, pack))];
-		if (st?.isSymbolicLink()) add(out, "system_symlink_protected", rel);
+		if (st?.isSymbolicLink())
+			add(out, "system_symlink_protected", rel, undefined, undefined, undefined, "pack");
 		if (!st?.isDirectory() || st.isSymbolicLink()) continue;
 
 		const knownPack = KNOWN_LEGACY_PACKS.has(pack.toLowerCase()) || hasTopLevelManagedMarker(dir);
@@ -230,7 +232,7 @@ function scanPacks(
 		walkPackTree(dir, rel, 0, walked, out);
 
 		if (!knownPack) {
-			add(out, "user_authored_protected", rel, dir, undefined, measure(dir)[0] > threshold);
+			add(out, "user_authored_protected", rel, dir, undefined, measure(dir)[0] > threshold, "pack");
 			continue;
 		}
 		let allLeavesVerifiedArchivable =
@@ -253,7 +255,7 @@ function scanPacks(
 		if (allLeavesVerifiedArchivable) {
 			add(out, "legacy_pack_bloat", rel, dir, undefined, walked.skills.length);
 		} else {
-			add(out, "user_authored_protected", rel, dir, undefined, measure(dir)[0] > threshold);
+			add(out, "user_authored_protected", rel, dir, undefined, measure(dir)[0] > threshold, "pack");
 		}
 	}
 }
