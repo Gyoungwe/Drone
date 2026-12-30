@@ -156,14 +156,13 @@ export function resolveDedupTarget(
 	const keyLower = key.toLowerCase();
 	if (keyLower.startsWith("protected:") || keyLower.startsWith("symlink:"))
 		return reject(`Protected target refused: ${key}`);
+	const strippedLower = keyLower.replace(/^(?:skill|pack|mcp):/u, "");
 	const report = auditRedundancy(agentDir, { ...(cwd ? { cwd } : {}) });
 	if (
-		report.protectedItems.some(
-			(p) =>
-				p.id.toLowerCase() === keyLower ||
-				p.name.toLowerCase() === keyLower ||
-				p.relativePath?.toLowerCase() === keyLower,
-		)
+		report.protectedItems.some((p) => {
+			const pPath = (p.relativePath || p.name).toLowerCase();
+			return p.id.toLowerCase() === keyLower || pPath === keyLower || pPath === strippedLower;
+		})
 	) {
 		return reject(`Refused protected user/symlink item: ${key}`);
 	}
@@ -175,6 +174,17 @@ export function resolveDedupTarget(
 	);
 	if (!item?.archivable || !item.relativePath)
 		return reject(`Target is not a verified redundant item: ${key}`);
+	const itemRel = item.relativePath.toLowerCase();
+	if (
+		report.protectedItems.some((p) => {
+			const pRel = p.relativePath?.toLowerCase();
+			if (!pRel) return false;
+			if (pRel === itemRel || pRel.startsWith(`${itemRel}/`)) return true;
+			return (p.kind !== "pack" || item.kind === "pack") && itemRel.startsWith(`${pRel}/`);
+		})
+	) {
+		return reject(`Refused protected user/symlink item: ${key}`);
+	}
 	if (!isSafeRealDirUnder(join(agentDir, "skills"), item.relativePath)) {
 		return reject(`Refused symlink or escaped directory for dedup target: ${key}`);
 	}
