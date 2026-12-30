@@ -1,4 +1,4 @@
-import { lstatSync, readdirSync, readFileSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { isPrototypeKey } from "../nsh-host/handlers/settings-guards";
 import { safeJsonParse } from "../nsh-host/handlers/skills-fetch";
@@ -12,6 +12,7 @@ import {
 	verifySourceLockIntegrity,
 } from "./redundancy-provenance";
 import { type InstalledPluginRecord, PluginRegistryStore } from "./registry";
+import { isStrictlyInsideDir } from "./science-local-source";
 
 export type RedundancyClassification =
 	| "superseded_by_builtin"
@@ -108,7 +109,26 @@ function add(
 	out.push({ ...core, ...rPath, ...rep, ...extra });
 }
 
-/** Collects skill IDs that are genuinely enabled and reachable via active plugins or live top-level skill dirs. */
+const realpathNative = (p: string): string => (realpathSync.native ?? realpathSync)(p);
+
+function hasRealSkillOnDisk(skillsRoot: string, realSkillsRoot: string, name: string): boolean {
+	const full = join(skillsRoot, name);
+	const st = stat(full);
+	if (!st?.isDirectory() || st.isSymbolicLink()) return false;
+	const mdPath = join(full, "SKILL.md");
+	const mdSt = stat(mdPath);
+	if (!mdSt?.isFile() || mdSt.isSymbolicLink() || mdSt.size <= 0) return false;
+	try {
+		return (
+			isStrictlyInsideDir(realpathNative(full), realSkillsRoot) &&
+			isStrictlyInsideDir(realpathNative(mdPath), realSkillsRoot)
+		);
+	} catch {
+		return false;
+	}
+}
+
+/** Collects skill IDs genuinely active in scope AND backed by a real non-empty SKILL.md on disk. */
 function buildActiveReachableSkills(
 	skillsRoot: string,
 	plugins: readonly InstalledPluginRecord[],
@@ -116,26 +136,33 @@ function buildActiveReachableSkills(
 	cwd?: string,
 ): Set<string> {
 	const active = new Set<string>();
+	const enabledManaged = new Set<string>();
 	const disabledManaged = new Set<string>();
 	for (const p of plugins) {
-		const pluginActive = p.scope === "global" && p.enabled && (!cwd || !p.disabledProjects.includes(cwd));
+		const pluginActive =
+			p.scope === "global" &&
+			p.enabled &&
+			(cwd ? !p.disabledProjects.includes(cwd) : p.disabledProjects.length === 0);
 		for (const s of p.manifest.skills) {
-			if (pluginActive && !p.disabledSkillIds.includes(s.id)) active.add(s.id);
+			if (pluginActive && !p.disabledSkillIds.includes(s.id)) enabledManaged.add(s.id);
 			else disabledManaged.add(s.id);
 		}
 	}
-	for (const id of active) disabledManaged.delete(id);
-	if (stat(skillsRoot)?.isDirectory() && !stat(skillsRoot)?.isSymbolicLink()) {
-		for (const name of readdirSync(skillsRoot)) {
-			if (name.startsWith(".") || name === "research-packs") continue;
-			const full = join(skillsRoot, name);
-			const st = stat(full);
-			if (!st?.isDirectory() || st.isSymbolicLink()) continue;
-			if (!stat(join(full, "SKILL.md"))?.isFile()) continue;
-			const ownerRec = Object.hasOwn(owners, `skill:${name}`) ? owners[`skill:${name}`] : undefined;
-			if (ownerRec?.managedByDrone && disabledManaged.has(name)) continue;
-			active.add(name);
-		}
+	for (const id of enabledManaged) disabledManaged.delete(id);
+	const rootSt = stat(skillsRoot);
+	if (!rootSt?.isDirectory() || rootSt.isSymbolicLink()) return active;
+	let realSkillsRoot: string;
+	try {
+		realSkillsRoot = realpathNative(skillsRoot);
+	} catch {
+		return active;
+	}
+	for (const name of readdirSync(skillsRoot)) {
+		if (name.startsWith(".") || name === "research-packs") continue;
+		if (!hasRealSkillOnDisk(skillsRoot, realSkillsRoot, name)) continue;
+		const ownerRec = Object.hasOwn(owners, `skill:${name}`) ? owners[`skill:${name}`] : undefined;
+		if (ownerRec?.managedByDrone && disabledManaged.has(name)) continue;
+		active.add(name);
 	}
 	return active;
 }
@@ -153,6 +180,8 @@ interface PackWalkResult {
 	hasUnknownDirOrFile: boolean;
 }
 
+const PACK_META_FILES = new Set([DRONE_SOURCE_LOCK_FILENAME, ".drone-pack.json"]);
+
 function walkPackTree(
 	dir: string,
 	pfx: string,
@@ -165,19 +194,18 @@ function walkPackTree(
 		return;
 	}
 	for (const e of readdirSync(dir).sort()) {
-		if (e.startsWith(".")) continue;
 		const [full, rel, st] = [join(dir, e), `${pfx}/${e}`, stat(join(dir, e))];
 		if (st?.isSymbolicLink()) {
 			acc.hasSymlink = true;
 			add(out, "system_symlink_protected", rel);
+		} else if (e.startsWith(".")) {
+			if (!(st?.isFile() && PACK_META_FILES.has(e))) acc.hasUnknownDirOrFile = true;
 		} else if (st?.isDirectory()) {
 			const md = stat(join(full, "SKILL.md"));
 			if (md?.isFile() && !md.isSymbolicLink()) acc.skills.push([e, rel, full]);
 			else walkPackTree(full, rel, depth + 1, acc, out);
 		} else if (st?.isFile()) {
-			if (!/^(?:readme\.md|license(?:\.[a-z]+)?|manifest\.json|package\.json)$/iu.test(e)) {
-				acc.hasUnknownDirOrFile = true;
-			}
+			acc.hasUnknownDirOrFile = true;
 		}
 	}
 }

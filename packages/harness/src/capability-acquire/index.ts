@@ -109,6 +109,12 @@ async function requestHost(
 	payload: Omit<CapabilityAcquireHostRequest, "v" | "claim">,
 ): Promise<CapabilityAcquireHostResponse | null> {
 	if (!events) return null;
+	const cancelledRes = (): CapabilityAcquireHostResponse => ({
+		ok: false,
+		error: "Operation cancelled",
+		data: { applied: false, cancelled: true, errorCode: "CANCELLED" },
+	});
+	if (payload.action === "propose" && payload.signal?.aborted) return cancelledRes();
 	const claims: Promise<CapabilityAcquireHostResponse>[] = [];
 	let closed = false;
 	events.emit(CAPABILITY_ACQUIRE_CHANNEL, {
@@ -128,16 +134,12 @@ async function requestHost(
 	} satisfies CapabilityAcquireHostRequest);
 	closed = true;
 	if (!claims.length) return null;
-	const cancelledRes = (): CapabilityAcquireHostResponse => ({
-		ok: false,
-		error: "Operation cancelled",
-		data: { applied: false, cancelled: true, errorCode: "CANCELLED" },
-	});
-	if (payload.signal?.aborted) return cancelledRes();
 	const settledPromise = Promise.all(claims).then(
 		(responses) => responses.find((r) => !r.ok) ?? responses[0] ?? null,
 	);
-	if (!payload.signal) return settledPromise;
+	// For propose, wait for the host's authoritative terminal reply so post-commit aborts never contradict the card receipt.
+	if (!payload.signal || payload.action === "propose") return settledPromise;
+	if (payload.signal.aborted) return cancelledRes();
 	return await new Promise<CapabilityAcquireHostResponse | null>((resolve, reject) => {
 		const onAbort = () => resolve(cancelledRes());
 		payload.signal?.addEventListener("abort", onAbort, { once: true });
@@ -330,6 +332,7 @@ async function runPropose(
 		};
 	}
 	if (!res.ok) {
+		if (res.data?.applied === true) return res.data;
 		if (hc.signal?.aborted || res.data?.cancelled === true || res.error === "Operation cancelled") {
 			return makeCancelledProposeDetails(proposalType, targetId, res.error);
 		}

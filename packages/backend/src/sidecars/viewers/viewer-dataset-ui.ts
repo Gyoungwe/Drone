@@ -201,8 +201,9 @@ export const DATASET_UI_HELPERS_JS = `
   }
   function downloadXlsx(){
     if(window.__droneSidecarBridge&&typeof window.__droneSidecarBridge.postToHost==='function'){
-      window.__droneSidecarBridge.postToHost({type:'sidecar:export_xlsx',instanceId:INSTANCE_ID});
-      return;
+      if(window.__droneSidecarBridge.postToHost({type:'sidecar:export_xlsx',instanceId:INSTANCE_ID})===true){
+        return;
+      }
     }
     fetch('/api/export.xlsx',{credentials:'same-origin',headers:{'X-Drone-Instance':INSTANCE_ID}})
       .then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.blob();})

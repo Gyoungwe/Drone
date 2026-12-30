@@ -9,16 +9,23 @@ import { computePreviewDigest, PluginInstallTransactionManager } from "./install
 import { archiveRedundant, listArchives, restoreArchive } from "./redundancy-archive";
 import { auditRedundancy } from "./redundancy-auditor";
 import { getSciencePack } from "./science-packs";
+import { validateSourceTreeEntries } from "./source-tree";
 
 async function seedEnabledGenomics(agentDir: string) {
 	const genomics = getSciencePack("genomics");
 	if (!genomics) throw new Error("missing genomics pack");
 	const manifest = buildBuiltinPackManifest(genomics);
+	const files = validateSourceTreeEntries(
+		manifest.skills.map((s) => ({
+			relativePath: `skills/${s.id}/SKILL.md`,
+			content: Buffer.from(`---\nname: ${s.id}\n---\n# ${s.id}\n`),
+		})),
+	);
 	await new PluginInstallTransactionManager(agentDir).install({
 		manifest,
-		files: [],
+		files,
 		scope: "global",
-		expectedPreviewDigest: computePreviewDigest({ manifest, files: [], scope: "global" }),
+		expectedPreviewDigest: computePreviewDigest({ manifest, files, scope: "global" }),
 	});
 }
 
@@ -168,9 +175,12 @@ it("red-team: blocks tampered archiveId, checksum corruption, restore conflicts,
 
 	await expect(restoreArchive(agentDir, "../escape")).rejects.toMatchObject({ code: "INVALID_ARGS" });
 
-	// Restore conflict when target already recreated
+	// Restore conflict when target already recreated (whole batch untouched)
 	await seedSkill(join(skillsRoot, "alphagenome_single_variant_analysis"), { "SKILL.md": "# Recreated\n" });
-	await expect(restoreArchive(agentDir, res.archiveId)).rejects.toMatchObject({ code: "RESTORE_CONFLICT" });
+	await expect(restoreArchive(agentDir, res.archiveId)).rejects.toMatchObject({
+		code: "RESTORE_NAME_CONFLICT",
+		conflictPaths: ["alphagenome_single_variant_analysis"],
+	});
 	await rm(join(skillsRoot, "alphagenome_single_variant_analysis"), { recursive: true, force: true });
 
 	// Tampered archived file triggers INTEGRITY_MISMATCH

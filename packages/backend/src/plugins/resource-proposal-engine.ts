@@ -12,12 +12,12 @@ import type {
 } from "@gyoungwe/drone-contracts/permissions";
 import { publishResourceProposalReceipt } from "../extensions/host-ui-event-bridges";
 import type { SafeFetchOptions } from "../nsh-host/handlers/skills-fetch";
-import type { NshHostContext } from "../nsh-host/types";
+import { type NshHostContext, NshHostError } from "../nsh-host/types";
 import { sanitizeApprovalFeedback } from "../permissions/contextual-decision";
 import type { GrantService } from "./grant-service";
 import {
-	type AppliedProposalResult,
 	applyApprovedResourceProposal,
+	buildProposalApplyReceipt,
 	sanitizeReceiptErrorText,
 } from "./resource-proposal-apply";
 import {
@@ -220,11 +220,12 @@ function cancelledProposal(
 	proposalType: ResourceProposalType,
 	error = "CANCELLED",
 	message = "Operation cancelled",
+	cancelled = true,
 ) {
 	return {
 		proposed: true,
 		applied: false,
-		cancelled: true,
+		cancelled,
 		errorCode: error,
 		error,
 		message,
@@ -236,45 +237,26 @@ function cancelledProposal(
 	};
 }
 
-function buildApplyReceipt(
-	target: Extract<ReturnType<typeof resolveTrustedProposalTarget>, { ok: true }>["target"],
-	applied: AppliedProposalResult,
-	deps: ResourceProposalEngineDeps,
-	requestId?: string,
-): ResourceProposalApplyReceipt {
-	const safeFailed = applied.failedItems?.map((item) => ({
-		name: sanitizeReceiptErrorText(item.name) || "item",
-		error: sanitizeReceiptErrorText(item.error) || "failed",
-	}));
-	const base = {
-		...(requestId ? { requestId } : {}),
-		...(deps.sessionId ? { sessionId: deps.sessionId } : {}),
-		proposalId: target.canonicalKey,
-		targetId: applied.targetId,
-		proposalType: applied.proposalType,
-		applied: applied.applied,
-		reloaded: applied.reloaded,
-		pendingReload: applied.pendingReload,
-		...(safeFailed?.length ? { failedItems: safeFailed } : {}),
-	};
-	if (applied.applied) {
-		const reloadError = applied.reloadError ? sanitizeReceiptErrorText(applied.reloadError) : undefined;
-		return {
-			...base,
-			effectiveScope: applied.scope,
-			...(applied.matchedSessions !== undefined ? { matchedSessions: applied.matchedSessions } : {}),
-			...(reloadError ? { reloadError } : {}),
-			...(applied.sourceOrigin ? { sourceOrigin: applied.sourceOrigin } : {}),
-			...(applied.bundleSha256 ? { bundleSha256: applied.bundleSha256 } : {}),
-		};
-	}
-	return {
-		...base,
-		errorCode: applied.errorCode,
-		message: sanitizeReceiptErrorText(applied.message) || applied.errorCode,
-		...(applied.cancelled ? { cancelled: true } : {}),
-		...(applied.requiresRePreview ? { requiresRePreview: true } : {}),
-	};
+async function confirmWithAbortRace(
+	confirmFn: ConfirmWithSignal,
+	title: string,
+	message: string,
+	meta: PermissionRequestMeta,
+	signal?: AbortSignal,
+): Promise<boolean> {
+	if (!signal) return confirmFn(title, message, meta);
+	if (signal.aborted) return false;
+	return new Promise<boolean>((resolve, reject) => {
+		const onAbort = () => resolve(false);
+		signal.addEventListener("abort", onAbort, { once: true });
+		const done =
+			<T>(fn: (v: T) => void) =>
+			(v: T) => {
+				signal.removeEventListener("abort", onAbort);
+				fn(v);
+			};
+		confirmFn(title, message, meta, signal).then(done(resolve), done(reject));
+	});
 }
 
 async function requestAndApplyProposal(
@@ -287,8 +269,8 @@ async function requestAndApplyProposal(
 	let outcome: PermissionContextualOutcome | undefined;
 	let allowed = false;
 	try {
-		const confirmFn = deps.confirm as ConfirmWithSignal;
-		allowed = await confirmFn(
+		allowed = await confirmWithAbortRace(
+			deps.confirm as ConfirmWithSignal,
 			`resource_proposal:${targetId}`,
 			reason,
 			{
@@ -305,9 +287,10 @@ async function requestAndApplyProposal(
 			},
 			deps.signal,
 		);
-	} catch {
+	} catch (err) {
 		if (deps.signal?.aborted) return cancelledProposal(targetId, proposalType);
-		return cancelledProposal(targetId, proposalType, "APPROVAL_ERROR");
+		const msg = sanitizeReceiptErrorText(err) || "Approval confirmation failed";
+		return cancelledProposal(targetId, proposalType, "APPROVAL_ERROR", msg, false);
 	}
 	if (
 		outcome?.effect === "resource_dismiss_session" ||
@@ -338,15 +321,46 @@ async function requestAndApplyProposal(
 			targetId,
 		};
 	}
-	const applied = await applyApprovedResourceProposal(target, effect, deps);
-	const applyReceipt = buildApplyReceipt(target, applied, deps, outcome?.requestId);
-	deps.onReceipt?.(applyReceipt);
-	publishResourceProposalReceipt({
-		type: "resource_proposal_receipt",
-		sessionId: deps.sessionId ?? "",
-		...(outcome?.requestId ? { requestId: outcome.requestId } : {}),
-		receipt: applyReceipt,
-		at: Date.now(),
-	});
-	return { proposed: true, ...applied, applyReceipt };
+	return executeAndPublishApprovedProposal(target, effect, deps, outcome?.requestId);
+}
+
+async function executeAndPublishApprovedProposal(
+	target: Extract<ReturnType<typeof resolveTrustedProposalTarget>, { ok: true }>["target"],
+	effect: ContextualDecisionEffect,
+	deps: ResourceProposalEngineDeps,
+	requestId?: string,
+): Promise<Record<string, unknown>> {
+	let applyReceipt: ResourceProposalApplyReceipt | undefined;
+	try {
+		const applied = await applyApprovedResourceProposal(target, effect, deps);
+		applyReceipt = buildProposalApplyReceipt(target.canonicalKey, applied, deps.sessionId, requestId);
+		return { proposed: true, ...applied, applyReceipt };
+	} catch (err) {
+		const errorCode = err instanceof NshHostError && err.code ? err.code : "APPLY_FAILED";
+		const message = sanitizeReceiptErrorText(err) || "Resource proposal execution failed";
+		applyReceipt = {
+			...(requestId ? { requestId } : {}),
+			...(deps.sessionId ? { sessionId: deps.sessionId } : {}),
+			proposalId: target.canonicalKey,
+			targetId: target.targetId,
+			proposalType: target.proposalType,
+			applied: false,
+			reloaded: false,
+			pendingReload: false,
+			errorCode,
+			message,
+		};
+		throw err;
+	} finally {
+		if (applyReceipt) {
+			deps.onReceipt?.(applyReceipt);
+			publishResourceProposalReceipt({
+				type: "resource_proposal_receipt",
+				sessionId: deps.sessionId ?? "",
+				...(requestId ? { requestId } : {}),
+				receipt: applyReceipt,
+				at: Date.now(),
+			});
+		}
+	}
 }

@@ -267,7 +267,7 @@ function readLocalAgLicenseSync(realDir: string, explicit: unknown): string {
 
 function readLocalAgComponentsSync(realDir: string): {
 	skillNames: string[];
-	skillDigests: Record<string, string | null>;
+	skillDigests: Record<string, string>;
 	mcpCount: number;
 	mcpConfigSha256: string | null;
 } | null {
@@ -279,33 +279,34 @@ function readLocalAgComponentsSync(realDir: string): {
 				.filter((n) => !n.startsWith(".") && n.toLowerCase() !== "credentials")
 				.sort()
 		: [];
-	const skillDigests: Record<string, string | null> = {};
+	const skillDigests: Record<string, string> = {};
 	for (const name of skillNames) {
 		const skillDirPath = join(skillsDir, name);
 		const skillDirSt = lstatSync(skillDirPath, { throwIfNoEntry: false });
 		if (skillDirSt?.isSymbolicLink()) return null;
 		if (!skillDirSt?.isDirectory()) {
-			skillDigests[name] = null;
+			skillDigests[name] = "<non-dir>";
 			continue;
 		}
 		const mdPath = join(skillDirPath, "SKILL.md");
 		const mdSt = lstatSync(mdPath, { throwIfNoEntry: false });
-		if (mdSt?.isSymbolicLink()) return null;
-		if (mdSt?.isFile() && mdSt.size <= 512 * 1024) {
-			try {
-				skillDigests[name] = createHash("sha256").update(readFileSync(mdPath)).digest("hex").slice(0, 32);
-			} catch {
-				skillDigests[name] = null;
-			}
-		} else {
-			skillDigests[name] = null;
+		if (!mdSt) {
+			skillDigests[name] = "<absent>";
+			continue;
+		}
+		if (mdSt.isSymbolicLink() || !mdSt.isFile() || mdSt.size > 1024 * 1024) return null;
+		try {
+			skillDigests[name] = createHash("sha256").update(readFileSync(mdPath)).digest("hex").slice(0, 32);
+		} catch {
+			return null;
 		}
 	}
 	const mcpPath = join(realDir, "mcp_config.json");
 	const mcpSt = lstatSync(mcpPath, { throwIfNoEntry: false });
 	let mcpCount = 0;
 	let mcpConfigSha256: string | null = null;
-	if (mcpSt && !mcpSt.isSymbolicLink() && mcpSt.isFile() && mcpSt.size <= 64 * 1024) {
+	if (mcpSt) {
+		if (mcpSt.isSymbolicLink() || !mcpSt.isFile() || mcpSt.size > 64 * 1024) return null;
 		try {
 			const rawMcp = readFileSync(mcpPath, "utf8");
 			mcpConfigSha256 = createHash("sha256").update(rawMcp).digest("hex").slice(0, 32);
@@ -316,7 +317,7 @@ function readLocalAgComponentsSync(realDir: string): {
 					: m;
 			mcpCount = Object.keys(tbl).filter((k) => !isPrototypeKey(k.toLowerCase())).length;
 		} catch {
-			mcpCount = 0;
+			return null;
 		}
 	}
 	return { skillNames, skillDigests, mcpCount, mcpConfigSha256 };

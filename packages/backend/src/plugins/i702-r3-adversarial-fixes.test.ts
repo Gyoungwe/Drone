@@ -23,6 +23,7 @@ import {
 import { loadBundledScienceSkills } from "./science-bundled-source";
 import { materializeBuiltinPackFiles, resolveScienceCacheDir } from "./science-fetch";
 import { getSciencePack } from "./science-packs";
+import { validateSourceTreeEntries } from "./source-tree";
 import { makeUpstreamKey, resolveUpstreamCachePath } from "./upstream-tracker";
 
 function requirePack(id: string) {
@@ -283,11 +284,17 @@ it("R2-P0-C: protects research-packs leaves with extra user files, inner symlink
 	expect(auditRedundancy(agentDir, { cwd }).archivableItems).toHaveLength(0);
 
 	await tx.remove(projInst.record.installId);
+	const files = validateSourceTreeEntries(
+		manifest.skills.map((s) => ({
+			relativePath: `skills/${s.id}/SKILL.md`,
+			content: Buffer.from(`---\nname: ${s.id}\n---\n# ${s.id}\n`),
+		})),
+	);
 	const globInst = await tx.install({
 		manifest,
-		files: [],
+		files,
 		scope: "global",
-		expectedPreviewDigest: computePreviewDigest({ manifest, files: [], scope: "global" }),
+		expectedPreviewDigest: computePreviewDigest({ manifest, files, scope: "global" }),
 	});
 	await tx.toggle({ installId: globInst.record.installId, enabled: false, cwd });
 	expect(auditRedundancy(agentDir, { cwd }).archivableItems).toHaveLength(0);

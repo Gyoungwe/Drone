@@ -22,7 +22,7 @@ import { extractSkillsFromTarGz } from "./science-archive";
 import { BUNDLED_SCIENCE_ARCHIVE_SHA256 } from "./science-bundled-source";
 import { materializeBuiltinPackFiles, resolveScienceCacheDir } from "./science-fetch";
 import { getSciencePack, SCIENCE_PACKS } from "./science-packs";
-import { readSafeSourceTree } from "./source-tree";
+import { readSafeSourceTree, validateSourceTreeEntries } from "./source-tree";
 
 async function makeSandbox(onTestFinished: (fn: () => Promise<void> | void) => void, prefix: string) {
 	const root = await mkdtemp(join(tmpdir(), prefix));
@@ -37,11 +37,17 @@ async function installGenomicsPack(agentDir: string) {
 	if (!genomics) throw new Error("missing genomics");
 	const tx = new PluginInstallTransactionManager(agentDir);
 	const manifest = buildBuiltinPackManifest(genomics);
+	const files = validateSourceTreeEntries(
+		manifest.skills.map((s) => ({
+			relativePath: `skills/${s.id}/SKILL.md`,
+			content: Buffer.from(`---\nname: ${s.id}\n---\n# ${s.id}\n`),
+		})),
+	);
 	const inst = await tx.install({
 		manifest,
-		files: [],
+		files,
 		scope: "global",
-		expectedPreviewDigest: computePreviewDigest({ manifest, files: [], scope: "global" }),
+		expectedPreviewDigest: computePreviewDigest({ manifest, files, scope: "global" }),
 	});
 	return { tx, installId: inst.record.installId };
 }

@@ -179,6 +179,7 @@ function matchesKnownSnapshot(
 ): boolean {
 	if (!snapshots?.length) return false;
 	return snapshots.some((snap) => {
+		if (snap.size !== diskFiles.size) return false;
 		for (const [rel, digest] of diskFiles) {
 			if (snap.get(rel) !== digest) return false;
 		}

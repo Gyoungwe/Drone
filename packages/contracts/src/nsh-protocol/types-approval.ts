@@ -84,6 +84,7 @@ export interface ResourceProposalApplyReceipt {
 	readonly effectiveScope?: "global" | "project";
 	readonly reloaded: boolean;
 	readonly pendingReload: boolean;
+	readonly reloadSkippedByCancel?: boolean;
 	readonly matchedSessions?: number;
 	readonly reloadError?: string;
 	readonly errorCode?: string;
