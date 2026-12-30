@@ -16,13 +16,13 @@ import {
 	reserveUniqueArchiveDir,
 } from "./redundancy-archive-fs";
 import { auditRedundancy, type RedundancyClassification } from "./redundancy-auditor";
+import { sanitizeReceiptErrorText } from "./resource-proposal-receipt";
 
 export { assertRealpathUnder };
 
 const ID_RE = /^dedup-\d{8}-\d{6}(?:-[a-z0-9]{1,8})?$/u;
 const SHA256_RE = /^[0-9a-f]{64}$/u;
-// biome-ignore lint/suspicious/noControlCharactersInRegex: reject path traversal, backslashes, and control characters
-const BAD_RE = /(?:^|\/)\.\.(?:\/|$)|\\|[\u0000-\u001f\u007f]/u;
+const BAD_RE = /(?:^|\/)\.\.(?:\/|$)|\\|[\p{Cc}\p{Cf}]/u;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: reject control chars in stored originalPath
 const CTRL_RE = /[\u0000-\u001f\u007f]/u;
 const VALID_CLS = new Set<RedundancyClassification>([
@@ -209,7 +209,7 @@ export async function archiveRedundant(
 				if (res.crossDevicePartialCleanupError) {
 					fail(
 						"PARTIAL_ARCHIVE_CLEANUP",
-						`Archived safely to ${archiveId} (manifest saved), but source cleanup failed: ${String(res.crossDevicePartialCleanupError)}`,
+						`Archived safely to ${archiveId} (manifest saved), but source cleanup failed: ${sanitizeReceiptErrorText(res.crossDevicePartialCleanupError) || "cleanup failed"}`,
 					);
 				}
 			}
@@ -249,7 +249,7 @@ async function buildRestorePlan(
 		if (!stat(src)?.isDirectory() || stat(src)?.isSymbolicLink()) fail("INVALID_PATH", e.id);
 		await Promise.all([assertRealpathUnder(src, itemsRoot), assertNoSymlinkAncestors(dest)]);
 		if (stat(dest)) {
-			conflictPaths.push(origRel);
+			conflictPaths.push(sanitizeReceiptErrorText(origRel) || "[path]");
 			continue;
 		}
 		if (dirSha256(src) !== e.sha256) fail("INTEGRITY_MISMATCH", `Checksum mismatch: ${e.id}`);
@@ -266,6 +266,24 @@ async function buildRestorePlan(
 		);
 	}
 	return plan;
+}
+
+function formatRestoreResult(
+	archiveId: string,
+	restored: readonly ArchiveManifestEntry[],
+	remaining: readonly ArchiveManifestEntry[],
+	cleanupErr?: unknown,
+): RestoreArchiveResult {
+	return {
+		archiveId,
+		restored,
+		remainingCount: remaining.length,
+		status: cleanupErr ? "partial_restore" : "restored",
+		...(cleanupErr ? { errorCode: "PARTIAL_RESTORE" as const } : {}),
+		restoredItems: restored.map((e) => e.id),
+		remainingItems: remaining.map((e) => e.id),
+		...(cleanupErr ? { cleanupError: sanitizeReceiptErrorText(cleanupErr) || "Source cleanup failed" } : {}),
+	};
 }
 
 export async function restoreArchive(
@@ -300,9 +318,10 @@ export async function restoreArchive(
 		const persistRestored = () => {
 			const entries = mf.entries.map((e) => (restoredIds.has(e.id) ? { ...e, restoredAt } : e));
 			save(join(archiveDir, "manifest.json"), { ...mf, entries });
-			const restored = entries.filter((e) => restoredIds.has(e.id));
-			const remaining = entries.filter((e) => !e.restoredAt);
-			return { restored, remaining };
+			return {
+				restored: entries.filter((e) => restoredIds.has(e.id)),
+				remaining: entries.filter((e) => !e.restoredAt),
+			};
 		};
 		try {
 			for (const [entryId, s, d] of plan) {
@@ -312,27 +331,11 @@ export async function restoreArchive(
 				});
 				if (res.crossDevicePartialCleanupError) {
 					const { restored, remaining } = persistRestored();
-					return {
-						archiveId,
-						restored,
-						remainingCount: remaining.length,
-						status: "partial_restore",
-						errorCode: "PARTIAL_RESTORE",
-						restoredItems: restored.map((e) => e.id),
-						remainingItems: remaining.map((e) => e.id),
-						cleanupError: String(res.crossDevicePartialCleanupError),
-					};
+					return formatRestoreResult(archiveId, restored, remaining, res.crossDevicePartialCleanupError);
 				}
 			}
 			const { restored, remaining } = persistRestored();
-			return {
-				archiveId,
-				restored,
-				remainingCount: remaining.length,
-				status: "restored",
-				restoredItems: restored.map((e) => e.id),
-				remainingItems: remaining.map((e) => e.id),
-			};
+			return formatRestoreResult(archiveId, restored, remaining);
 		} catch (err) {
 			const rollbackErrors: string[] = [];
 			for (const [s, d] of moved.reverse())

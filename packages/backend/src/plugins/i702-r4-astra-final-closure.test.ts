@@ -42,11 +42,7 @@ const makeSkillFiles = (ids: readonly string[]) =>
 async function makeSandbox(onTestFinished: (fn: () => Promise<void> | void) => void, prefix: string) {
 	const root = await mkdtemp(join(tmpdir(), prefix));
 	const [agentDir, cwdA, cwdB] = [join(root, "agent"), join(root, "proj-a"), join(root, "proj-b")];
-	await Promise.all([
-		mkdir(join(agentDir, "skills"), { recursive: true }),
-		mkdir(cwdA, { recursive: true }),
-		mkdir(cwdB, { recursive: true }),
-	]);
+	await Promise.all([join(agentDir, "skills"), cwdA, cwdB].map((d) => mkdir(d, { recursive: true })));
 	onTestFinished(() => rm(root, { recursive: true, force: true }));
 	return { root, agentDir, cwdA, cwdB };
 }
@@ -70,17 +66,17 @@ const makeNshCtx = (
 
 async function seedManagedClinvarLeaf(agentDir: string) {
 	const dir = join(agentDir, "skills", LEAF_REL);
-	await mkdir(dir, { recursive: true });
 	const md = "# Managed ClinVar\n";
-	await writeFile(join(dir, "SKILL.md"), md);
-	await writeFile(
-		join(dir, ".drone-source.json"),
-		JSON.stringify({
-			version: 1,
-			sourceUrl: "https://example.org",
-			files: [{ path: "SKILL.md", sha256: sha256(md) }],
-		}),
-	);
+	await mkdir(dir, { recursive: true });
+	const lock = {
+		version: 1,
+		sourceUrl: "https://example.org",
+		files: [{ path: "SKILL.md", sha256: sha256(md) }],
+	};
+	await Promise.all([
+		writeFile(join(dir, "SKILL.md"), md),
+		writeFile(join(dir, ".drone-source.json"), JSON.stringify(lock)),
+	]);
 }
 
 async function installPack(
@@ -130,12 +126,20 @@ it("R3-C1: rejects manifest-only/empty/symlink replacements and protects disable
 	await writeFile(join(clinvarDir, "SKILL.md"), "");
 	expect(auditRedundancy(agentDir).archivableItems).toHaveLength(0);
 
-	const extMd = join(root, "outside-skill.md");
-	await writeFile(extMd, "# Outside\n");
-	await rm(join(clinvarDir, "SKILL.md"), { force: true });
-	await symlink(extMd, join(clinvarDir, "SKILL.md"));
+	const extDir = join(root, "outside-skill-dir");
+	await mkdir(extDir, { recursive: true });
+	await writeFile(join(extDir, "SKILL.md"), "# Outside\n");
+	await rm(clinvarDir, { recursive: true, force: true });
+	await symlink(extDir, clinvarDir, process.platform === "win32" ? "junction" : "dir");
 	expect(auditRedundancy(agentDir).archivableItems).toHaveLength(0);
-
+	await rm(clinvarDir, { recursive: true, force: true });
+	await mkdir(clinvarDir, { recursive: true });
+	try {
+		await symlink(join(extDir, "SKILL.md"), join(clinvarDir, "SKILL.md"));
+		expect(auditRedundancy(agentDir).archivableItems).toHaveLength(0);
+	} catch (err) {
+		if (process.platform !== "win32" || (err as NodeJS.ErrnoException)?.code !== "EPERM") throw err;
+	}
 	await rm(join(clinvarDir, "SKILL.md"), { force: true });
 	await writeFile(join(clinvarDir, "SKILL.md"), "---\nname: clinvar_database\n---\n# Real\n");
 	await tx.toggle({ installId, enabled: false, cwd: cwdA });
@@ -161,6 +165,8 @@ it("R3-C2a+b: root .notes/README blocks whole-pack archive while preserving safe
 	await installPack(agentDir, "genomics", true);
 	await seedManagedClinvarLeaf(agentDir);
 	const packRoot = join(agentDir, "skills", "research-packs", "bioskills");
+	const hasPackProt = () =>
+		auditRedundancy(agentDir).protectedItems.some((i) => i.relativePath === "research-packs/bioskills");
 
 	await writeFile(join(packRoot, ".notes"), "my lab secrets\n");
 	const rNotes = auditRedundancy(agentDir);
@@ -169,12 +175,9 @@ it("R3-C2a+b: root .notes/README blocks whole-pack archive while preserving safe
 	await expect(archiveRedundant(agentDir, ["pack:research-packs/bioskills"])).rejects.toMatchObject({
 		code: "PROTECTED_ITEM",
 	});
-
 	await rm(join(packRoot, ".notes"), { force: true });
 	await writeFile(join(packRoot, "README.md"), "# User custom README\n");
-	expect(
-		auditRedundancy(agentDir).protectedItems.some((i) => i.relativePath === "research-packs/bioskills"),
-	).toBe(true);
+	expect(hasPackProt()).toBe(true);
 
 	const bundled = loadBundledScienceSkills().get("clinvar_database") ?? [];
 	expect(bundled.length).toBeGreaterThan(1);
@@ -221,7 +224,7 @@ it("R3-C2c: distinguishes RESTORE_NAME_CONFLICT (untouched) from PARTIAL_RESTORE
 		restoredItems: [`skill:${LEAF_REL}`],
 		remainingItems: [],
 	});
-
+	expect(partialRes.cleanupError).not.toContain("Users/alice");
 	const arch2 = await archiveRedundant(agentDir, [`skill:${LEAF_REL}`]);
 	const reloadMcp = vi.fn(async () => ({
 		reloaded: 1,
@@ -229,11 +232,10 @@ it("R3-C2c: distinguishes RESTORE_NAME_CONFLICT (untouched) from PARTIAL_RESTORE
 		matchedSessions: 1,
 		failed: [{ sessionId: "s1", error: "EIO /Users/alice/k Bearer sk-ant-secret12345678901234" }],
 	}));
-	const handlers = createRedundancyHandlers(
-		makeNshCtx(agentDir, cwdA, { reloadMcpSessions: reloadMcp } as unknown as NonNullable<
-			NshHostContext["backend"]["sessions"]
-		>),
-	);
+	const sessions = { reloadMcpSessions: reloadMcp } as unknown as NonNullable<
+		NshHostContext["backend"]["sessions"]
+	>;
+	const handlers = createRedundancyHandlers(makeNshCtx(agentDir, cwdA, sessions));
 	const restored = (await handlers["skills.restoreArchive"]?.({ archiveId: arch2.archiveId })) as {
 		status: string;
 		reloadError?: string;
@@ -249,21 +251,27 @@ it("R3-B1: deterministic post-commit cancel returns consistent applied:true, pen
 }) => {
 	const { agentDir, cwdA } = await makeSandbox(onTestFinished, "drone-r4-b1-");
 	const { installId } = await installPack(agentDir, "literature", true, "1".repeat(40));
-	const nextSha = "f".repeat(40);
-	const cachePath = resolveUpstreamCachePath(agentDir);
+	const [nextSha, cachePath] = ["f".repeat(40), resolveUpstreamCachePath(agentDir)];
 	await mkdir(join(cachePath, ".."), { recursive: true });
 	const key = makeUpstreamKey("google-deepmind", "science-skills", "main");
 	await writeFile(
 		cachePath,
 		JSON.stringify({ schemaVersion: 1, entries: { [key]: { latestCommitSha: nextSha } } }),
 	);
-
 	const receipts: ResourceProposalReceiptEvent[] = [];
 	onTestFinished(subscribeResourceProposalReceipt((ev) => receipts.push(ev)));
-	const gate = makeAutoApprovals("sess-b1", "update_now", onTestFinished);
-	const ac = new AbortController();
+	const [gate, ac, bus] = [
+		makeAutoApprovals("sess-b1", "update_now", onTestFinished),
+		new AbortController(),
+		createEventBus(),
+	];
 	const reloadMcp = vi.fn(async () => ({ reloaded: 1, deferred: 0, failed: [], matchedSessions: 1 }));
-	const bus = createEventBus();
+	const grantService = {
+		listGrants: () => {
+			ac.abort();
+			return { grants: [] };
+		},
+	} as unknown as GrantService;
 	onTestFinished(
 		attachCapabilityAcquireBridge(
 			bus as unknown as EventBus,
@@ -274,12 +282,7 @@ it("R3-B1: deterministic post-commit cancel returns consistent applied:true, pen
 				projectTrusted: () => true,
 				confirm: (t, m, meta) => gate.confirm(t, m, meta),
 				reloadMcpSessions: reloadMcp,
-				grantService: {
-					listGrants: () => {
-						ac.abort();
-						return { grants: [] };
-					},
-				} as unknown as GrantService,
+				grantService,
 				sciencePackFetcher: async (id, sourceUrl) => ({
 					sourceUrl,
 					subdirPath: `skills/${id}`,
@@ -353,26 +356,27 @@ it("P2-3 & P2-2: preload bridge returns false without window.nsh.postMessage for
 	const preloadJs = renderPreloadScript("ds-1", buildSidecarThemeTokens("warm-alabaster"));
 	const runWithPreload = (withNsh: boolean) => {
 		const [nativeMsgs, fetched]: [unknown[], string[]] = [[], []];
+		const noop = () => undefined;
 		const sandbox = {
 			window: {
 				location: { origin: "http://127.0.0.1:9999" },
-				addEventListener: () => undefined,
+				addEventListener: noop,
 				dispatchEvent: () => true,
 				...(withNsh ? { nsh: { postMessage: (m: string) => nativeMsgs.push(m) } } : {}),
 			},
 			INSTANCE_ID: "ds-1",
 			conflictMsg: "",
-			renderBanner: () => undefined,
+			renderBanner: noop,
 			document: {
-				documentElement: { style: { setProperty: () => undefined } },
-				createElement: () => ({ click: () => undefined, remove: () => undefined }),
-				body: { appendChild: () => undefined },
+				documentElement: { style: { setProperty: noop } },
+				createElement: () => ({ click: noop, remove: noop }),
+				body: { appendChild: noop },
 			},
 			fetch: (u: string) => {
 				fetched.push(u);
 				return Promise.resolve({ ok: true, blob: async () => new Blob([]) });
 			},
-			URL: { createObjectURL: () => "blob:1", revokeObjectURL: () => undefined },
+			URL: { createObjectURL: () => "blob:1", revokeObjectURL: noop },
 			setTimeout: () => 0,
 		};
 		vm.runInNewContext(`${preloadJs}\n${DATASET_UI_HELPERS_JS}\ndownloadXlsx();`, sandbox);
@@ -380,9 +384,7 @@ it("P2-3 & P2-2: preload bridge returns false without window.nsh.postMessage for
 	};
 	expect(runWithPreload(false)).toEqual({ nativeCount: 0, blobCount: 1 });
 	expect(runWithPreload(true)).toEqual({ nativeCount: 1, blobCount: 0 });
-
-	const agDir = join(root, "ag-p22");
-	const pluginDir = join(agDir, "big-skill-plugin");
+	const [agDir, pluginDir] = [join(root, "ag-p22"), join(root, "ag-p22", "big-skill-plugin")];
 	await mkdir(join(pluginDir, "skills", "big"), { recursive: true });
 	await writeFile(
 		join(pluginDir, "plugin.json"),

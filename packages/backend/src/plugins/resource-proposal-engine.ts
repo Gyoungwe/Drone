@@ -353,14 +353,18 @@ async function executeAndPublishApprovedProposal(
 		throw err;
 	} finally {
 		if (applyReceipt) {
-			deps.onReceipt?.(applyReceipt);
-			publishResourceProposalReceipt({
-				type: "resource_proposal_receipt",
-				sessionId: deps.sessionId ?? "",
-				...(requestId ? { requestId } : {}),
-				receipt: applyReceipt,
-				at: Date.now(),
-			});
+			const receipt = applyReceipt;
+			try {
+				deps.onReceipt?.(receipt);
+			} finally {
+				publishResourceProposalReceipt({
+					type: "resource_proposal_receipt",
+					sessionId: deps.sessionId ?? "",
+					...(requestId ? { requestId } : {}),
+					receipt,
+					at: Date.now(),
+				});
+			}
 		}
 	}
 }

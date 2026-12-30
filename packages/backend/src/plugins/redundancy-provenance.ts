@@ -10,6 +10,7 @@ import { loadBundledScienceSkills } from "./science-bundled-source";
 import { isStrictlyInsideDir } from "./science-local-source";
 
 const MAX_LOCK_BYTES = 256 * 1024;
+const MAX_PACK_META_BYTES = 64 * 1024;
 const MAX_SKILL_MD_BYTES = 1024 * 1024;
 const MAX_LEAF_DEPTH = 8;
 const MAX_LEAF_FILES = 512;
@@ -28,6 +29,42 @@ export function sha256RegularFileSync(filePath: string, maxBytes = MAX_SKILL_MD_
 		return sha256Buffer(readFileSync(filePath));
 	} catch {
 		return null;
+	}
+}
+
+/** Verifies `skillsRoot/<name>/SKILL.md` is a real, readable, non-blank, non-symlink file inside `realSkillsRoot`. */
+export function hasRealSkillOnDisk(skillsRoot: string, realSkillsRoot: string, name: string): boolean {
+	const full = join(skillsRoot, name);
+	const st = lstatSync(full, { throwIfNoEntry: false });
+	if (!st?.isDirectory() || st.isSymbolicLink()) return false;
+	const mdPath = join(full, "SKILL.md");
+	const mdSt = lstatSync(mdPath, { throwIfNoEntry: false });
+	if (!mdSt?.isFile() || mdSt.isSymbolicLink() || mdSt.size <= 0 || mdSt.size > MAX_SKILL_MD_BYTES) {
+		return false;
+	}
+	try {
+		if (
+			!isStrictlyInsideDir(realpathNative(full), realSkillsRoot) ||
+			!isStrictlyInsideDir(realpathNative(mdPath), realSkillsRoot)
+		) {
+			return false;
+		}
+		const buf = readFileSync(mdPath);
+		return buf.byteLength <= MAX_SKILL_MD_BYTES && buf.toString("utf8").trim().length > 0;
+	} catch {
+		return false;
+	}
+}
+
+/** Checks whether a pack root metadata file (`.drone-pack.json`) is a valid non-symlink JSON object. */
+export function isValidPackJsonFileSync(filePath: string): boolean {
+	const st = lstatSync(filePath, { throwIfNoEntry: false });
+	if (!st?.isFile() || st.isSymbolicLink() || st.size === 0 || st.size > MAX_PACK_META_BYTES) return false;
+	try {
+		const raw = safeJsonParse<unknown>(readFileSync(filePath, "utf8"));
+		return Boolean(raw && typeof raw === "object" && !Array.isArray(raw));
+	} catch {
+		return false;
 	}
 }
 

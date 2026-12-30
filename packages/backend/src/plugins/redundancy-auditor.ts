@@ -7,12 +7,13 @@ import type { ComponentOwnersTable } from "./component-owners";
 import * as conflict from "./install-conflict-check";
 import {
 	collectKnownManagedSkillHashes,
+	hasRealSkillOnDisk,
+	isValidPackJsonFileSync,
 	isVerifiedManagedPackLeaf,
 	type SkillFileHashMap,
 	verifySourceLockIntegrity,
 } from "./redundancy-provenance";
 import { type InstalledPluginRecord, PluginRegistryStore } from "./registry";
-import { isStrictlyInsideDir } from "./science-local-source";
 
 export type RedundancyClassification =
 	| "superseded_by_builtin"
@@ -110,19 +111,13 @@ function add(
 }
 
 const realpathNative = (p: string): string => (realpathSync.native ?? realpathSync)(p);
+const normPath = (p: string): string => (process.platform === "win32" ? p.toLowerCase() : p);
 
-function hasRealSkillOnDisk(skillsRoot: string, realSkillsRoot: string, name: string): boolean {
-	const full = join(skillsRoot, name);
-	const st = stat(full);
-	if (!st?.isDirectory() || st.isSymbolicLink()) return false;
-	const mdPath = join(full, "SKILL.md");
-	const mdSt = stat(mdPath);
-	if (!mdSt?.isFile() || mdSt.isSymbolicLink() || mdSt.size <= 0) return false;
+function sameProjectPath(a: string, b: string): boolean {
+	const [ra, rb] = [resolve(a), resolve(b)];
+	if (normPath(ra) === normPath(rb)) return true;
 	try {
-		return (
-			isStrictlyInsideDir(realpathNative(full), realSkillsRoot) &&
-			isStrictlyInsideDir(realpathNative(mdPath), realSkillsRoot)
-		);
+		return normPath(realpathNative(ra)) === normPath(realpathNative(rb));
 	} catch {
 		return false;
 	}
@@ -142,7 +137,7 @@ function buildActiveReachableSkills(
 		const pluginActive =
 			p.scope === "global" &&
 			p.enabled &&
-			(cwd ? !p.disabledProjects.includes(cwd) : p.disabledProjects.length === 0);
+			(cwd ? !p.disabledProjects.some((dp) => sameProjectPath(dp, cwd)) : p.disabledProjects.length === 0);
 		for (const s of p.manifest.skills) {
 			if (pluginActive && !p.disabledSkillIds.includes(s.id)) enabledManaged.add(s.id);
 			else disabledManaged.add(s.id);
@@ -161,7 +156,7 @@ function buildActiveReachableSkills(
 		if (name.startsWith(".") || name === "research-packs") continue;
 		if (!hasRealSkillOnDisk(skillsRoot, realSkillsRoot, name)) continue;
 		const ownerRec = Object.hasOwn(owners, `skill:${name}`) ? owners[`skill:${name}`] : undefined;
-		if (ownerRec?.managedByDrone && disabledManaged.has(name)) continue;
+		if (disabledManaged.has(name) && ownerRec?.managedByDrone !== false) continue;
 		active.add(name);
 	}
 	return active;
@@ -171,7 +166,7 @@ function hasTopLevelManagedMarker(dir: string): boolean {
 	if (stat(join(dir, DRONE_SOURCE_LOCK_FILENAME))?.isFile()) {
 		return verifySourceLockIntegrity(dir, { requireFiles: false });
 	}
-	return Boolean(stat(join(dir, ".drone-pack.json"))?.isFile());
+	return isValidPackJsonFileSync(join(dir, ".drone-pack.json"));
 }
 
 interface PackWalkResult {
@@ -179,8 +174,6 @@ interface PackWalkResult {
 	hasSymlink: boolean;
 	hasUnknownDirOrFile: boolean;
 }
-
-const PACK_META_FILES = new Set([DRONE_SOURCE_LOCK_FILENAME, ".drone-pack.json"]);
 
 function walkPackTree(
 	dir: string,
@@ -199,12 +192,20 @@ function walkPackTree(
 			acc.hasSymlink = true;
 			add(out, "system_symlink_protected", rel);
 		} else if (e.startsWith(".")) {
-			if (!(st?.isFile() && PACK_META_FILES.has(e))) acc.hasUnknownDirOrFile = true;
+			const okMeta =
+				depth === 0 &&
+				((e === DRONE_SOURCE_LOCK_FILENAME && verifySourceLockIntegrity(dir, { requireFiles: false })) ||
+					(e === ".drone-pack.json" && isValidPackJsonFileSync(full)));
+			if (!okMeta) acc.hasUnknownDirOrFile = true;
 		} else if (st?.isDirectory()) {
 			const md = stat(join(full, "SKILL.md"));
 			if (md?.isFile() && !md.isSymbolicLink()) acc.skills.push([e, rel, full]);
-			else walkPackTree(full, rel, depth + 1, acc, out);
-		} else if (st?.isFile()) {
+			else {
+				const before = acc.skills.length;
+				walkPackTree(full, rel, depth + 1, acc, out);
+				if (acc.skills.length === before) acc.hasUnknownDirOrFile = true;
+			}
+		} else {
 			acc.hasUnknownDirOrFile = true;
 		}
 	}

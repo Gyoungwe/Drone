@@ -47,11 +47,14 @@ function canonicalizeValue(value: unknown, depth = 0): unknown {
 	return out;
 }
 
-const sha256Json = (payload: unknown): string =>
-	createHash("sha256")
-		.update(JSON.stringify(canonicalizeValue(payload)))
-		.digest("hex")
-		.slice(0, 32);
+const sha256Hex32 = (data: string | Buffer): string =>
+	createHash("sha256").update(data).digest("hex").slice(0, 32);
+const sha256Json = (payload: unknown): string => sha256Hex32(JSON.stringify(canonicalizeValue(payload)));
+const lstatOpt = (p: string) => lstatSync(p, { throwIfNoEntry: false });
+const isRegFile = (p: string, max: number) => {
+	const st = lstatOpt(p);
+	return Boolean(st && !st.isSymbolicLink() && st.isFile() && st.size <= max);
+};
 
 const realNative = (p: string): string | null => {
 	try {
@@ -253,74 +256,77 @@ export function assertMcpEntryMatchesBinding(
 }
 
 function readLocalAgLicenseSync(realDir: string, explicit: unknown): string {
-	const trimmed = typeof explicit === "string" ? explicit.trim() : "";
-	if (trimmed) return trimmed;
+	if (typeof explicit === "string" && explicit.trim()) return explicit.trim();
 	for (const f of ["LICENSE", "LICENSE.md", "LICENSE.txt", "COPYING"]) {
-		const lst = lstatSync(join(realDir, f), { throwIfNoEntry: false });
-		if (lst && !lst.isSymbolicLink() && lst.isFile() && lst.size <= 256 * 1024) {
-			const found = detectSpdxLicenseFromText(readFileSync(join(realDir, f), "utf8"));
+		const p = join(realDir, f);
+		if (!isRegFile(p, 256 * 1024)) continue;
+		try {
+			const found = detectSpdxLicenseFromText(readFileSync(p, "utf8"));
 			if (found) return found;
+		} catch {
+			return "待核验";
 		}
 	}
 	return "待核验";
 }
 
-function readLocalAgComponentsSync(realDir: string): {
-	skillNames: string[];
-	skillDigests: Record<string, string>;
-	mcpCount: number;
-	mcpConfigSha256: string | null;
-} | null {
-	const skillsDir = join(realDir, "skills");
-	const skSt = lstatSync(skillsDir, { throwIfNoEntry: false });
+function readLocalAgMcpSync(realDir: string): { mcpCount: number; mcpConfigSha256: string | null } | null {
+	const mcpPath = join(realDir, "mcp_config.json");
+	if (!lstatOpt(mcpPath)) return { mcpCount: 0, mcpConfigSha256: null };
+	if (!isRegFile(mcpPath, 64 * 1024)) return null;
+	try {
+		const rawMcp = readFileSync(mcpPath, "utf8");
+		const m = safeJsonParse<Record<string, unknown>>(rawMcp);
+		const tbl =
+			m.mcpServers && typeof m.mcpServers === "object" && !Array.isArray(m.mcpServers)
+				? (m.mcpServers as Record<string, unknown>)
+				: m;
+		return {
+			mcpCount: Object.keys(tbl).filter((k) => !isPrototypeKey(k.toLowerCase())).length,
+			mcpConfigSha256: sha256Hex32(rawMcp),
+		};
+	} catch {
+		return null;
+	}
+}
+
+function readLocalAgComponentsSync(realDir: string) {
+	const [skillsDir, skillDigests] = [join(realDir, "skills"), {} as Record<string, string>];
+	const skSt = lstatOpt(skillsDir);
 	if (skSt?.isSymbolicLink()) return null;
-	const skillNames = skSt?.isDirectory()
-		? readdirSync(skillsDir)
+	let skillNames: string[] = [];
+	if (skSt?.isDirectory()) {
+		try {
+			skillNames = readdirSync(skillsDir)
 				.filter((n) => !n.startsWith(".") && n.toLowerCase() !== "credentials")
-				.sort()
-		: [];
-	const skillDigests: Record<string, string> = {};
+				.sort();
+		} catch {
+			return null;
+		}
+	}
 	for (const name of skillNames) {
-		const skillDirPath = join(skillsDir, name);
-		const skillDirSt = lstatSync(skillDirPath, { throwIfNoEntry: false });
+		const [skillDirPath, mdPath] = [join(skillsDir, name), join(skillsDir, name, "SKILL.md")];
+		const skillDirSt = lstatOpt(skillDirPath);
 		if (skillDirSt?.isSymbolicLink()) return null;
 		if (!skillDirSt?.isDirectory()) {
 			skillDigests[name] = "<non-dir>";
 			continue;
 		}
-		const mdPath = join(skillDirPath, "SKILL.md");
-		const mdSt = lstatSync(mdPath, { throwIfNoEntry: false });
-		if (!mdSt) {
+		if (!lstatOpt(mdPath)) {
 			skillDigests[name] = "<absent>";
 			continue;
 		}
-		if (mdSt.isSymbolicLink() || !mdSt.isFile() || mdSt.size > 1024 * 1024) return null;
+		if (!isRegFile(mdPath, 1024 * 1024)) return null;
 		try {
-			skillDigests[name] = createHash("sha256").update(readFileSync(mdPath)).digest("hex").slice(0, 32);
+			const buf = readFileSync(mdPath);
+			if (buf.byteLength > 1024 * 1024) return null;
+			skillDigests[name] = sha256Hex32(buf);
 		} catch {
 			return null;
 		}
 	}
-	const mcpPath = join(realDir, "mcp_config.json");
-	const mcpSt = lstatSync(mcpPath, { throwIfNoEntry: false });
-	let mcpCount = 0;
-	let mcpConfigSha256: string | null = null;
-	if (mcpSt) {
-		if (mcpSt.isSymbolicLink() || !mcpSt.isFile() || mcpSt.size > 64 * 1024) return null;
-		try {
-			const rawMcp = readFileSync(mcpPath, "utf8");
-			mcpConfigSha256 = createHash("sha256").update(rawMcp).digest("hex").slice(0, 32);
-			const m = safeJsonParse<Record<string, unknown>>(rawMcp);
-			const tbl =
-				m.mcpServers && typeof m.mcpServers === "object" && !Array.isArray(m.mcpServers)
-					? (m.mcpServers as Record<string, unknown>)
-					: m;
-			mcpCount = Object.keys(tbl).filter((k) => !isPrototypeKey(k.toLowerCase())).length;
-		} catch {
-			return null;
-		}
-	}
-	return { skillNames, skillDigests, mcpCount, mcpConfigSha256 };
+	const mcp = readLocalAgMcpSync(realDir);
+	return mcp ? { skillNames, skillDigests, ...mcp } : null;
 }
 
 /** Synchronously resolves a safe, non-internal local Antigravity plugin target for `local_ag:<id>`. */
@@ -329,30 +335,30 @@ export function resolveLocalAgProposalTargetSync(
 	rawPluginId: string,
 ): LocalAgSyncTarget | null {
 	const id = rawPluginId.trim();
-	if (!id || id.includes("/") || id.includes("\\") || id.includes("..") || isPrototypeKey(id.toLowerCase())) {
+	if (
+		!id ||
+		id.includes("/") ||
+		id.includes("\\") ||
+		id.includes("..") ||
+		isPrototypeKey(id.toLowerCase()) ||
+		isIgnoredInternalAgPlugin(id)
+	)
 		return null;
-	}
-	if (isIgnoredInternalAgPlugin(id)) return null;
-	const rootAbs = resolve(pluginsDir);
-	const rootSt = lstatSync(rootAbs, { throwIfNoEntry: false });
+	const [rootAbs, dir] = [resolve(pluginsDir), join(resolve(pluginsDir), id)];
+	const [rootSt, dirSt] = [lstatOpt(rootAbs), lstatOpt(dir)];
 	const realRoot = rootSt && !rootSt.isSymbolicLink() && rootSt.isDirectory() ? realNative(rootAbs) : null;
-	if (!realRoot) return null;
-	const dir = join(rootAbs, id);
-	const dirSt = lstatSync(dir, { throwIfNoEntry: false });
 	const realDir = dirSt && !dirSt.isSymbolicLink() && dirSt.isDirectory() ? realNative(dir) : null;
-	if (!realDir) return null;
+	if (!realRoot || !realDir) return null;
 	const rel = relative(realRoot, realDir);
-	if (!rel || rel.startsWith("..") || isAbsolute(rel) || !isSamePath(realDir, join(realRoot, id))) {
+	if (!rel || rel.startsWith("..") || isAbsolute(rel) || !isSamePath(realDir, join(realRoot, id)))
 		return null;
-	}
 	const pjPath = join(realDir, "plugin.json");
-	const pjSt = lstatSync(pjPath, { throwIfNoEntry: false });
-	if (!pjSt || pjSt.isSymbolicLink() || !pjSt.isFile() || pjSt.size > 64 * 1024) return null;
+	if (!isRegFile(pjPath, 64 * 1024)) return null;
 	let doc: Record<string, unknown>;
 	let pjSha256: string;
 	try {
 		const rawPj = readFileSync(pjPath, "utf8");
-		pjSha256 = createHash("sha256").update(rawPj).digest("hex").slice(0, 32);
+		pjSha256 = sha256Hex32(rawPj);
 		const parsed = safeJsonParse<unknown>(rawPj);
 		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
 		doc = parsed as Record<string, unknown>;
@@ -360,15 +366,27 @@ export function resolveLocalAgProposalTargetSync(
 		return null;
 	}
 	if (doc.internal === true) return null;
-	const name = typeof doc.name === "string" && doc.name.trim() ? doc.name.trim() : id;
+	const strOr = (v: unknown, fb: string) => (typeof v === "string" && v.trim() ? v.trim() : fb);
+	const name = strOr(doc.name, id);
 	if (isIgnoredInternalAgPlugin(name) || isBlockedConnectorVendor([name, id])) return null;
-	const displayName =
-		typeof doc.displayName === "string" && doc.displayName.trim() ? doc.displayName.trim() : name;
-	const version = typeof doc.version === "string" && doc.version.trim() ? doc.version.trim() : "0.1.0";
+	const [displayName, version] = [strOr(doc.displayName, name), strOr(doc.version, "0.1.0")];
 	const license = readLocalAgLicenseSync(realDir, doc.license);
 	const comps = readLocalAgComponentsSync(realDir);
 	if (!comps) return null;
 	const { skillNames, skillDigests, mcpCount, mcpConfigSha256 } = comps;
+	const digestInput = {
+		kind: "local_ag",
+		id,
+		name,
+		version,
+		license,
+		dirPath: basename(realDir),
+		skills: skillNames,
+		skillDigests,
+		mcpCount,
+		pjSha256,
+		mcpConfigSha256,
+	};
 	return {
 		pluginId: id,
 		displayName,
@@ -377,18 +395,6 @@ export function resolveLocalAgProposalTargetSync(
 		dirPath: realDir,
 		skillCount: skillNames.length,
 		mcpCount,
-		effectiveConfigDigest: sha256Json({
-			kind: "local_ag",
-			id,
-			name,
-			version,
-			license,
-			dirPath: basename(realDir),
-			skills: skillNames,
-			skillDigests,
-			mcpCount,
-			pjSha256,
-			mcpConfigSha256,
-		}),
+		effectiveConfigDigest: sha256Json(digestInput),
 	};
 }
